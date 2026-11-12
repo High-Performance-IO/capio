@@ -75,7 +75,9 @@ constexpr const int CAPIO_SERVER_REQUEST_WRITE                 = 14;
 constexpr const int CAPIO_SERVER_REQUEST_CLOSE                 = 15;
 constexpr const int CAPIO_SERVER_REQUEST_CREATE                = 16;
 constexpr const int CAPIO_SERVER_REQUEST_SETATTR               = 17;
+constexpr const int CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD    = 18;
+constexpr const int CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE = 19;
 
-constexpr const int CAPIO_SERVER_NR_REQUEST = 18;
+constexpr const int CAPIO_SERVER_NR_REQUEST = 20;
 
 #endif // CAPIO_COMMON_REQUESTS_HPP

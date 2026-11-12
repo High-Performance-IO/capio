@@ -8,6 +8,7 @@
 #include "remote/backend.hpp"
 #include "remote/backend/include.hpp"
 #include "remote/handlers/copy_file_range.hpp"
+#include "remote/handlers/directory.hpp"
 #include "remote/handlers/location.hpp"
 #include "remote/handlers/read.hpp"
 #include "remote/handlers/stat.hpp"
@@ -42,6 +43,10 @@ build_server_request_handlers_table() {
     _server_request_handlers[CAPIO_SERVER_REQUEST_CLOSE]           = remote_close_handler;
     _server_request_handlers[CAPIO_SERVER_REQUEST_CREATE]          = remote_create_handler;
     _server_request_handlers[CAPIO_SERVER_REQUEST_SETATTR]         = remote_setattr_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD] =
+        remote_directory_entry_add_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE] =
+        remote_directory_entry_remove_handler;
 
     return _server_request_handlers;
 }
