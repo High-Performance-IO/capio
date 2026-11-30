@@ -146,4 +146,97 @@ constexpr char CAPIO_LOG_SERVER_CLI_CONT_ON_ERR_WARNING[8][80] = {
     "\033[1;31m|==================================================================|\033[0m",
     ""};
 
+// CAPIO server configuration: the description of each option, shown in the template printed by
+// `capio_server --genconf` (see RuntimeConfiguration)
+constexpr char CAPIO_SERVER_CONFIG_ROOT_HELP[] =
+    "Real directory of the virtual '/' that the applications see (their CAPIO_DIR), where "
+    "file system streaming keeps the files and their commit tokens. It must exist. If empty, "
+    "it is the CAPIO_DIR of the first file system streaming client, and until then every file "
+    "stays in memory.";
+constexpr char CAPIO_SERVER_CONFIG_METADATA_DIR_HELP[] =
+    "Directory, shared among the servers of a workflow, where CAPIO-CL keeps the counters of "
+    "on_close:N. If empty, it is capio.root.";
+constexpr char CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP[] =
+    "Debug only: keep running after a fatal error. Requires a build with -DCAPIO_LOG=TRUE. "
+    "Behaviour after a fatal error is undefined.";
+constexpr char CAPIO_SERVER_CONFIG_FILE_INITIAL_SIZE_HELP[] =
+    "Bytes preallocated for each new file. Larger values reduce reallocations but use more "
+    "memory.";
+constexpr char CAPIO_SERVER_CONFIG_PREFETCH_DATA_SIZE_HELP[] =
+    "Minimum size in bytes of each data transfer between nodes (0 = no prefetching).";
+constexpr char CAPIO_SERVER_CONFIG_CACHE_LINES_HELP[] =
+    "Number of cache lines shared with each application. Applications must be started with "
+    "the same value in CAPIO_CACHE_LINES.";
+constexpr char CAPIO_SERVER_CONFIG_CACHE_LINE_SIZE_HELP[] =
+    "Size in bytes of a cache line. Applications must be started with the same value in "
+    "CAPIO_CACHE_LINE_SIZE.";
+constexpr char CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP[] =
+    "How CAPIO servers find each other: 'mcast' (UDP multicast) or 'fs' (token files in a "
+    "shared directory).";
+constexpr char CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP[] =
+    "Multicast group used by the 'mcast' discovery.";
+constexpr char CAPIO_SERVER_CONFIG_MCAST_PORT_HELP[] =
+    "UDP port used by the 'mcast' discovery.";
+constexpr char CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP[] =
+    "Directory, shared among all nodes, used by the 'fs' discovery.";
+constexpr char CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP[] =
+    "Backend used to communicate with other CAPIO servers: "
+#ifdef CAPIO_HAS_MPI
+    "'none' (single node), 'mtcl', 'mpi' or 'mpisync'. "
+#else
+    "'none' (single node) or 'mtcl'. "
+#endif
+    "Unknown backends fall back to 'none' with a warning.";
+constexpr char CAPIO_SERVER_CONFIG_MTCL_PROTOCOL_HELP[] =
+    "MTCL protocol, see https://github.com/ParaGroup/MTCL for the supported ones.";
+constexpr char CAPIO_SERVER_CONFIG_MTCL_PORT_HELP[] =
+    "Port on which MTCL listens for other CAPIO servers.";
+constexpr char CAPIO_SERVER_CONFIG_MTCL_POLL_INTERVAL_HELP[] =
+    "Microseconds between MTCL polls. Also sets the discovery advertisement period.";
+constexpr char CAPIO_SERVER_CONFIG_LOCATION_QUERY_TIMEOUT_HELP[] =
+    "Milliseconds a lookup of a file's home waits for the other servers to answer.";
+constexpr char CAPIO_SERVER_CONFIG_LOCATION_REQUERY_INTERVAL_HELP[] =
+    "Milliseconds between the lookups of a server waiting for a file to be created.";
+constexpr char CAPIO_SERVER_CONFIG_CL_CONFIG_PATH_HELP[] =
+    "CAPIO-CL JSON file describing the workflow. If empty, CAPIO runs without a workflow "
+    "description. Names inside it are paths of the virtual file system: 'd/f' and '/d/f' both "
+    "mean CAPIO_DIR/d/f.";
+constexpr char CAPIO_SERVER_CONFIG_CL_RESOLVE_PATH_HELP[] =
+    "Prefix used to resolve relative paths found in the CAPIO-CL JSON file.";
+constexpr char CAPIO_SERVER_CONFIG_CL_WORKFLOW_NAME_HELP[] =
+    "Workflow name. If set, it overrides the name in the CAPIO-CL JSON file. Applications "
+    "must be started with the same value in CAPIO_WORKFLOW_NAME.";
+constexpr char CAPIO_SERVER_CONFIG_CL_STORE_ALL_IN_MEMORY_HELP[] =
+    "Keep every file in memory, ignoring the storage policy of the CAPIO-CL JSON file.";
+constexpr char CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_ENABLED_HELP[] =
+    "Start the CAPIO-CL API server to change the workflow configuration at runtime, instead "
+    "of reading a JSON file.";
+constexpr char CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_IP_HELP[] =
+    "Multicast group of the API.";
+constexpr char CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_PORT_HELP[] =
+    "Port of the API.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_ENABLED_HELP[] =
+    "Commits and home nodes are exchanged among the CAPIO-CL engines over UDP multicast.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_DELAY_HELP[] =
+    "Milliseconds between multicast monitor operations.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_COMMIT_IP_HELP[] =
+    "Multicast group used to exchange commit messages.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_COMMIT_PORT_HELP[] =
+    "Port used to exchange commit messages.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_HOMENODE_IP_HELP[] =
+    "Multicast group used to exchange home node messages.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_HOMENODE_PORT_HELP[] =
+    "Port used to exchange home node messages.";
+constexpr char CAPIO_SERVER_CONFIG_CL_FS_ENABLED_HELP[] =
+    "Commits and home nodes are recorded as token files next to the files, which a server "
+    "that starts later still finds. Enabled when capio.root is set.";
+constexpr char CAPIO_SERVER_CONFIG_CL_FS_ROOT_HELP[] =
+    "Real directory of the virtual '/' for the token files. Set from capio.root.";
+constexpr char CAPIO_SERVER_CONFIG_CL_FS_METADATA_DIR_HELP[] =
+    "Directory, shared among nodes, where the filesystem monitor keeps the on_close counters. "
+    "Set from capio.metadata_dir, or capio.root.";
+constexpr char CAPIO_SERVER_CONFIG_CAPIOCL_HELP[] =
+    "Options forwarded to CAPIO-CL. Uncomment a key together with the names above it. When unset, "
+    "the CAPIO server or CAPIO-CL applies its own default.";
+
 #endif // CAPIO_COMMON_CONSTANTS_HPP
