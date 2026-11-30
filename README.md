@@ -209,7 +209,7 @@ a server would run with. An unknown key, a mistyped value or an out-of-range val
 | `capio.metadata_dir`                  | Counters of `on_close:N`, shared by the servers (default: `capio.root`, or `CAPIO_METADATA_DIR`) |
 | `capio.backend.selected`                  | Communication backend (see below)                                                   |
 | `capio.backend.config.mtcl.protocol`, `.port`, `.poll_interval_us` | MTCL options (see below)                                      |
-| `capio.discovery.selected`                | How servers find each other: `mcast` (default), `fs` (token files on a shared filesystem) or `all` (both) |
+| `capio.discovery.selected`                | How servers find each other: `mcast` (default) or `fs` (token files on a shared filesystem) |
 | `capio.discovery.config.mcast.address`, `.port` | Multicast discovery address and port (default `224.0.0.2`, `22334`)              |
 | `capio.discovery.config.fs.token_directory`  | Token directory for `fs` discovery (default `.capio_tokens/`)                       |
 | `capio.location.query_timeout_ms`     | How long a file lookup waits for the other servers to answer (default 5000)         |

@@ -115,7 +115,7 @@ capio:
     EXPECT_EQ(config.getMtclPort(), 7601);
     EXPECT_EQ(config.getMtclPollInterval(), 50);
     EXPECT_EQ(config.getDiscoveryType(), CAPIO_FS_PROTO_FLAG);
-    EXPECT_EQ(parse({"capio.discovery.selected=all"}).getDiscoveryType(), CAPIO_ALL_PROTO_FLAG);
+    EXPECT_THROW(parse({"capio.discovery.selected=all"}), std::runtime_error);
     EXPECT_EQ(config.getMulticastDiscoveryAddress(), "239.1.2.3");
     EXPECT_EQ(config.getMulticastDiscoveryPort(), 12345);
     EXPECT_EQ(config.getFsDiscoveryTokenDirectory(), "/tokens");

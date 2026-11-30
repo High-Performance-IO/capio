@@ -69,7 +69,7 @@ const std::vector<Option> &options() {
          "CAPIO_CACHE_LINE_SIZE", {}, 1},
         {"capio.discovery.selected", std::string{CAPIO_MCAST_PROTO_FLAG},
          CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP,
-         nullptr, {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG, CAPIO_ALL_PROTO_FLAG}},
+         nullptr, {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG}},
         {"capio.discovery.config.mcast.address", std::string{CAPIO_MCAST_ADV_DEFAULT_ADDR},
          CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP},
         {"capio.discovery.config.mcast.port", static_cast<long long>(CAPIO_MCAST_ADV_DEFAULT_PORT),
