@@ -5,28 +5,40 @@
 
 #include <chrono>
 #include <filesystem>
+#include <map>
+#include <optional>
+#include <ostream>
 #include <string>
 #include <sys/types.h>
+#include <variant>
+#include <vector>
 
 /**
  * @brief Runtime configuration of the CAPIO server.
  *
- * This class is the only component that knows how the server settings are provided (command line
- * arguments and CAPIO_* environment variables). The rest of the server only queries the global
- * instance through RuntimeConfiguration::get(), so changes to the way the settings are provided do
- * not affect it.
+ * This class is the only component that knows how the server settings are provided. Values are
+ * resolved, from lowest to highest priority, from: built-in defaults, the CAPIO_* environment
+ * variables, the YAML configuration file and the `-o key=value` command line overrides. Every
+ * option is described by a single table in runtime_configuration.cpp, which is also used to
+ * validate the input and to generate the documented template printed by `capio_server --genconf`.
+ *
+ * The rest of the server only queries the global instance through RuntimeConfiguration::get(), so
+ * changes to the way the settings are provided do not affect it. The server never knows CAPIO_DIR.
  */
 class RuntimeConfiguration final {
   public:
     /**
-     * @brief Resolve a configuration from the command line arguments and the environment.
-     * @throws std::runtime_error on invalid arguments or environment variables.
+     * @brief Resolve a configuration.
+     * @param file Optional YAML configuration file.
+     * @param overrides `key=value` strings, applied after the file, in order.
+     * @throws std::runtime_error on unknown keys, wrongly typed values or invalid values.
      */
-    RuntimeConfiguration(int argc, char **argv);
+    explicit RuntimeConfiguration(const std::optional<std::filesystem::path> &file = std::nullopt,
+                                  const std::vector<std::string> &overrides        = {});
 
     /**
      * @brief Parse the command line and set the global configuration. Exits after printing the
-     * help, and on invalid arguments or environment variables.
+     * help, the template or the resolved configuration, and on invalid arguments or configuration.
      */
     static void initialize(int argc, char **argv);
 
@@ -38,6 +50,12 @@ class RuntimeConfiguration final {
      * @throws std::logic_error if called before initialize() or set()
      */
     static const RuntimeConfiguration &get();
+
+    /// @brief Write a commented YAML template listing every option with its default value
+    static void writeTemplate(std::ostream &output);
+
+    /// @brief Write the resolved values as YAML
+    void write(std::ostream &output) const;
 
     [[nodiscard]] bool getContinueOnError() const;
 
@@ -67,40 +85,22 @@ class RuntimeConfiguration final {
     /// @brief Create the CAPIO-CL engine described by the configuration
     [[nodiscard]] capiocl::engine::Engine *createCapioClEngine() const;
 
-    /// @brief The real directory of the virtual "/" given with -r, empty if not given
+    /// @brief The real directory of the virtual "/" (capio.root), empty if not given
     [[nodiscard]] const std::filesystem::path &getRoot() const;
 
-    /// @brief Where CAPIO-CL keeps the counters of on_close:N: CAPIO_METADATA_DIR, or @p root
+    /// @brief Where CAPIO-CL keeps the counters of on_close:N: capio.metadata_dir, or @p root
     [[nodiscard]] std::filesystem::path getMetadataDir(const std::filesystem::path &root) const;
 
   private:
-    /// @brief The real directory of the virtual "/" (-r), empty if not given
+    using Value = std::variant<bool, long long, std::string>;
+
+    /// @brief Every `capio.*` option, plus the `capiocl.*` ones set by the user
+    std::map<std::string, Value> values;
     std::filesystem::path root;
-    /// @brief CAPIO_METADATA_DIR, empty if not set
-    std::filesystem::path metadata_dir;
-    bool continue_on_error = false;
 
-    long cache_lines           = 0;
-    long cache_line_size       = 0;
-    off64_t file_initial_size  = 0;
-    off64_t prefetch_data_size = 0;
-
-    std::string discovery_type;
-    std::string mcast_address;
-    unsigned int mcast_port = 0;
-    std::string token_directory;
-
-    std::string backend_name;
-    std::string mtcl_protocol;
-    int mtcl_port          = 0;
-    int mtcl_poll_interval = 0;
-
-    long location_query_timeout_ms    = 0;
-    long location_requery_interval_ms = 0;
-
-    std::string capio_cl_config_path;
-    bool capio_cl_dynamic_config = false;
-    bool store_all_in_memory     = false;
+    template <typename T> [[nodiscard]] const T &value(const std::string &key) const;
+    /// @brief The value of a `capiocl.*` option set by the user, if any
+    [[nodiscard]] std::optional<Value> capioClValue(const std::string &key) const;
 };
 
 #endif // CAPIO_RUNTIME_CONFIGURATION_HPP

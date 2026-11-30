@@ -13,13 +13,9 @@
 
 namespace {
 
-/// @brief Sets the configuration of the server to the one of @p arguments
-void configure(std::vector<std::string> arguments) {
-    std::vector<char *> argv;
-    for (auto &argument : arguments) {
-        argv.push_back(argument.data());
-    }
-    RuntimeConfiguration::set(RuntimeConfiguration(static_cast<int>(argv.size()), argv.data()));
+/// @brief Sets the configuration of the server to the one of the @p overrides (key=value)
+void configure(const std::vector<std::string> &overrides) {
+    RuntimeConfiguration::set(RuntimeConfiguration(std::nullopt, overrides));
 }
 
 /// @brief Hands out the requests of @ref script, then throws to end the listener's loop
@@ -54,12 +50,14 @@ TEST(SelectBackendTest, TheConfigurationNamesTheBackend) {
 #endif
          }) {
         EXPECT_EQ(run_in_child([&name, &type] {
-                      std::vector<std::string> arguments{"capio_server", "--no-config"};
+                      std::vector<std::string> arguments;
                       if (!name.empty()) {
-                          arguments.insert(arguments.end(), {"--backend", name});
+                          arguments.push_back("capio.backend.selected=" + std::string(name));
                       }
                       if (name == "mtcl") { // a port no other test uses
-                          arguments.insert(arguments.end(), {"--backend-options", "TCP:7699@1000"});
+                          arguments.insert(arguments.end(),
+                                           {"capio.backend.config.mtcl.port=7699",
+                                            "capio.backend.config.mtcl.poll_interval_us=1000"});
                       }
                       configure(arguments);
                       std::array<char *, 2> argv{const_cast<char *>("capio_server"), nullptr};

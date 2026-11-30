@@ -181,9 +181,7 @@ TEST_F(StorageManagerTestEnvironment, aNewFileHasTheInitialSizeOfTheConfiguratio
     // CAPIO_FILE_INIT_SIZE is read with the configuration, so in a child that sets its own (#326)
     EXPECT_EQ(run_in_child([] {
                   setenv("CAPIO_FILE_INIT_SIZE", "4096", 1);
-                  std::array<char *, 2> argv{const_cast<char *>("capio_server"),
-                                             const_cast<char *>("--no-config")};
-                  RuntimeConfiguration::set(RuntimeConfiguration(argv.size(), argv.data()));
+                  RuntimeConfiguration::set(RuntimeConfiguration());
 
                   EXPECT_EQ(StorageManager::initialFileSize("/sized"), 4096U);
                   CapioFile &file = storage_manager->addFile("/sized");

@@ -32,9 +32,7 @@ class ServerUnitTestEnvironment : public testing::Environment {
     explicit ServerUnitTestEnvironment() = default;
 
     void SetUp() override {
-        std::array<char *, 2> argv{const_cast<char *>("capio_server"),
-                                   const_cast<char *>("--no-config")};
-        RuntimeConfiguration::set(RuntimeConfiguration(argv.size(), argv.data()));
+        RuntimeConfiguration::set(RuntimeConfiguration());
         capio_cl_engine = new capiocl::engine::Engine(false);
         capio_cl_engine->setWorkflowName(CAPIO_DEFAULT_WORKFLOW_NAME);
         client_manager    = new ClientManager();

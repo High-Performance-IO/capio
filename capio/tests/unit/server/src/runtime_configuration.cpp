@@ -10,7 +10,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -21,8 +23,9 @@ class RuntimeConfigurationTest : public testing::Test {
     std::filesystem::path working_dir;
 
     void SetUp() override {
-        for (const auto env : {"CAPIO_CACHE_LINES", "CAPIO_CACHE_LINE_SIZE", "CAPIO_FILE_INIT_SIZE",
-                               "CAPIO_PREFETCH_DATA_SIZE"}) {
+        for (const auto env :
+             {"CAPIO_CACHE_LINES", "CAPIO_CACHE_LINE_SIZE", "CAPIO_FILE_INIT_SIZE",
+              "CAPIO_PREFETCH_DATA_SIZE", "CAPIO_METADATA_DIR", "CAPIO_WORKFLOW_NAME"}) {
             const char *value      = std::getenv(env);
             saved_environment[env] = value ? std::optional<std::string>{value} : std::nullopt;
             unsetenv(env);
@@ -37,20 +40,32 @@ class RuntimeConfigurationTest : public testing::Test {
         }
     }
 
-    static RuntimeConfiguration parse(std::vector<std::string> arguments) {
-        std::vector<char *> argv;
-        argv.reserve(arguments.size());
-        for (auto &argument : arguments) {
-            argv.push_back(argument.data());
+    /// @brief A configuration from @p overrides (key=value), no file
+    static RuntimeConfiguration parse(const std::vector<std::string> &overrides = {}) {
+        return RuntimeConfiguration(std::nullopt, overrides);
+    }
+
+    /// @brief A configuration from a YAML file with @p content, then @p overrides
+    RuntimeConfiguration parseFile(const std::string &content,
+                                   const std::vector<std::string> &overrides = {}) {
+        const auto file = std::filesystem::temp_directory_path() /
+                          ("capio_config_" + std::to_string(getpid()) + ".yaml");
+        std::ofstream(file) << content;
+        try {
+            auto config = RuntimeConfiguration(file, overrides);
+            std::filesystem::remove(file);
+            return config;
+        } catch (...) {
+            std::filesystem::remove(file);
+            throw;
         }
-        return {static_cast<int>(argv.size()), argv.data()};
     }
 };
 
 } // namespace
 
 TEST_F(RuntimeConfigurationTest, UsesDefaultsWithNoConfig) {
-    const auto config = parse({"capio_server", "--no-config"});
+    const auto config = parse();
 
     EXPECT_TRUE(config.getRoot().empty());
     EXPECT_FALSE(config.getContinueOnError());
@@ -58,7 +73,7 @@ TEST_F(RuntimeConfigurationTest, UsesDefaultsWithNoConfig) {
     EXPECT_EQ(config.getMulticastDiscoveryAddress(), CAPIO_MCAST_ADV_DEFAULT_ADDR);
     EXPECT_EQ(config.getMulticastDiscoveryPort(), CAPIO_MCAST_ADV_DEFAULT_PORT);
     EXPECT_EQ(config.getFsDiscoveryTokenDirectory(), CAPIO_FS_DEFAULT_TOKEN_DIRECTORY);
-    EXPECT_TRUE(config.getBackendName().empty());
+    EXPECT_EQ(config.getBackendName(), "none");
     EXPECT_EQ(config.getMtclProtocol(), CAPIO_MTCL_DEFAULT_PROTOCOL);
     EXPECT_EQ(config.getMtclPort(), CAPIO_MTCL_DEFAULT_PORT);
     EXPECT_EQ(config.getMtclPollInterval(), CAPIO_MTCL_DEFAULT_POLL_INTERVAL);
@@ -72,17 +87,35 @@ TEST_F(RuntimeConfigurationTest, UsesDefaultsWithNoConfig) {
 }
 
 TEST_F(RuntimeConfigurationTest, ParsesExplicitOptions) {
-    const auto config =
-        parse({"capio_server", "--no-config", "--backend", "mtcl", "--backend-options",
-               "TCP:7601@50", "--discovery", "fs", "--mcast-addr", "239.1.2.3", "--mcast-port",
-               "12345", "--token-directory", "/tokens", "--continue-on-error",
-               "--location-query-timeout", "750", "--location-requery-interval", "25"});
+    const auto config = parseFile(R"(
+capio:
+  continue_on_error: true
+  backend:
+    selected: mtcl
+    config:
+    - mtcl:
+        protocol: TCP
+        port: 7601
+        poll_interval_us: 50
+  discovery:
+    selected: fs
+    config:
+    - mcast:
+        address: 239.1.2.3
+        port: 12345
+    - fs:
+        token_directory: /tokens
+  location:
+    query_timeout_ms: 750
+)",
+                                  {"capio.location.requery_interval_ms=25"});
 
     EXPECT_EQ(config.getBackendName(), "mtcl");
     EXPECT_EQ(config.getMtclProtocol(), "TCP");
     EXPECT_EQ(config.getMtclPort(), 7601);
     EXPECT_EQ(config.getMtclPollInterval(), 50);
     EXPECT_EQ(config.getDiscoveryType(), CAPIO_FS_PROTO_FLAG);
+    EXPECT_THROW(parse({"capio.discovery.selected=all"}), std::runtime_error);
     EXPECT_EQ(config.getMulticastDiscoveryAddress(), "239.1.2.3");
     EXPECT_EQ(config.getMulticastDiscoveryPort(), 12345);
     EXPECT_EQ(config.getFsDiscoveryTokenDirectory(), "/tokens");
@@ -97,7 +130,7 @@ TEST_F(RuntimeConfigurationTest, ReadsEnvironment) {
     setenv("CAPIO_FILE_INIT_SIZE", "4096", 1);
     setenv("CAPIO_PREFETCH_DATA_SIZE", "1024", 1);
 
-    const auto config = parse({"capio_server", "--no-config"});
+    const auto config = parse();
 
     EXPECT_EQ(config.getCacheLines(), 20);
     EXPECT_EQ(config.getCacheLineSize(), 8192);
@@ -106,7 +139,7 @@ TEST_F(RuntimeConfigurationTest, ReadsEnvironment) {
 }
 
 TEST_F(RuntimeConfigurationTest, CreatesCapioClEngineWithoutConfigFile) {
-    const auto config = parse({"capio_server", "--no-config", "--mem-only"});
+    const auto config = parse({"capiocl.store_all_in_memory=true"});
     const auto engine = config.createCapioClEngine();
     EXPECT_EQ(engine->getWorkflowName(), CAPIO_DEFAULT_WORKFLOW_NAME);
     delete engine;
@@ -119,8 +152,8 @@ TEST_F(RuntimeConfigurationTest, CreatedEnginesCountClosesAndLeaveTokensUnderThe
     std::ofstream(root / "config.json") << R"({"name": "CAPIO", "IO_Graph": []})";
 
     const std::vector<std::vector<std::string>> servers = {
-        {"capio_server", "--no-config", "-r", root.string()},
-        {"capio_server", "-c", (root / "config.json").string(), "-r", root.string()}};
+        {"capio.root=" + root.string()},
+        {"capio.root=" + root.string(), "capiocl.config_path=" + (root / "config.json").string()}};
     for (size_t i = 0; i < servers.size(); ++i) {
         const auto config = parse(servers[i]);
         EXPECT_EQ(config.getRoot(), root);
@@ -145,7 +178,7 @@ TEST_F(RuntimeConfigurationTest, WithoutRootNoTokensAreWritten) {
     const auto working_dir = std::filesystem::canonical(dir);
     std::filesystem::current_path(working_dir);
 
-    const auto config = parse({"capio_server", "--no-config"});
+    const auto config = parse();
     EXPECT_TRUE(config.getRoot().empty());
     const std::unique_ptr<capiocl::engine::Engine> engine(config.createCapioClEngine());
     engine->setCommitted("/f");
@@ -155,25 +188,95 @@ TEST_F(RuntimeConfigurationTest, WithoutRootNoTokensAreWritten) {
 }
 
 TEST_F(RuntimeConfigurationTest, RejectsInvalidConfigurations) {
-    EXPECT_THROW(parse({"capio_server"}), std::runtime_error);
-    EXPECT_THROW(parse({"capio_server", "--no-config", "--unknown"}), std::runtime_error);
-    EXPECT_THROW(parse({"capio_server", "--no-config", "--discovery", "dns"}), std::runtime_error);
-    EXPECT_THROW(parse({"capio_server", "--no-config", "--backend", "mtcl", "--backend-options",
-                        "TCP:7601"}),
+    EXPECT_THROW(parse({"capio.unknown=1"}), std::runtime_error);
+    EXPECT_THROW(parse({"unknown.key=1"}), std::runtime_error);
+    EXPECT_THROW(parse({"no-equal-sign"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.discovery.selected=dns"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.backend.config.mtcl.port=0"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.backend.config.mtcl.port=70000"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.backend.config.mtcl.port=76x"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.backend.config.mtcl.poll_interval_us=0"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.location.query_timeout_ms=0"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.location.requery_interval_ms=-5"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.location.query_timeout_ms=soon"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.continue_on_error=maybe"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.root=/does/not/exist"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.root=/proc/self/status"}), std::runtime_error);
+}
+
+TEST_F(RuntimeConfigurationTest, ReadsAYamlFile) {
+    const auto config = parseFile("# a comment\ncapio:\n  cache:\n    lines: 7\n"
+                                  "capio.cache.line_size: 4096\n");
+    EXPECT_EQ(config.getCacheLines(), 7);
+    EXPECT_EQ(config.getCacheLineSize(), 4096);
+    EXPECT_NO_THROW(parseFile("")); // an empty file is the defaults
+}
+
+TEST_F(RuntimeConfigurationTest, RejectsInvalidYamlFiles) {
+    EXPECT_THROW(RuntimeConfiguration(std::filesystem::path("/does/not/exist.yaml")),
                  std::runtime_error);
-    EXPECT_THROW(parse({"capio_server", "--no-config", "--backend", "mtcl", "--backend-options",
-                        "TCP:port@50"}),
+    EXPECT_THROW(parseFile("capio: [unclosed"), std::runtime_error);
+    EXPECT_THROW(parseFile("- a\n- list\n"), std::runtime_error);
+    EXPECT_THROW(parseFile("capio:\n  cache:\n    lines: [1, 2]\n"), std::runtime_error);
+    EXPECT_THROW(parseFile("capio:\n  cache:\n    lines: many\n"), std::runtime_error);
+    EXPECT_THROW(parseFile("capio:\n  nonsense: 1\n"), std::runtime_error);
+    EXPECT_THROW(parseFile("capio:\n  backend:\n    config:\n    - mtcl\n"), std::runtime_error);
+    EXPECT_THROW(parseFile("capio:\n  backend:\n    config:\n    - mtcl:\n        port: 0\n"),
                  std::runtime_error);
-    EXPECT_THROW(parse({"capio_server", "--no-config", "--location-query-timeout", "0"}),
-                 std::runtime_error);
-    EXPECT_THROW(parse({"capio_server", "--no-config", "--location-requery-interval", "-5"}),
-                 std::runtime_error);
-    EXPECT_THROW(parse({"capio_server", "--no-config", "--location-query-timeout", "soon"}),
-                 std::runtime_error);
-    EXPECT_THROW(parse({"capio_server", "--no-config", "-r", "/does/not/exist"}),
-                 std::runtime_error);
-    EXPECT_THROW(parse({"capio_server", "--no-config", "-r", "/proc/self/status"}),
-                 std::runtime_error);
+}
+
+TEST_F(RuntimeConfigurationTest, TheOverridesBeatTheFileAndTheFileBeatsTheEnvironment) {
+    setenv("CAPIO_CACHE_LINES", "20", 1);
+    setenv("CAPIO_CACHE_LINE_SIZE", "8192", 1);
+    const auto config = parseFile("capio.cache.lines: 30\ncapio.cache.line_size: 4096\n",
+                                  {"capio.cache.line_size=2048"});
+    EXPECT_EQ(config.getCacheLines(), 30);
+    EXPECT_EQ(config.getCacheLineSize(), 2048);
+}
+
+TEST_F(RuntimeConfigurationTest, TheTemplateIsAValidConfiguration) {
+    std::ostringstream output;
+    RuntimeConfiguration::writeTemplate(output);
+    // The template is the defaults, so it changes nothing
+    const auto defaults = parse();
+    const auto config   = parseFile(output.str());
+    EXPECT_EQ(config.getBackendName(), defaults.getBackendName());
+    EXPECT_EQ(config.getCacheLines(), defaults.getCacheLines());
+    EXPECT_EQ(config.getMtclPort(), defaults.getMtclPort());
+    EXPECT_FALSE(config.hasConfig());
+    EXPECT_NE(output.str().find("\ncapiocl:\n"), std::string::npos);
+    EXPECT_NE(output.str().find("# workflow_name:"), std::string::npos); // the server chooses it
+}
+
+TEST_F(RuntimeConfigurationTest, TheTemplateKeepsWhatTheServerChooses) {
+    char dir[] = "/tmp/capio_template_XXXXXX";
+    ASSERT_NE(mkdtemp(dir), nullptr);
+    const auto root = std::filesystem::canonical(dir);
+    std::ofstream(root / "config.json") << R"({"name": "from_json", "IO_Graph": []})";
+    std::ostringstream output;
+    RuntimeConfiguration::writeTemplate(output);
+
+    // The template gives CAPIO-CL what the server gives it: the name stays the one of the JSON
+    // file, and capio.root still starts the file system monitor
+    const auto config =
+        parseFile(output.str(), {"capio.root=" + root.string(),
+                                 "capiocl.config_path=" + (root / "config.json").string()});
+    const std::unique_ptr<capiocl::engine::Engine> engine(config.createCapioClEngine());
+    EXPECT_EQ(engine->getWorkflowName(), "from_json");
+    engine->setCommitRule("/f", capiocl::commitRules::ON_CLOSE);
+    engine->setCommitedCloseNumber("/f", 1);
+    EXPECT_TRUE(engine->increaseCloseCount("/f"));
+    EXPECT_TRUE(std::filesystem::exists(root / ".f.commit"));
+    std::filesystem::remove_all(root);
+}
+
+TEST_F(RuntimeConfigurationTest, TheResolvedConfigurationIsAValidConfiguration) {
+    std::ostringstream output;
+    parse({"capio.cache.lines=3", "capiocl.workflow_name=wf"}).write(output);
+    const auto config = parseFile(output.str());
+    EXPECT_EQ(config.getCacheLines(), 3);
+    const std::unique_ptr<capiocl::engine::Engine> engine(config.createCapioClEngine());
+    EXPECT_EQ(engine->getWorkflowName(), "wf");
 }
 
 TEST_F(RuntimeConfigurationTest, NamesInTheConfigurationAreVirtual) {
@@ -187,8 +290,10 @@ TEST_F(RuntimeConfigurationTest, NamesInTheConfigurationAreVirtual) {
         << R"({"name": "reader", "input_stream": ["out.dat"], "output_stream": []}]})";
 
     // Wherever the server runs and whatever -r says, a name is a path inside CAPIO_DIR
-    for (const auto &extra : std::vector<std::vector<std::string>>{{}, {"-r", root.string()}}) {
-        std::vector<std::string> arguments{"capio_server", "-c", (root / "config.json").string()};
+    for (const auto &extra :
+         std::vector<std::vector<std::string>>{{}, {"capio.root=" + root.string()}}) {
+        std::vector<std::string> arguments{"capiocl.config_path=" +
+                                           (root / "config.json").string()};
         arguments.insert(arguments.end(), extra.begin(), extra.end());
         const std::unique_ptr<capiocl::engine::Engine> engine(
             parse(arguments).createCapioClEngine());
@@ -200,31 +305,29 @@ TEST_F(RuntimeConfigurationTest, NamesInTheConfigurationAreVirtual) {
     std::filesystem::remove_all(root);
 }
 
-TEST_F(RuntimeConfigurationTest, RejectsInvalidMtclOptions) {
-    for (const auto *options : {"7601@50", ":7601@50", "TCP:@50", "TCP:7601@", "TCP:7601:1@50",
-                                "TCP:7601@50@1", "TCP:0@50", "TCP:70000@50", "TCP:76x@50",
-                                "TCP:7601@0", "TCP:7601@5x", "TCP:99999999999@50"}) {
-        EXPECT_THROW(parse({"capio_server", "--no-config", "--backend", "mtcl", "--backend-options",
-                            options}),
-                     std::runtime_error)
-            << options;
-    }
-    // Only the MTCL backend reads them
-    EXPECT_NO_THROW(
-        parse({"capio_server", "--no-config", "--backend", "mpi", "--backend-options", "x"}));
+TEST_F(RuntimeConfigurationTest, ADynamicConfigurationIsAConfiguration) {
+    EXPECT_TRUE(parse({"capiocl.dynamic_api.enabled=true"}).hasConfig());
+    EXPECT_TRUE(parse({"capiocl.config_path=config.json"}).hasConfig());
+    EXPECT_FALSE(parse({"capiocl.dynamic_api.enabled=false"}).hasConfig());
+    EXPECT_FALSE(parse().hasConfig());
 }
 
-TEST_F(RuntimeConfigurationTest, ADynamicConfigurationIsAConfiguration) {
-    EXPECT_TRUE(parse({"capio_server", "-c", "dynamic"}).hasConfig());
-    EXPECT_TRUE(parse({"capio_server", "-c", "config.json"}).hasConfig());
-    EXPECT_FALSE(parse({"capio_server", "--no-config"}).hasConfig());
+TEST_F(RuntimeConfigurationTest, TheWorkflowNameComesFromTheEnvironmentOrTheConfiguration) {
+    setenv("CAPIO_WORKFLOW_NAME", "from_env", 1);
+    {
+        const std::unique_ptr<capiocl::engine::Engine> engine(parse().createCapioClEngine());
+        EXPECT_EQ(engine->getWorkflowName(), "from_env");
+    }
+    const std::unique_ptr<capiocl::engine::Engine> engine(
+        parse({"capiocl.workflow_name=from_config"}).createCapioClEngine());
+    EXPECT_EQ(engine->getWorkflowName(), "from_config");
 }
 
 TEST_F(RuntimeConfigurationTest, TheMetadataDirectoryIsTheRootUnlessSet) {
     unsetenv("CAPIO_METADATA_DIR");
-    EXPECT_EQ(parse({"capio_server", "--no-config"}).getMetadataDir("/root"), "/root");
+    EXPECT_EQ(parse().getMetadataDir("/root"), "/root");
     setenv("CAPIO_METADATA_DIR", "/metadata", 1);
-    EXPECT_EQ(parse({"capio_server", "--no-config"}).getMetadataDir("/root"), "/metadata");
+    EXPECT_EQ(parse().getMetadataDir("/root"), "/metadata");
     unsetenv("CAPIO_METADATA_DIR");
 }
 
@@ -232,33 +335,43 @@ TEST_F(RuntimeConfigurationTest, TheMetadataDirectoryIsTheRootUnlessSet) {
  * initialize() is what the server's main calls: it sets the configuration that get() returns, or
  * exits. In children, as it changes the global configuration and the logger.
  */
+namespace {
+int initialize_with(std::vector<std::string> arguments) {
+    arguments.insert(arguments.begin(), "capio_server");
+    std::vector<char *> argv;
+    for (auto &argument : arguments) {
+        argv.push_back(argument.data());
+    }
+    RuntimeConfiguration::initialize(static_cast<int>(argv.size()), argv.data());
+    return 99; // reached only if initialize() returns
+}
+} // namespace
+
 TEST_F(RuntimeConfigurationTest, InitializeSetsTheConfigurationOrExits) {
     EXPECT_EQ(run_in_child([] {
-                  std::vector<std::string> arguments{"capio_server", "--no-config", "--backend",
-                                                     "mpi", "--continue-on-error"};
-                  std::vector<char *> argv;
-                  for (auto &argument : arguments) {
-                      argv.push_back(argument.data());
-                  }
-                  RuntimeConfiguration::initialize(static_cast<int>(argv.size()), argv.data());
+                  initialize_with({"-o", "capio.backend.selected=mpi", "--set",
+                                   "capio.continue_on_error=true", "--set=capio.cache.lines=4"});
                   EXPECT_EQ(RuntimeConfiguration::get().getBackendName(), "mpi");
                   EXPECT_TRUE(RuntimeConfiguration::get().getContinueOnError());
+                  EXPECT_EQ(RuntimeConfiguration::get().getCacheLines(), 4);
+              }),
+              0);
+    EXPECT_EQ(run_in_child([] {
+                  initialize_with({}); // no file: the defaults
+                  EXPECT_EQ(RuntimeConfiguration::get().getBackendName(), "none");
               }),
               0);
 
     for (const auto &[arguments, status] : std::vector<std::pair<std::vector<std::string>, int>>{
-             {{"capio_server"}, EXIT_FAILURE},              // no configuration
-             {{"capio_server", "--help"}, EXIT_SUCCESS}}) { // the usage, and nothing else
-        EXPECT_EQ(run_in_child([arguments] {
-                      auto copy = arguments;
-                      std::vector<char *> argv;
-                      for (auto &argument : copy) {
-                          argv.push_back(argument.data());
-                      }
-                      RuntimeConfiguration::initialize(static_cast<int>(argv.size()), argv.data());
-                      _exit(99); // not reached
-                  }),
-                  status)
+             {{"--unknown"}, EXIT_FAILURE},
+             {{"-o"}, EXIT_FAILURE},
+             {{"a.yaml", "b.yaml"}, EXIT_FAILURE},
+             {{"/does/not/exist.yaml"}, EXIT_FAILURE},
+             {{"-o", "capio.unknown=1"}, EXIT_FAILURE},
+             {{"--help"}, EXIT_SUCCESS},    // the usage, and nothing else
+             {{"--genconf"}, EXIT_SUCCESS}, // the template, and nothing else
+             {{"--print-config"}, EXIT_SUCCESS}}) {
+        EXPECT_EQ(run_in_child([arguments] { _exit(initialize_with(arguments)); }), status)
             << arguments.back();
     }
 }

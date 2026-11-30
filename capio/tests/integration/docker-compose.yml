@@ -16,7 +16,9 @@ x-test-service: &test-service
     - -c
     - |
       set -e
-      capio_server -c /config.json -r /shared -b mtcl --discovery fs --token-directory /tokens &
+      capio_server -o capiocl.config_path=/config.json -o capio.root=/shared \
+        -o capio.backend.selected=mtcl -o capio.discovery.selected=fs \
+        -o capio.discovery.config.fs.token_directory=/tokens &
       server_pid=$$!
       cleanup() {
         status=$$?

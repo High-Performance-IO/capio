@@ -14,15 +14,17 @@ endif ()
 # External projects
 #####################################
 FetchContent_Declare(
-        args
-        GIT_REPOSITORY https://github.com/Taywee/args.git
-        GIT_TAG 6.4.7
+        yaml-cpp
+        GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
+        GIT_TAG yaml-cpp-0.9.0
 )
 
-set(ARGS_BUILD_EXAMPLE OFF CACHE INTERNAL "")
-set(ARGS_BUILD_UNITTESTS OFF CACHE INTERNAL "")
+set(YAML_CPP_BUILD_TESTS OFF CACHE INTERNAL "")
+set(YAML_CPP_BUILD_TOOLS OFF CACHE INTERNAL "")
+set(YAML_CPP_BUILD_CONTRIB OFF CACHE INTERNAL "")
+set(YAML_CPP_INSTALL OFF CACHE INTERNAL "")
 
-FetchContent_MakeAvailable(args capio_cl mtcl)
+FetchContent_MakeAvailable(yaml-cpp capio_cl mtcl)
 
 
 #####################################
@@ -77,7 +79,7 @@ calf_set_default_log_dir(${TARGET_NAME} "./capio_logs")
 #####################################
 # Link libraries
 #####################################
-target_link_libraries(${TARGET_NAME} PRIVATE pthread rt stdc++fs libcapio_cl args)
+target_link_libraries(${TARGET_NAME} PRIVATE pthread rt stdc++fs libcapio_cl yaml-cpp::yaml-cpp)
 if (MPI_CXX_FOUND)
     target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_MPI)
     target_link_libraries(${TARGET_NAME} PRIVATE MPI::MPI_CXX)

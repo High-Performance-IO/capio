@@ -11,6 +11,7 @@
 #include <semaphore.h>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <unistd.h>
 #include <unordered_map>
@@ -58,8 +59,17 @@ const capiocl::engine::Engine &CapioCLEngine::get() { return *capio_cl_engine; }
 
 int main(int argc, char **argv) {
 
-    for (const auto line : CAPIO_LOG_SERVER_BANNER) {
-        CALF_PRINT("%s", line);
+    // --genconf and --print-config write a configuration file to the standard output
+    bool prints_only_text = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view argument = argv[i];
+        prints_only_text |= argument == "--genconf" || argument == "--print-config" ||
+                            argument == "-h" || argument == "--help";
+    }
+    if (!prints_only_text) {
+        for (const auto line : CAPIO_LOG_SERVER_BANNER) {
+            CALF_PRINT("%s", line);
+        }
     }
 
     RuntimeConfiguration::initialize(argc, argv);
