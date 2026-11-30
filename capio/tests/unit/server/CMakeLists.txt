@@ -3,7 +3,7 @@
 #####################################
 set(TARGET_NAME capio_server_unit_tests)
 
-FetchContent_MakeAvailable(capio_cl mtcl tomlplusplus)
+FetchContent_MakeAvailable(capio_cl mtcl)
 
 set(TARGET_INCLUDE_FOLDER "${PROJECT_SOURCE_DIR}/capio/server")
 
@@ -15,13 +15,14 @@ if (NOT MPI_CXX_FOUND)
 endif ()
 
 file(GLOB_RECURSE TARGET_TEST_SOURCE
-    "${CMAKE_CURRENT_SOURCE_DIR}/**/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/**/*.cpp"
 )
 
 #####################################
 # Target definition
 #####################################
-add_executable(${TARGET_NAME} ${TARGET_TEST_SOURCE} ${SERVER_SOURCES} )
+add_executable(${TARGET_NAME} ${TARGET_TEST_SOURCE} ${SERVER_SOURCES})
+capio_enable_sanitizers(${TARGET_NAME})
 
 #####################################
 # Include files and directories
@@ -37,7 +38,6 @@ target_sources(${TARGET_NAME} PRIVATE
 target_include_directories(${TARGET_NAME} PRIVATE
         "${TARGET_INCLUDE_FOLDER}/include"
         ${capio_cl_SOURCE_DIR}
-        ${TOMLPLUSPLUS_SOURCE_DIR}/include
 )
 target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${mtcl_SOURCE_DIR}/include)
 
@@ -51,8 +51,7 @@ calf_set_default_log_dir(${TARGET_NAME} "./capio_logs")
 #####################################
 # Link libraries
 #####################################
-target_link_libraries(${TARGET_NAME} PRIVATE GTest::gtest_main rt libcapio_cl
-        tomlplusplus::tomlplusplus)
+target_link_libraries(${TARGET_NAME} PRIVATE GTest::gtest_main rt libcapio_cl args)
 if (MPI_CXX_FOUND)
     target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_MPI)
     target_link_libraries(${TARGET_NAME} PRIVATE MPI::MPI_CXX)

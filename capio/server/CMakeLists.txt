@@ -14,12 +14,15 @@ endif ()
 # External projects
 #####################################
 FetchContent_Declare(
-        tomlplusplus
-        GIT_REPOSITORY https://github.com/marzer/tomlplusplus.git
-        GIT_TAG v3.4.0
+        args
+        GIT_REPOSITORY https://github.com/Taywee/args.git
+        GIT_TAG 6.4.7
 )
 
-FetchContent_MakeAvailable(capio_cl mtcl tomlplusplus)
+set(ARGS_BUILD_EXAMPLE OFF CACHE INTERNAL "")
+set(ARGS_BUILD_UNITTESTS OFF CACHE INTERNAL "")
+
+FetchContent_MakeAvailable(args capio_cl mtcl)
 
 
 #####################################
@@ -33,6 +36,19 @@ endif ()
 # Target definition
 #####################################
 add_executable(${TARGET_NAME} ${TARGET_SOURCES})
+capio_enable_sanitizers(${TARGET_NAME})
+
+#####################################
+# Memory checks Options
+#####################################
+
+string(TOLOWER "${CAPIO_MEMORY_CHECKS}" _capio_memory_checks)
+set(_capio_memory_checks_values full fast none)
+if (NOT _capio_memory_checks IN_LIST _capio_memory_checks_values)
+    message(FATAL_ERROR "CAPIO_MEMORY_CHECKS must be one of: full, fast, none (got '${CAPIO_MEMORY_CHECKS}')")
+endif ()
+string(TOUPPER "${_capio_memory_checks}" _capio_memory_checks)
+target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_MEMORY_CHECKS_${_capio_memory_checks})
 
 #####################################
 # Include files and directories
@@ -48,12 +64,8 @@ target_sources(${TARGET_NAME} PRIVATE
 target_include_directories(${TARGET_NAME} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${capio_cl_SOURCE_DIR}
-        ${TOMLPLUSPLUS_SOURCE_DIR}/include
 )
 target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${mtcl_SOURCE_DIR}/include)
-
-
-target_link_libraries(${TARGET_NAME} PRIVATE tomlplusplus::tomlplusplus)
 
 #####################################
 # set CALF logger component name
@@ -65,7 +77,7 @@ calf_set_default_log_dir(${TARGET_NAME} "./capio_logs")
 #####################################
 # Link libraries
 #####################################
-target_link_libraries(${TARGET_NAME} PRIVATE pthread rt stdc++fs libcapio_cl)
+target_link_libraries(${TARGET_NAME} PRIVATE pthread rt stdc++fs libcapio_cl args)
 if (MPI_CXX_FOUND)
     target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_MPI)
     target_link_libraries(${TARGET_NAME} PRIVATE MPI::MPI_CXX)

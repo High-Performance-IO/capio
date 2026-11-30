@@ -1,13 +1,18 @@
 #include "server/include/storage/capio_file.hpp"
 
+#include <cstring>
+
+#include "common/dirent.hpp"
+
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
+#include "../include/storage/file_buffer.hpp"
 #include "remote/backend.hpp"
 #include "server/include/utils/common.hpp"
+#include "utils/fs_root.hpp"
+#include "utils/server_state.hpp"
 #include "utils/shared_mutex.hpp"
-
-extern Backend *backend;
 
 bool CapioFile::compareSectors::operator()(const std::pair<off64_t, off64_t> &lhs,
                                            const std::pair<off64_t, off64_t> &rhs) const {
@@ -17,31 +22,19 @@ bool CapioFile::compareSectors::operator()(const std::pair<off64_t, off64_t> &lh
 CapioFile::CapioFile() = default;
 
 CapioFile::CapioFile(const bool directory, const unsigned int n_files_expected,
-                     const bool permanent, const off64_t init_size, const int n_close_expected)
-    : _buf_size(init_size), _n_files_expected(n_files_expected + 2),
+                     const bool permanent, const off64_t init_size,
+                     const unsigned int n_close_expected)
+    : _requested_size(init_size), _n_files_expected(n_files_expected + 2),
       _n_close_expected(n_close_expected), _directory(directory), _permanent(permanent) {}
 
 CapioFile::CapioFile(const bool directory, const bool permanent, const off64_t init_size,
                      const unsigned int n_close_expected)
-    : _buf_size(init_size), _n_close_expected(n_close_expected), _directory(directory),
+    : _requested_size(init_size), _n_close_expected(n_close_expected), _directory(directory),
       _permanent(permanent) {}
 
 CapioFile::~CapioFile() {
     START_LOG(gettid(), "call()");
     LOG("Deleting capio_file");
-
-    if (_permanent && _home_node) {
-        if (_directory) {
-            delete[] _buf;
-        } else {
-            if (munmap(_buf, _buf_size) == -1) {
-                CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "WARN: unable to unmap CapioFile: %s",
-                                 strerror(errno));
-            }
-        }
-    } else {
-        delete[] _buf;
-    }
 }
 
 bool CapioFile::isCommitted() const {
@@ -83,11 +76,21 @@ void CapioFile::waitForCommit() const {
     _committed_cv.wait(lock, [this] { return _committed; });
 }
 
+namespace {
+/// @brief Decrement @p counter if it is above 0: these counters never go below zero
+void decrement_if_positive(std::atomic<unsigned int> &counter) {
+    unsigned int value = counter.load();
+    while (value > 0 && !counter.compare_exchange_weak(value, value - 1)) {
+    }
+}
+} // namespace
+
 void CapioFile::close() {
     START_LOG(gettid(), "call()");
     ++_n_close;
-    --_n_opens;
-    LOG("AFTER: _n_close=%d / _n_opens=%d", _n_close.load(), _n_opens.load());
+    // A descriptor inherited by a clone is closed without having been counted as an open
+    decrement_if_positive(_n_opens);
+    LOG("AFTER: _n_close=%u / _n_opens=%u", _n_close.load(), _n_opens.load());
 }
 
 void CapioFile::dump() {
@@ -95,12 +98,8 @@ void CapioFile::dump() {
 
     if (_permanent && !_directory && _home_node) {
         const off64_t size = getFileSize();
-        if (ftruncate(_fd, size) == -1) {
-            ERR_EXIT("ftruncate commit capio_file");
-        }
-        _buf_size = size;
-        if (::close(_fd) == -1) {
-            ERR_EXIT("close commit capio_file");
+        if (auto *mapped = std::get_if<MappedBuffer>(&_buffer); mapped && !mapped->commit(size)) {
+            ERR_EXIT("ftruncate/close commit capio_file");
         }
     }
 }
@@ -108,60 +107,51 @@ void CapioFile::dump() {
 void CapioFile::createBuffer(const std::filesystem::path &path, const bool home_node) {
     START_LOG(gettid(), "call(path=%s, home_node=%s)", path.c_str(), home_node ? "true" : "false");
     std::lock_guard lock(_mutex);
-    if (this->_buf == nullptr) {
+    if (std::visit([](const auto &buf) { return buf.empty(); }, _buffer)) {
         _home_node = home_node;
         if (_permanent && home_node) {
+            const auto real_path = fs_root().real(path);
             if (_directory) {
-                std::filesystem::create_directory(path);
-                std::filesystem::permissions(path, std::filesystem::perms::owner_all);
-                _buf = new char[_buf_size];
+                std::filesystem::create_directory(real_path);
+                std::filesystem::permissions(real_path, std::filesystem::perms::owner_all);
+                _buffer.emplace<HeapBuffer>().allocate(_requested_size);
             } else {
                 LOG("creating mem mapped file");
-                _fd = ::open(path.c_str(), O_RDWR | O_CREAT, S_IRWXU | S_IRGRP | S_IROTH);
-                if (_fd == -1) {
-                    ERR_EXIT("open %s CapioFile constructor", path.c_str());
-                }
-                if (ftruncate(_fd, _buf_size) == -1) {
-                    ERR_EXIT("ftruncate CapioFile constructor");
-                }
-                _buf = static_cast<char *>(
-                    mmap(nullptr, _buf_size, PROT_READ | PROT_WRITE, MAP_SHARED, _fd, 0));
-                if (_buf == MAP_FAILED) {
-                    ERR_EXIT("mmap CapioFile constructor");
+                // switch the active backing to the mmap-backed buffer and map the real file
+                auto &mapped = _buffer.emplace<MappedBuffer>();
+                if (!mapped.allocate(real_path, _requested_size)) {
+                    ERR_EXIT("mmap %s CapioFile constructor", real_path.c_str());
                 }
             }
         } else {
-            _buf = new char[_buf_size];
+            _buffer.emplace<HeapBuffer>().allocate(_requested_size);
         }
     }
 }
 
-void CapioFile::_memcopyCapioFile(char *new_p, const char *old_p) const {
-    // NOTE: do not lock here: this method is private and when reaching control in this function,
-    //       the caller has already locked the mutex
-    START_LOG(gettid(), "call()");
-    for (const auto &[lbound, ubound] : _sectors) {
-        memcpy(new_p + lbound, old_p + lbound, ubound - lbound);
-    }
-}
-
 char *CapioFile::expandBuffer(const off64_t data_size) {
-    const off64_t double_size = _buf_size * 2;
-    const off64_t new_size    = std::max(data_size, double_size);
-    const auto new_buf        = new char[new_size];
-
+    START_LOG(gettid(), "call(data_size=%lld)", static_cast<long long>(data_size));
     std::lock_guard lock(_mutex);
-    _memcopyCapioFile(new_buf, _buf);
-    delete[] _buf;
-    _buf      = new_buf;
-    _buf_size = new_size;
-    return new_buf;
+    std::vector<std::pair<off64_t, off64_t>> sectors;
+    {
+        const shared_lock_guard slg(_mutex_sectors);
+        sectors.assign(_sectors.begin(), _sectors.end());
+    }
+    char *const nb = std::visit([&](auto &buf) { return buf.grow(data_size, sectors); }, _buffer);
+    if (nb == nullptr) {
+        ERR_EXIT("grow buffer of CapioFile to %lld bytes", static_cast<long long>(data_size));
+    }
+    return nb;
 }
 
 // TODO: This is a memory leak that may lead to race conditions. remove exposure of internal buffer
-char *CapioFile::getBuffer() const { return _buf; }
+char *CapioFile::getBuffer() const {
+    return std::visit([](const auto &a) { return a.data(); }, _buffer);
+}
 
-off64_t CapioFile::getBufSize() const { return _buf_size; }
+off64_t CapioFile::getBufSize() const {
+    return std::visit([](const auto &a) { return a.size(); }, _buffer);
+}
 
 // TODO: This is a memory leak that may lead to race conditions. remove exposure of internal buffer
 const std::vector<std::pair<int, int>> &CapioFile::getFds() const { return _threads_fd; }
@@ -241,11 +231,9 @@ void CapioFile::insertSector(off64_t new_start, off64_t new_end) {
     _data_avail_cv.notify_all();
 }
 
-bool CapioFile::closed() const {
-    return _n_close_expected == 0 || _n_close == static_cast<int>(_n_close_expected);
-}
+bool CapioFile::closed() const { return _n_close_expected == 0 || _n_close == _n_close_expected; }
 
-bool CapioFile::deletable() const { return _n_opens <= 0; }
+bool CapioFile::deletable() const { return _n_opens == 0; }
 
 bool CapioFile::isDirectory() const { return _directory; }
 
@@ -253,56 +241,35 @@ void CapioFile::open() { ++_n_opens; }
 
 off64_t CapioFile::seekData(off64_t offset) const {
     START_LOG(gettid(), "call(offset=%ld)", offset);
+    // As Linux: the first data at or after offset, or -1 (ENXIO) when there is none
     const shared_lock_guard slg(_mutex_sectors);
-    if (_sectors.empty()) {
-        if (offset == 0) {
-            return 0;
-        } else {
-            return -1;
+    if (offset < 0) {
+        return -1;
+    }
+    for (const auto &[start, end] : _sectors) {
+        if (offset < end) {
+            return std::max(offset, start);
         }
     }
-    auto it = _sectors.upper_bound(std::make_pair(offset, 0));
-    if (it == _sectors.begin()) {
-        return it->first;
-    }
-    --it;
-    if (offset <= it->second) {
-        return offset;
-    } else {
-        ++it;
-        if (it == _sectors.end()) {
-            return -1;
-        } else {
-            return it->first;
-        }
-    }
+    return -1;
 }
 
 off64_t CapioFile::seekHole(off64_t offset) const {
     START_LOG(gettid(), "call(offset=%ld)", offset);
+    // As Linux: the first hole at or after offset, the end of the file being one, or -1 (ENXIO)
+    // at or past the end
     const shared_lock_guard slg(_mutex_sectors);
-    if (_sectors.empty()) {
-        if (offset == 0) {
-            return 0;
-        } else {
-            return -1;
+    if (offset < 0 || _sectors.empty() || offset >= _sectors.rbegin()->second) {
+        return -1;
+    }
+    off64_t hole = offset;
+    for (const auto &[start, end] : _sectors) {
+        if (start > hole) {
+            break;
         }
+        hole = std::max(hole, end);
     }
-    auto it = _sectors.upper_bound(std::make_pair(offset, 0));
-    if (it == _sectors.begin()) {
-        return offset;
-    }
-    --it;
-    if (offset <= it->second) {
-        return it->second;
-    } else {
-        ++it;
-        if (it == _sectors.end()) {
-            return -1;
-        } else {
-            return offset;
-        }
-    }
+    return hole;
 }
 
 void CapioFile::removeFd(int tid, int fd) {
@@ -315,14 +282,28 @@ void CapioFile::removeFd(int tid, int fd) {
 
 void CapioFile::readFromNode(const std::string &dest, off64_t offset, off64_t buffer_size) const {
     std::lock_guard lock(_mutex);
-    backend->recv_file(_buf + offset, buffer_size, dest);
+    backend->recv_file(getBuffer() + offset, buffer_size, dest);
 }
 
 void CapioFile::readFromQueue(SPSCQueue &queue, size_t offset, long int num_bytes) const {
     START_LOG(gettid(), "call()");
 
     std::lock_guard lock(_mutex);
-    queue.read(_buf + offset, num_bytes);
+    queue.read(getBuffer() + offset, num_bytes);
+}
+
+void CapioFile::copyFromFile(const CapioFile &src, const off64_t src_offset,
+                             const off64_t dst_offset, const off64_t num_bytes) const {
+    START_LOG(gettid(), "call(src_offset=%ld, dst_offset=%ld, num_bytes=%ld)", src_offset,
+              dst_offset, num_bytes);
+
+    if (&src == this) {
+        std::lock_guard lock(_mutex);
+        memmove(getBuffer() + dst_offset, getBuffer() + src_offset, num_bytes);
+        return;
+    }
+    std::scoped_lock lock(_mutex, src._mutex);
+    memcpy(getBuffer() + dst_offset, src.getBuffer() + src_offset, num_bytes);
 }
 
 off64_t CapioFile::_getStoredSize() const {
@@ -333,7 +314,7 @@ off64_t CapioFile::_getStoredSize() const {
 
 bool CapioFile::bufferToAllocate() const {
     std::lock_guard lg(_mutex);
-    return _buf == nullptr;
+    return std::visit([](const auto &buf) { return buf.empty(); }, _buffer);
 }
 
 off64_t CapioFile::getRealFileSize() const { return this->_real_file_size; }
@@ -344,9 +325,37 @@ bool CapioFile::isFirstWrite() const { return this->_first_write; }
 
 void CapioFile::registerFirstWrite() { this->_first_write = false; }
 
-void CapioFile::incrementDirectoryFileCount(const int count) {
+void CapioFile::incrementDirectoryFileCount(const unsigned int count) {
     this->_n_files += count;
     this->_data_avail_cv.notify_all();
+}
+
+bool CapioFile::removeDirectoryEntry(const std::string &name) {
+    START_LOG(gettid(), "call(name=%s)", name.c_str());
+    std::lock_guard lock(_mutex);
+    std::lock_guard sectors_lock(_mutex_sectors);
+    const auto end  = _sectors.empty() ? 0 : _sectors.rbegin()->second;
+    char *const buf = getBuffer();
+    if (buf == nullptr || end <= 0) {
+        return false;
+    }
+    // The listing is an array of fixed-size records, which getdents hands out by index.
+    constexpr off64_t record = sizeof(linux_dirent64);
+    for (off64_t offset = 0; offset + record <= end; offset += record) {
+        auto *entry = reinterpret_cast<linux_dirent64 *>(buf + offset);
+        if (name != entry->d_name) {
+            continue;
+        }
+        std::memmove(buf + offset, buf + offset + record, end - offset - record);
+        _sectors.clear();
+        if (end - record > 0) {
+            _sectors.insert({0, end - record});
+        }
+        decrement_if_positive(_n_files);
+        LOG("removed entry %s", name.c_str());
+        return true;
+    }
+    return false;
 }
 
 unsigned int CapioFile::getCurrentDirectoryFileCount() const { return this->_n_files; }

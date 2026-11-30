@@ -1,38 +1,47 @@
-# CAPIO
+# CAPIO: Cross-Application Programmable I/O
 
-CAPIO (Cross-Application Programmable I/O), is a middleware aimed at injecting streaming capabilities to workflow steps
-without changing the application codebase. It has been proven to work with C/C++ binaries, Fortran Binaries, JAVA,
-python and bash. 
+CAPIO is a middleware aimed at injecting streaming capabilities into workflow steps without changing the application
+codebase. It has been proven to work with C/C++ binaries, Fortran, Java, Python, and Bash.
 
 [![codecov](https://codecov.io/gh/High-Performance-IO/capio/graph/badge.svg?token=6ATRB5VJO3)](https://codecov.io/gh/High-Performance-IO/capio)
 ![CI-Tests](https://github.com/High-Performance-IO/capio/actions/workflows/ci-tests.yaml/badge.svg)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://raw.githubusercontent.com/High-Performance-IO/capio/master/LICENSE)
 
-## Capio Bibliography
+> [!TIP]
+> MPI is optional. CAPIO servers can communicate through MTCL, or run with no backend at all to only coordinate I/O
+> operations between workflow steps on a single node.
 
-- [![CAPIO methodology](https://img.shields.io/badge/CAPIO%20Methodology%20(Use%20this%20to%20cite%20CAPIO)-10.1016/j.future.2025.108159-%23cc5500?logo=doi&logoColor=white&labelColor=2b2b2b)](http://dx.doi.org/10.1016/j.future.2025.108159)
-- [![CAPIO middleware](https://img.shields.io/badge/HiPC%202023%20Paper-10.1109/HiPC58850.2023.00031-%23cc5500?logo=doi&logoColor=white&labelColor=2b2b2b)](http://dx.doi.org/10.1109/HiPC58850.2023.00031)
+Supported architectures:
 
-## Build and run tests
+- ![x86_64](https://img.shields.io/badge/x86__64_/_amd64-supported-50C878.svg)
+- ![ARM64](https://img.shields.io/badge/ARM64_/_aarch64-supported-50C878.svg)
+- ![RISC-V](https://img.shields.io/badge/RISC--V_(riscv64)-in_progress-orange.svg)
+
+## Install with Spack
+
+CAPIO is available through the High Performance IO Spack repository. See
+[High-Performance-IO/hpio-spack](https://github.com/High-Performance-IO/hpio-spack) for instructions.
+
+## Manual build and install
 
 ### Dependencies
 
-CAPIO depends on the following software that needs to be manually installed:
+Required: `cmake >= 3.15`, a `C++17` (or newer) compiler (CI tests GCC 12–16 and Clang 13–23), `pthreads`.
 
-- `cmake >=3.15`
-- `c++17` or newer
-- `pthreads`
+Optional: MPI. When CMake finds it, CAPIO builds the `mpi` and `mpisync` server backends. Otherwise CAPIO builds
+without MPI support, and the `mtcl` backend remains available.
 
-`openmpi` is optional. When CMake finds it, CAPIO builds and enables the `mpi` and `mpisync` server backends;
-otherwise, CAPIO builds without MPI support and the MTCL backend remains available.
-The following dependencies are automatically fetched during the CMake configuration phase and built as needed.
+Fetched and built during the CMake configuration:
 
-- [CAPIO-CL](https://github.com/High-Performance-IO/CAPIO-CL) handles CAPIO-CL configuration and enforces streaming directives.
-- [CALF](https://github.com/High-Performance-IO/CALF) provides logging and CLI output.
-- [alpha-unito/syscall_intercept](https://github.com/alpha-unito/syscall_intercept) intercepts system calls (forked from `pmem/syscall_intercept`).
-- [ParaGroup/MTCL](https://github.com/ParaGroup/MTCL) provides dynamic, multi-backend communication between CAPIO server instances.
+- [CAPIO-CL](https://github.com/High-Performance-IO/CAPIO-CL) parses CAPIO-CL configuration files and enforces
+  streaming directives.
+- [CALF](https://github.com/High-Performance-IO/calf) provides logging and CLI output.
+- [alpha-unito/syscall_intercept](https://github.com/alpha-unito/syscall_intercept) intercepts system calls (a fork of
+  `pmem/syscall_intercept` with aarch64 support).
+- [ParaGroup/MTCL](https://github.com/ParaGroup/MTCL) provides multi-protocol communication between CAPIO servers.
+- [Taywee/args](https://github.com/Taywee/args) parses the server command-line arguments.
 
-### Compile capio
+### Compile CAPIO
 
 ```bash
 git clone https://github.com/High-Performance-IO/capio.git capio && cd capio
@@ -42,147 +51,48 @@ cmake --build . -j$(nproc)
 sudo cmake --install .
 ```
 
-It is also possible to enable log in CAPIO, by defining `-DCAPIO_LOG=TRUE`.
+### CMake options
 
-## Use CAPIO in your code
+| Option                                     | Default | Description                                                  |
+|--------------------------------------------|---------|--------------------------------------------------------------|
+| `-DCAPIO_LOG=TRUE`                         | `FALSE` | Enable logging. Only takes effect in `Debug` builds          |
+| `-DCAPIO_BUILD_TESTS=TRUE`                 | `FALSE` | Build the test suite                                         |
+| `-DCAPIO_BUILD_SERVER=FALSE`               | `TRUE`  | Skip building `capio_server`                                 |
+| `-DCAPIO_BUILD_POSIX=FALSE`                | `TRUE`  | Skip building `libcapio_posix.so`                            |
+| `-DCAPIO_MEMORY_CHECKS=<full\|fast\|none>` | `full`  | How the server checks node memory before allocating buffers |
+| `-DCAPIO_SANITIZERS=address,undefined`     | empty   | Build the server and the unit tests with these sanitizers   |
 
-Good news! You don't need to modify your code to benefit from the features of CAPIO. You have only to do three steps (
-the first is optional).
+If a requested file buffer is larger than the memory reported by `CAPIO_MEMORY_CHECKS`, the allocation is capped to
+that memory, and a warning is printed when it is less than 10% of the requested size:
 
-1. (Optional) Write a [CAPIO-CL](https://github.com/High-Performance-IO/CAPIO-CL) JSON file describing the
-   streaming semantics of your workflow, and reference it from the server configuration
-   (`capiocl.config_path`).
+- `full`: reads `MemAvailable` from `/proc/meminfo` (free memory plus reclaimable cache). This is the only way to know
+  the memory that is actually allocatable.
+- `fast`: reads only the free memory with `sysconf`, without file I/O. It ignores reclaimable cache, so allocations
+  may be capped more than needed.
+- `none`: disables the check.
 
-2. Launch the CAPIO daemons on the machines in which you want to execute your program (one daemon for each node),
-   optionally passing a TOML configuration file:
-   ```bash
-   [mpiexec -N 1 --hostfile your_hostfile] capio_server [capio.toml] [-o key=value ...]
-   ```
-   On startup, the server prints the environment variables your applications must be launched with.
+### Documentation
 
-3. Launch your programs preloading the CAPIO shared library like this:
-   ```bash
-   CAPIO_DIR=your_capiodir      \
-   CAPIO_WORKFLOW_NAME=wfname   \
-   CAPIO_APP_NAME=appname       \
-   LD_PRELOAD=libcapio_posix.so \
-   ./your_app <args>
-    ```
-
-> [!WARNING]
-> `CAPIO_DIR` must be specified when launching a program with the CAPIO library. if `CAPIO_DIR` is not specified, CAPIO
-> will not intercept syscalls. Its value must match `capio.directory` of the server.
-
-### Server configuration
-
-Every server setting has a default, so a configuration file is only needed for what you want to change. Each
-setting is resolved, from lowest to highest priority, from:
-
-1. the built-in default;
-2. the corresponding legacy environment variable, if any (`CAPIO_DIR`, `CAPIO_CACHE_LINES`, `CAPIO_CACHE_LINE_SIZE`,
-   `CAPIO_FILE_INIT_SIZE`, `CAPIO_PREFETCH_DATA_SIZE`);
-3. the TOML configuration file given as argument;
-4. the `-o key=value` (or `--set key=value`) command line overrides, which may be repeated.
+The source code documentation can be generated with Doxygen, using the
+[doxygen-awesome-css](https://github.com/jothepro/doxygen-awesome-css) theme:
 
 ```bash
-capio_server --genconf > capio.toml   # documented template with every setting and its default
-capio_server --print-config capio.toml -o capio.backend.type=mtcl   # show the resolved configuration
-capio_server capio.toml -o capio.directory=/tmp/capio
+cd doxy
+git clone --depth 1 https://github.com/jothepro/doxygen-awesome-css.git theme
+doxygen Doxyfile
 ```
 
-For example, a multi-node deployment that uses the MTCL backend and discovers other servers through a shared
-directory only needs:
+The HTML output is written to `doxy/html`.
 
-```toml
-[capio]
-directory = "/tmp/capio"
+## Using CAPIO
 
-[capio.backend]
-type = "mtcl"            # none (default), mtcl, mpi, mpisync
+You don't need to modify your application code. Just follow these steps.
 
-[capio.backend.mtcl]
-protocol = "TCP"         # see https://github.com/ParaGroup/MTCL for the supported protocols
-port = 7600
+### 1. Write a configuration file
 
-[capio.discovery]
-type = "fs"              # mcast (default) or fs
-
-[capio.discovery.fs]
-token_directory = "/shared/capio_tokens"
-
-[capiocl]
-config_path = "workflow.json"
-```
-
-Keys under `[capio]` configure the CAPIO server, while keys under `[capiocl]` are forwarded to CAPIO-CL. Unknown keys,
-values of the wrong type and invalid values are reported at startup, so typos do not go unnoticed.
-
-If no configuration file is given, the server prints a warning stating that it is running with the built-in defaults,
-which values were taken from the environment, and the resulting backend, CAPIO-CL workflow file and monitor state.
-
-#### CAPIO-CL commit monitors
-
-CAPIO-CL provides two optional commit monitors, which share the commit state (and home node) of files among CAPIO-CL
-engines, for example with other tools built on CAPIO-CL. **Both are disabled by default** and are started only when
-explicitly enabled:
-
-```toml
-[capiocl.monitor.mcast]
-enabled = true            # exchange commit/home node messages over UDP multicast
-delay_ms = 300
-commit = { ip = "224.224.224.1", port = 12345 }
-homenode = { ip = "224.224.224.2", port = 12345 }
-
-[capiocl.monitor.filesystem]
-enabled = true            # record commits/home nodes as token files
-metadata_dir = "/shared/capiocl_metadata"   # must be shared among nodes
-```
-
-The CAPIO server does not rely on them: it tracks file commits and locations by itself, so leaving them disabled does
-not change CAPIO semantics and avoids their background threads, multicast traffic and token files. Note that
-CAPIO servers built against CAPIO-CL 1.x ran with both monitors enabled: if you relied on that behaviour, enable them
-explicitly as shown above.
-
-### POSIX environment variables
-
-Preloaded applications are configured only through environment variables:
-
-#### Logging
-
-- `CAPIO_LOG_LEVEL` controls the application log level. This variable works only
-  if `-DCAPIO_LOG=TRUE` was specified during cmake phase;
-- `CAPIO_LOG_PREFIX` specifies the prefix of
-  the logfile name to which capio will log to. The default value is `posix_thread_`, which means that capio will log by
-  default to a set of files called `posix_thread_*.log`;
-- `CAPIO_LOG_DIR` specifies the log directory. It defaults to `capio_logs`.
-
-#### Runtime
-
-> [!WARNING]  
-> The following variables are mandatory. If not provided to a posix, application, CAPIO will not be able to correctly
-> handle the application according to the workflow configuration.
-
-- `CAPIO_DIR`: must match `capio.directory` of the server;
-- `CAPIO_WORKFLOW_NAME`: must match the workflow name of the server (the `name` of the CAPIO-CL JSON file, or
-  `capiocl.workflow_name`; defaults to `CAPIO`);
-- `CAPIO_APP_NAME`: This environment variable defines the app name within a workflow for a given step;
-- `CAPIO_CACHE_LINES`: must match `capio.cache.lines`; defaults to 10;
-- `CAPIO_CACHE_LINE_SIZE`: must match `capio.cache.line_size`; defaults to 256 KiB.
-
-## How to inject streaming capabilities into your workflow
-
-With CAPIO is possible to run the applications of your workflow that communicates through files concurrently. CAPIO will
-synchronize transparently the concurrent reads and writes on those files. If a file is never modified after it is closed
-you can set the streaming semantics equals to "on_close" on the configuration file. In this way, all the reads done on
-this file will hung until the writer closes the file, allowing the consumer application to read the file even if the
-producer is still running.
-Another supported file streaming semantics is "append" in which a read is satisfied when the producer writes the
-requested data. This is the most aggressive (and efficient) form of streaming semantics (because the consumer can start
-reading while the producer is writing the file). This semantic must be used only if the producer does not modify a piece
-of data after it is written.
-The streaming semantic on_termination tells CAPIO to not allowing streaming on that file. This is the default streaming
-semantics if a semantics for a file is not specified.
-The following is an example of a simple configuration:
+Write a CAPIO-CL configuration file to inject streaming into your workflow. Refer to the
+[CAPIO-CL repository](https://github.com/High-Performance-IO/CAPIO-CL) and the
+[CAPIO-CL docs](https://capio.hpc4ai.it/docs/coord-language/) for details. A minimal example:
 
 ```json
 {
@@ -190,71 +100,186 @@ The following is an example of a simple configuration:
   "IO_Graph": [
     {
       "name": "writer",
-      "output_stream": [
-        "file0.dat",
-        "file1.dat",
-        "file2.dat"
-      ],
+      "input_stream": [],
+      "output_stream": ["file0.dat", "file1.dat"],
       "streaming": [
-        {
-          "name": ["file0.dat"],
-          "committed": "on_close"
-        },
-        {
-          "name": ["file1.dat"],
-          "committed": "on_close",
-          "mode": "no_update"
-        },
-        {
-          "name": ["file2.dat"],
-          "committed": "on_termination"
-        }
+        { "name": ["file0.dat"], "committed": "on_close" },
+        { "name": ["file1.dat"], "committed": "on_termination" }
       ]
     },
     {
       "name": "reader",
-      "input_stream": [
-        "file0.dat",
-        "file1.dat",
-        "file2.dat"
-      ]
+      "input_stream": ["file0.dat", "file1.dat"],
+      "output_stream": []
     }
   ]
 }
 ```
 
+### 2. Launch the CAPIO servers
+
+Start one server per node:
+
+```bash
+capio_server -c conf.json
+```
+
+The server does not use `CAPIO_DIR`. It sees a virtual file system whose `/` is the `CAPIO_DIR` of the applications:
+the file `CAPIO_DIR/d/f` is `/d/f` to the server, whatever directory `CAPIO_DIR` is on each node. The names in the
+configuration file are paths of that virtual file system too: `d/f` and `/d/f` both mean `CAPIO_DIR/d/f`.
+
+`CAPIO_DIR` is an empty mount point: files already in that directory are ignored, and with `libcapio_posix.so` the
+directory does not even have to exist. A server keeps files on disk (those the configuration does not keep in memory,
+and every file of file system streaming) only once it knows the real directory behind `/`: the one given with
+`-r DIR`, or else the `CAPIO_DIR` of its first `libcapio_posix_fs.so` application. Without it, every file stays in memory.
+
+To start a server without a configuration file, pass `--no-config` instead of `-c`.
+
+### 3. Launch your application
+
+Set the environment variables and preload the `libcapio_posix.so` intercepting library:
+
+```bash
+CAPIO_DIR=your_capiodir      \
+CAPIO_WORKFLOW_NAME=wfname   \
+CAPIO_APP_NAME=appname       \
+LD_PRELOAD=libcapio_posix.so \
+./your_app <args>
+```
+
+> [!WARNING]
+> If `CAPIO_DIR` is not set, the application runs without CAPIO intercepting its system calls. If
+> `CAPIO_WORKFLOW_NAME` and `CAPIO_APP_NAME` are not set, they default to `CAPIO` and `default_app`, which will not
+> match the steps described in your CAPIO-CL configuration file.
+
 > [!NOTE]
-> We are working on an extension of the possible streaming semantics and in a detailed
-> documentation about the configuration file!
+> Opening a file that does not exist yet without `O_CREAT` blocks until another step creates it. If the opening step is
+> the file's producer (the file is in its `output_stream`), the open fails with `ENOENT` instead, since no other step
+> would create the file.
+
+#### Streaming through the file system
+
+`libcapio_posix.so` keeps the files of `CAPIO_DIR` in memory, while `libcapio_posix_fs.so` leaves them on the file
+system and only coordinates who waits for what. Preload one or the other for the whole workflow, as they cannot be
+mixed (the server refuses a process that uses the other one), and keep the inputs of the workflow outside
+`CAPIO_DIR`, which is a working directory.
+
+File system streaming needs `CAPIO_DIR` to exist, on a file system that the nodes share. Each server streams through
+one directory: its `-r DIR` if given, else the `CAPIO_DIR` of its first `libcapio_posix_fs.so` process (the server
+prints a warning). It refuses a `libcapio_posix_fs.so` process whose `CAPIO_DIR` is another directory. The commit tokens
+and, by default, the `on_close:N` counters are kept in that directory.
+
+To shut down a server, send it `SIGTERM` or `SIGINT` (e.g. `killall capio_server`). The server releases its resources
+and exits.
+
+## Server options
+
+| Option                            | Description                                                                         |
+|-----------------------------------|-------------------------------------------------------------------------------------|
+| `-c, --config FILE`               | CAPIO-CL configuration file                                                         |
+| `--no-config`                     | Start without a configuration file, using default settings                          |
+| `-r, --root DIR`                  | Real directory of the virtual `/` (the `CAPIO_DIR` of the applications), for the files kept on disk (default: the `CAPIO_DIR` of the first file system streaming application) |
+| `--mem-only`                      | Store all files in memory, regardless of the configuration file                     |
+| `-b, --backend NAME`              | Communication backend (see below)                                                   |
+| `--backend-options OPTS`          | Backend-specific options (see below)                                                |
+| `--discovery mcast\|fs`           | How servers find each other: multicast (default) or token files on a shared filesystem |
+| `--mcast-addr ADDR`               | Multicast discovery address (default `224.0.0.2`)                                   |
+| `--mcast-port PORT`               | Multicast discovery port (default `22334`)                                          |
+| `--token-directory DIR`           | Token directory for `fs` discovery (default `.capio_tokens/`)                       |
+| `--location-query-timeout MS`     | How long a file lookup waits for the other servers to answer (default 5000)         |
+| `--location-requery-interval MS`  | How often a server waiting for a file to be created asks again (default 500)        |
+| `--continue-on-error`             | Try to keep running after a fatal error. Only for debugging: behaviour is undefined |
+
+### Backends
+
+| Backend   | Description                                                      |
+|-----------|------------------------------------------------------------------|
+| `none`    | Default. No communication between servers                        |
+| `mtcl`    | Communication through MTCL                                       |
+| `mpi`     | Communication through MPI (only if built with MPI)               |
+| `mpisync` | Like `mpi`, but with blocking receives (only if built with MPI)  |
+
+Use `--backend-options` to configure the MTCL backend. Its format is `PROTO:PORT@POLL_INTERVAL_US`, for example:
+
+```bash
+capio_server --no-config --backend mtcl --backend-options TCP:7600@1000000
+```
+
+If omitted, MTCL defaults to `TCP:7600@1000000`. See the [MTCL repository](https://github.com/ParaGroup/MTCL) for
+supported protocols and their requirements.
+
+If the server cannot listen on the MTCL port (for example because another process already uses it), it prints an error
+and exits instead of starting.
+
+By default, each server advertises its hostname, and the other servers connect to it through that name. On clusters
+where the hostname resolves to a slow interface (e.g. a management Ethernet network), set `CAPIO_MTCL_ADVERTISE_HOST`
+on each server to the address of the interface to use on that node (e.g. its InfiniBand IP):
+
+```bash
+CAPIO_MTCL_ADVERTISE_HOST=10.10.0.12 \
+  capio_server -c conf.json --backend mtcl
+```
+
+The value is specific to each node, so it has to be set separately for every server. Nodes are still identified by
+their hostname. All servers must run a CAPIO version that supports this variable, because it changes the format of the
+advertised token.
+
+With `--discovery fs`, the token directory must be on a file system shared by all nodes. Each server publishes its
+token as `<hostname>.capio`; hidden files in the directory are tokens still being written and are ignored.
+
+## Environment variables
+
+### Server and application
+
+| Variable                | Description                                                                |
+|-------------------------|----------------------------------------------------------------------------|
+| `CAPIO_DIR`             | CAPIO mount point of an application, the `/` of the server (not used by the server) |
+| `CAPIO_METADATA_DIR`    | Counters of `on_close:N`, shared by the servers (default: the directory of `-r`) |
+| `CAPIO_CACHE_LINES`     | Number of cache lines between application and server (default: 10)         |
+| `CAPIO_CACHE_LINE_SIZE` | Size of a cache line, in bytes (default: 256KB)                            |
+| `CALF_LOG_DIR`          | Directory for log files (default: `./capio_logs`). Needs `CAPIO_LOG`        |
+| `CALF_LOG_PREFIX`       | Log file name prefix. Needs `CAPIO_LOG`                                     |
+
+### Server only
+
+| Variable                    | Description                                                                         |
+|-----------------------------|-------------------------------------------------------------------------------------|
+| `CAPIO_FILE_INIT_SIZE`      | Bytes preallocated for each new file (default: 4GB)                                 |
+| `CAPIO_PREFETCH_DATA_SIZE`  | If set, data transfers between servers are at least this many bytes                 |
+| `CAPIO_MTCL_ADVERTISE_HOST` | Address the other servers use to reach this one with the `mtcl` backend (default: the hostname). See [Backends](#backends) |
+
+### Application only
+
+| Variable              | Description                                                          |
+|-----------------------|----------------------------------------------------------------------|
+| `CAPIO_WORKFLOW_NAME` | Must match the `"name"` field of the configuration file             |
+| `CAPIO_APP_NAME`      | Must match the `"name"` of the step in the configuration `IO_Graph` |
 
 ## Examples
 
-The [examples](examples) folder contains some examples that shows how to use mpi_io with CAPIO.
-There are also examples on how to write JSON configuration files for the semantics implemented by CAPIO:
+[High-Performance-IO/IO-pattern-benchmarks](https://github.com/High-Performance-IO/IO-pattern-benchmarks) contains
+producer, consumer and producer-consumer applications that exercise different file access patterns and workflow
+topologies, with a CAPIO-CL configuration and a script to run them on CAPIO.
+More documentation is available at [https://capio.hpc4ai.it/docs](https://capio.hpc4ai.it/docs).
 
-- [on_close](https://github.com/High-Performance-IO/capio/wiki/Examples#on_close-semantic): A pipeline composed by a
-  producer and a consumer with "on_close" semantics
-- [no_update](https://github.com/High-Performance-IO/capio/wiki/Examples#noupdate-semantics): A pipeline composed by a
-  producer and a consumer with "no_update" semantics
-- [mix_semantics](https://github.com/High-Performance-IO/capio/wiki/Examples#mixed-semantics): A pipeline composed by a
-  producer and a consumer with mix semantics
+## Report bugs and get help
 
-## Report bugs + get help
+- [Create an issue](https://github.com/High-Performance-IO/capio/issues/new)
+- [Official documentation](https://capio.hpc4ai.it/docs)
 
-[Create a new issue](https://github.com/High-Performance-IO/capio/issues/new)
+## CAPIO team
 
-[Get help](https://github.com/High-Performance-IO/capio/wiki)
+- Marco Edoardo Santimaria – <marcoedoardo.santimaria@unito.it> (Designer & Maintainer)
+- Iacopo Colonnelli – <iacopo.colonnelli@unito.it> (Workflow Support & Maintainer)
+- Massimo Torquati – <massimo.torquati@unipi.it> (Designer)
+- Marco Aldinucci – <marco.aldinucci@unito.it> (Designer)
 
-> [!TIP]
-> A [wiki](https://github.com/High-Performance-IO/capio/wiki) is in development! You might want to check the wiki to get
-> more in depth information about CAPIO!
+Former members:
 
-## CAPIO Team
+- Alberto Riccardo Martinelli – <albertoriccardo.martinelli@unito.it> (Designer & Maintainer)
 
-Made with :heart: by:
+## Publications
 
-Marco Edoardo Santimaria <marcoedoardo.santimaria@unito.it> (Designer and maintainer) \
-Iacopo Colonnelli <iacopo.colonnelli@unito.it> (Workflows expert and maintainer) \
-Massimo Torquati <massimo.torquati@unipi.it> (Designer) \
-Marco Aldinucci <marco.aldinucci@unito.it> (Designer) \
-Alberto Riccardo Martinelli <albertoriccardo.martinelli@unito.it> (designer and maintainer)
+- [![CAPIO methodology](https://img.shields.io/badge/CAPIO%20Methodology%20(Use%20this%20to%20cite%20CAPIO)-10.1016/j.future.2025.108159-%23cc5500?logo=doi&logoColor=white&labelColor=2b2b2b)](http://dx.doi.org/10.1016/j.future.2025.108159)
+- [![CAPIO middleware](https://img.shields.io/badge/HiPC%202023%20Paper-10.1109/HiPC58850.2023.00031-%23cc5500?logo=doi&logoColor=white&labelColor=2b2b2b)](http://dx.doi.org/10.1109/HiPC58850.2023.00031)
+- [![CAPIO-CL](https://img.shields.io/badge/CAPIO--CL-10.1007/s10766--025--00789--0-%23cc5500?logo=doi&logoColor=white&labelColor=2b2b2b)](https://doi.org/10.1007/s10766-025-00789-0)

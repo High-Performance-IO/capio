@@ -3,446 +3,27 @@
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
+#include "capiocl/configuration.h"
 #include "capiocl/parser.h"
+#include "common/constants.hpp"
 #include "utils/common.hpp"
 
-#include "toml++/toml.hpp"
+#include <args.hxx>
 
-#include <algorithm>
-#include <charconv>
-#include <climits>
+#include <array>
 #include <cstdlib>
 #include <iostream>
-#include <map>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
-#include <unordered_map>
-#include <variant>
 
 namespace {
 
-using Value    = std::variant<bool, long long, std::string>;
-using ValueMap = std::map<std::string, Value>;
-
-enum class Kind { BOOL, INTEGER, STRING };
-
-/// @brief Description of a single configuration option. This table is the single source of truth
-/// for defaults, validation, documentation and the generated template.
-struct Option {
-    std::string key;
-    Value default_value;
-    std::string help;
-    /// @brief Legacy environment variable that, if set, replaces the built-in default
-    const char *env                  = nullptr;
-    std::vector<std::string> choices = {};
-    long long min                    = LLONG_MIN;
-    long long max                    = LLONG_MAX;
-};
-
-constexpr std::string_view CAPIO_SECTION   = "capio";
-constexpr std::string_view CAPIOCL_SECTION = "capiocl";
-
-const std::vector<Option> &options() {
-    static const std::vector<Option> table = {
-        // CAPIO server
-        {"capio.directory", std::string{"."},
-         "Root directory managed by CAPIO. Applications must be started with the same value in "
-         "CAPIO_DIR.",
-         "CAPIO_DIR"},
-        {"capio.continue_on_error", false,
-         "Debug only: keep running after a fatal error. Requires a build with -DCAPIO_LOG=TRUE. "
-         "Behaviour after a fatal error is undefined."},
-        {"capio.storage.file_initial_size",
-         static_cast<long long>(CAPIO_DEFAULT_FILE_INITIAL_SIZE),
-         "Bytes preallocated for each new file. Larger values reduce reallocations but use more "
-         "memory.",
-         "CAPIO_FILE_INIT_SIZE",
-         {},
-         1},
-        {"capio.storage.prefetch_data_size",
-         0LL,
-         "Minimum size in bytes of each data transfer between nodes (0 = no prefetching).",
-         "CAPIO_PREFETCH_DATA_SIZE",
-         {},
-         0},
-        {"capio.cache.lines",
-         static_cast<long long>(CAPIO_CACHE_LINES_DEFAULT),
-         "Number of cache lines shared with each application. Applications must be started with "
-         "the same value in CAPIO_CACHE_LINES.",
-         "CAPIO_CACHE_LINES",
-         {},
-         1},
-        {"capio.cache.line_size",
-         static_cast<long long>(CAPIO_CACHE_LINE_SIZE_DEFAULT),
-         "Size in bytes of a cache line. Applications must be started with the same value in "
-         "CAPIO_CACHE_LINE_SIZE.",
-         "CAPIO_CACHE_LINE_SIZE",
-         {},
-         1},
-        {"capio.discovery.type",
-         std::string{CAPIO_MCAST_PROTO_FLAG},
-         "How CAPIO servers find each other: 'mcast' (UDP multicast) or 'fs' (token files in a "
-         "shared directory).",
-         nullptr,
-         {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG}},
-        {"capio.discovery.mcast.address", std::string{CAPIO_MCAST_ADV_DEFAULT_ADDR},
-         "Multicast group used by the 'mcast' discovery."},
-        {"capio.discovery.mcast.port",
-         static_cast<long long>(CAPIO_MCAST_ADV_DEFAULT_PORT),
-         "UDP port used by the 'mcast' discovery.",
-         nullptr,
-         {},
-         1,
-         65535},
-        {"capio.discovery.fs.token_directory", std::string{CAPIO_FS_DEFAULT_TOKEN_DIRECTORY},
-         "Directory, shared among all nodes, used by the 'fs' discovery."},
-        {"capio.backend.type", std::string{"none"},
-         "Backend used to communicate with other CAPIO servers: "
-#ifdef CAPIO_HAS_MPI
-         "'none' (single node), 'mtcl', 'mpi' or 'mpisync'. "
-#else
-         "'none' (single node) or 'mtcl'. "
-#endif
-         "Unknown backends fall back to 'none' with a warning."},
-        {"capio.backend.mtcl.protocol", std::string{CAPIO_MTCL_DEFAULT_PROTOCOL},
-         "MTCL protocol, see https://github.com/ParaGroup/MTCL for the supported ones."},
-        {"capio.backend.mtcl.port",
-         static_cast<long long>(CAPIO_MTCL_DEFAULT_PORT),
-         "Port on which MTCL listens for other CAPIO servers.",
-         nullptr,
-         {},
-         1,
-         65535},
-        {"capio.backend.mtcl.poll_interval_us",
-         static_cast<long long>(CAPIO_MTCL_DEFAULT_POLL_INTERVAL),
-         "Microseconds between MTCL polls. Also sets the discovery advertisement period.",
-         nullptr,
-         {},
-         1,
-         INT_MAX},
-
-        // CAPIO-CL. These keys are forwarded to CAPIO-CL only when set; defaults are CAPIO-CL's.
-        {"capiocl.config_path", std::string{""},
-         "CAPIO-CL JSON file describing the workflow. If empty, CAPIO runs without a workflow "
-         "description."},
-        {"capiocl.resolve_path", std::string{""},
-         "Prefix used to resolve relative paths found in the CAPIO-CL JSON file."},
-        {"capiocl.workflow_name", std::string{CAPIO_DEFAULT_WORKFLOW_NAME},
-         "Workflow name. If set, it overrides the name in the CAPIO-CL JSON file. Applications "
-         "must "
-         "be started with the same value in CAPIO_WORKFLOW_NAME."},
-        {"capiocl.store_all_in_memory", false,
-         "Keep every file in memory, ignoring the storage policy of the CAPIO-CL JSON file."},
-        {"capiocl.dynamic_api.enabled", false,
-         "Start the CAPIO-CL API server to change the workflow configuration at runtime."},
-        {"capiocl.dynamic_api.ip", std::string{"224.224.224.3"}, "Multicast group of the API."},
-        {"capiocl.dynamic_api.port", 11223LL, "Port of the API.", nullptr, {}, 1, 65535},
-        {"capiocl.monitor.mcast.enabled", false,
-         "CAPIO-CL commit monitors share the commit state of files among CAPIO-CL engines (e.g. "
-         "other tools using CAPIO-CL). The CAPIO server does not need them: it tracks commits "
-         "itself. They are disabled unless explicitly enabled here. When enabled, this monitor "
-         "starts background threads exchanging commit and home node messages over UDP "
-         "multicast."},
-        {"capiocl.monitor.mcast.delay_ms",
-         300LL,
-         "Milliseconds between multicast monitor operations.",
-         nullptr,
-         {},
-         0},
-        {"capiocl.monitor.mcast.commit.ip", std::string{"224.224.224.1"},
-         "Multicast group and port used to exchange commit messages."},
-        {"capiocl.monitor.mcast.commit.port", 12345LL, "", nullptr, {}, 1, 65535},
-        {"capiocl.monitor.mcast.homenode.ip", std::string{"224.224.224.2"},
-         "Multicast group and port used to exchange home node messages."},
-        {"capiocl.monitor.mcast.homenode.port", 12345LL, "", nullptr, {}, 1, 65535},
-        {"capiocl.monitor.filesystem.enabled", false,
-         "Disabled unless explicitly enabled here. When enabled, commits and home nodes are "
-         "recorded as token files, so the filesystem must be shared among nodes."},
-        {"capiocl.monitor.filesystem.metadata_dir", std::string{""},
-         "Directory, shared among nodes, where the filesystem monitor stores its token files. "
-         "Required by CAPIO-CL to count on_close commits with this monitor."},
-    };
-    return table;
-}
-
-const Option *find_option(const std::string &key) {
-    const auto &table = options();
-    const auto it =
-        std::find_if(table.begin(), table.end(), [&](const Option &o) { return o.key == key; });
-    return it == table.end() ? nullptr : &*it;
-}
-
-Kind kind_of(const Value &value) { return static_cast<Kind>(value.index()); }
-
-const char *kind_name(Kind kind) {
-    switch (kind) {
-    case Kind::BOOL:
-        return "a boolean";
-    case Kind::INTEGER:
-        return "an integer";
-    default:
-        return "a string";
-    }
-}
-
-std::string section_of(const std::string &key) { return key.substr(0, key.find('.')); }
-
-std::string to_string(const Value &value) {
-    if (const auto *b = std::get_if<bool>(&value)) {
-        return *b ? "true" : "false";
-    }
-    if (const auto *i = std::get_if<long long>(&value)) {
-        return std::to_string(*i);
-    }
-    return std::get<std::string>(value);
-}
-
-std::string to_toml(const Value &value) {
-    if (const auto *s = std::get_if<std::string>(&value)) {
-        std::ostringstream output;
-        output << toml::value<std::string>(*s);
-        return output.str();
-    }
-    return to_string(value);
-}
-
-/// @brief Validate @p value against the option table and store it under @p key.
-void set_value(ValueMap &values, const std::string &key, Value value, const std::string &origin) {
-    const auto section = section_of(key);
-    if (section != CAPIO_SECTION && section != CAPIOCL_SECTION) {
-        throw std::runtime_error(origin + ": unknown key '" + key +
-                                 "' (keys must start with 'capio.' or 'capiocl.')");
-    }
-    const auto *option = find_option(key);
-    if (option == nullptr) {
-        if (section == CAPIO_SECTION) {
-            throw std::runtime_error(origin + ": unknown key '" + key +
-                                     "' (run 'capio_server --genconf' to list valid keys)");
-        }
-        // Accept unknown CAPIO-CL keys so newer CAPIO-CL releases can be configured as well
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "%s: unknown CAPIO-CL key '%s' forwarded as is",
-                         origin.c_str(), key.c_str());
-        values[key] = std::move(value);
-        return;
-    }
-
-    const auto expected = kind_of(option->default_value);
-    if (kind_of(value) != expected) {
-        throw std::runtime_error(origin + ": '" + key + "' must be " + kind_name(expected));
-    }
-    if (const auto *i = std::get_if<long long>(&value);
-        i && (*i < option->min || *i > option->max)) {
-        throw std::runtime_error(origin + ": '" + key + "' must be between " +
-                                 std::to_string(option->min) + " and " +
-                                 std::to_string(option->max));
-    }
-    if (!option->choices.empty()) {
-        const auto &s = std::get<std::string>(value);
-        if (std::find(option->choices.begin(), option->choices.end(), s) == option->choices.end()) {
-            std::string allowed;
-            for (const auto &choice : option->choices) {
-                allowed += (allowed.empty() ? "'" : ", '") + choice + "'";
-            }
-            throw std::runtime_error(origin + ": invalid value '" + s + "' for '" + key +
-                                     "' (allowed: " + allowed + ")");
-        }
-    }
-    values[key] = std::move(value);
-}
-
-/// @brief Convert a textual value (environment variable or command line) to the type of @p key.
-Value parse_text(const std::string &key, const std::string &text, const std::string &origin) {
-    const auto *option = find_option(key);
-    if (option == nullptr) {
-        return text;
-    }
-    switch (kind_of(option->default_value)) {
-    case Kind::BOOL:
-        if (text == "true" || text == "false") {
-            return text == "true";
-        }
-        throw std::runtime_error(origin + ": '" + key + "' must be true or false, got '" + text +
-                                 "'");
-    case Kind::INTEGER: {
-        long long number        = 0;
-        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-        if (error != std::errc() || end != text.data() + text.size()) {
-            throw std::runtime_error(origin + ": '" + key + "' must be an integer, got '" + text +
-                                     "'");
-        }
-        return number;
-    }
-    default:
-        return text;
-    }
-}
-
-void load_table(ValueMap &values, const toml::table &table, const std::string &origin,
-                const std::string &prefix = "") {
-    for (const auto &[name, node] : table) {
-        const auto key =
-            prefix.empty() ? std::string{name.str()} : prefix + "." + std::string{name.str()};
-        if (const auto *nested = node.as_table()) {
-            load_table(values, *nested, origin, key);
-        } else if (const auto *s = node.as_string()) {
-            set_value(values, key, s->get(), origin);
-        } else if (const auto *b = node.as_boolean()) {
-            set_value(values, key, b->get(), origin);
-        } else if (const auto *i = node.as_integer()) {
-            set_value(values, key, static_cast<long long>(i->get()), origin);
-        } else {
-            throw std::runtime_error(origin + ": unsupported value type for '" + key + "'");
-        }
-    }
-}
-
-ValueMap resolve(const std::optional<std::filesystem::path> &file,
-                 const std::vector<std::string> &overrides) {
-    ValueMap values;
-    for (const auto &option : options()) {
-        if (section_of(option.key) != CAPIO_SECTION) {
-            continue; // CAPIO-CL applies its own defaults to keys that are not set
-        }
-        values[option.key] = option.default_value;
-        if (option.env != nullptr) {
-            if (const char *env = std::getenv(option.env); env != nullptr && *env != '\0') {
-                set_value(values, option.key, parse_text(option.key, env, option.env),
-                          std::string{"environment variable "} + option.env);
-            }
-        }
-    }
-
-    if (file) {
-        toml::table table;
-        try {
-            table = toml::parse_file(file->string());
-        } catch (const toml::parse_error &error) {
-            std::ostringstream message;
-            message << file->string() << ":" << error.source().begin.line << ":"
-                    << error.source().begin.column << ": " << error.description();
-            throw std::runtime_error(message.str());
-        }
-        load_table(values, table, file->string());
-    }
-
-    for (const auto &assignment : overrides) {
-        const auto equal = assignment.find('=');
-        if (equal == std::string::npos || equal == 0) {
-            throw std::runtime_error("invalid override '" + assignment + "', expected key=value");
-        }
-        const auto key    = assignment.substr(0, equal);
-        const auto origin = "override '" + assignment + "'";
-        set_value(values, key, parse_text(key, assignment.substr(equal + 1), origin), origin);
-    }
-    return values;
-}
-
-void write_comment(std::ostream &output, std::string_view comment, std::string_view indent = "") {
-    constexpr size_t max_line_length = 100;
-    const auto width                 = max_line_length - indent.size() - 2;
-    while (!comment.empty()) {
-        auto split = comment.size() <= width ? comment.size() : comment.rfind(' ', width);
-        if (split == std::string_view::npos || split == 0) {
-            split = std::min(width, comment.size());
-        }
-        output << indent << "# " << comment.substr(0, split) << '\n';
-        comment.remove_prefix(split);
-        while (!comment.empty() && comment.front() == ' ') {
-            comment.remove_prefix(1);
-        }
-    }
-}
-
-void write_usage(std::ostream &output) {
-    output
-        << "Usage: capio_server [CONFIG.toml] [-o KEY=VALUE]...\n"
-           "\n"
-           "Start a CAPIO server. Settings are taken, from lowest to highest priority, from the\n"
-           "built-in defaults, the legacy CAPIO_* environment variables, CONFIG.toml and the\n"
-           "-o overrides.\n"
-           "\n"
-           "Options:\n"
-           "  -o, --set KEY=VALUE  Override one setting, e.g. -o capio.backend.type=mtcl.\n"
-           "                       May be repeated.\n"
-           "  --genconf            Print a documented configuration template and exit.\n"
-           "  --print-config       Print the resolved configuration and exit.\n"
-           "  -h, --help           Print this help and exit.\n"
-           "\n"
-           "Example:\n"
-           "  capio_server --genconf > capio.toml   # then edit capio.toml\n"
-           "  capio_server capio.toml -o capio.directory=/tmp/capio\n"
-           "\n"
-           "Documentation: https://github.com/High-Performance-IO/capio\n";
-}
-
-[[noreturn]] void usage_error(const std::string &message) {
-    std::cerr << "capio_server: " << message << "\n\n";
-    write_usage(std::cerr);
-    std::exit(EXIT_FAILURE);
-}
-
-/// @brief Warn when a value shared with applications differs from the environment of the server,
-/// as applications usually inherit the same environment.
-void check_application_environment(const RuntimeConfiguration &config) {
-    const auto warn_if_different = [](const char *env, const std::string &key,
-                                      const std::string &value) {
-        if (const char *current = std::getenv(env); current != nullptr && value != current) {
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
-                             "%s=%s differs from %s=%s: applications must use the server value",
-                             env, current, key.c_str(), value.c_str());
-        }
-    };
-    if (const char *env_dir = std::getenv("CAPIO_DIR"); env_dir != nullptr) {
-        std::error_code error;
-        const auto canonical = std::filesystem::weakly_canonical(env_dir, error);
-        if (error || canonical != config.getCapioDir()) {
-            warn_if_different("CAPIO_DIR", "capio.directory", config.getCapioDir().string());
-        }
-    }
-    warn_if_different("CAPIO_CACHE_LINES", "capio.cache.lines",
-                      std::to_string(config.getCacheLines()));
-    warn_if_different("CAPIO_CACHE_LINE_SIZE", "capio.cache.line_size",
-                      std::to_string(config.getCacheLineSize()));
-}
-
-/// @brief Explain what the server is running with when no configuration file is given
-void warn_running_with_defaults(const RuntimeConfiguration &config,
-                                const std::vector<std::string> &overrides) {
-    CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
-                     "No configuration file given: starting with the built-in defaults");
-    bool from_environment = false;
-    for (const auto &option : options()) {
-        if (const char *env = option.env ? std::getenv(option.env) : nullptr;
-            env != nullptr && *env != '\0') {
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "  %s taken from %s=%s", option.key.c_str(),
-                             option.env, env);
-            from_environment = true;
-        }
-    }
-    if (!from_environment) {
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
-                         "  no CAPIO_* environment variable set: capio.directory is the "
-                         "current directory");
-    }
-    if (!overrides.empty()) {
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "  %zu setting(s) overridden with -o",
-                         overrides.size());
-    }
-    std::string workflow_file, mcast_monitor, fs_monitor;
-    const auto &capio_cl = config.getCapioClConfiguration();
-    capio_cl.getParameter("capiocl.config_path", &workflow_file, "");
-    capio_cl.getParameter("capiocl.monitor.mcast.enabled", &mcast_monitor, "false");
-    capio_cl.getParameter("capiocl.monitor.filesystem.enabled", &fs_monitor, "false");
-    CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
-                     "  backend=%s, CAPIO-CL workflow file=%s, CAPIO-CL monitors: mcast=%s "
-                     "filesystem=%s",
-                     config.getBackendName().c_str(),
-                     workflow_file.empty() ? "<none>" : workflow_file.c_str(),
-                     mcast_monitor == "true" ? "on" : "off", fs_monitor == "true" ? "on" : "off");
-    CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
-                     "  run 'capio_server --print-config' to see every value, "
-                     "'capio_server --genconf' to create a configuration file");
+/// @brief Read a numeric environment variable, falling back to @p default_value when unset
+long long env_number(const char *name, long long default_value) {
+    const char *value = std::getenv(name);
+    return value == nullptr ? default_value : std::strtoll(value, nullptr, 10);
 }
 
 std::optional<RuntimeConfiguration> &global_configuration() {
@@ -452,89 +33,230 @@ std::optional<RuntimeConfiguration> &global_configuration() {
 
 } // namespace
 
-RuntimeConfiguration::RuntimeConfiguration(const std::optional<std::filesystem::path> &file,
-                                           const std::vector<std::string> &overrides)
-    : values(resolve(file, overrides)) {
-    const std::filesystem::path directory = value<std::string>("capio.directory");
-    if (!std::filesystem::is_directory(directory)) {
-        throw std::runtime_error("capio.directory '" + directory.string() +
-                                 "' is not an existing directory");
-    }
-    capio_dir = std::filesystem::canonical(directory);
+RuntimeConfiguration::RuntimeConfiguration(int argc, char **argv) {
+    args::ArgumentParser parser(CAPIO_SERVER_ARG_PARSER_PRE, CAPIO_SERVER_ARG_PARSER_EPILOGUE);
+    parser.LongSeparator(" ");
+    parser.LongPrefix("--");
+    parser.ShortPrefix("-");
 
-    std::unordered_map<std::string, std::string> capio_cl_values;
-    for (const auto &[key, value] : values) {
-        if (section_of(key) == CAPIOCL_SECTION) {
-            capio_cl_values.emplace(key, to_string(value));
+    args::Group arguments(parser, "Arguments");
+    args::HelpFlag help(arguments, "help", "Display this help menu", {'h', "help"});
+    args::ValueFlag<std::string> root_flag(arguments, "directory",
+                                           CAPIO_SERVER_ARG_PARSER_ROOT_OPT_HELP, {'r', "root"});
+
+    args::ValueFlag<std::string> config(arguments, "filename",
+                                        CAPIO_SERVER_ARG_PARSER_CONFIG_OPT_HELP, {'c', "config"});
+    args::Flag noConfigFile(arguments, "no-config",
+                            CAPIO_SERVER_ARG_PARSER_CONFIG_NO_CONF_FILE_HELP, {"no-config"});
+    args::ValueFlag<std::string> backend_flag(
+        arguments, "backend", CAPIO_SERVER_ARG_PARSER_CONFIG_BACKEND_HELP, {'b', "backend"});
+    args::ValueFlag<std::string> discovery_flag(
+        arguments, "discovery", CAPIO_SERVER_ARG_PARSER_DISCOVERY_HELP, {"discovery"});
+    args::ValueFlag<std::string> mcast_addr_flag(
+        arguments, "address", CAPIO_SERVER_ARG_PARSER_MCAST_ADDR_HELP, {"mcast-addr"});
+    args::ValueFlag<unsigned int> mcast_port_flag(
+        arguments, "port", CAPIO_SERVER_ARG_PARSER_MCAST_PORT_HELP, {"mcast-port"});
+    args::ValueFlag<std::string> token_directory_flag(
+        arguments, "directory", CAPIO_SERVER_ARG_PARSER_TOKEN_DIRECTORY_HELP, {"token-directory"});
+    args::ValueFlag<std::string> backend_options_flag(
+        arguments, "options", CAPIO_SERVER_ARG_PARSER_BACKEND_OPTIONS_HELP, {"backend-options"});
+    args::ValueFlag<long> location_query_timeout_flag(
+        arguments, "ms", CAPIO_SERVER_ARG_PARSER_LOCATION_QUERY_TIMEOUT_HELP,
+        {"location-query-timeout"});
+    args::ValueFlag<long> location_requery_interval_flag(
+        arguments, "ms", CAPIO_SERVER_ARG_PARSER_LOCATION_REQUERY_INTERVAL_HELP,
+        {"location-requery-interval"});
+
+    args::Flag continueOnErrorFlag(arguments, "continue-on-error",
+                                   CAPIO_SERVER_ARG_PARSER_CONFIG_NCONTINUE_ON_ERROR_HELP,
+                                   {"continue-on-error"});
+    args::Flag mem_only_flag(arguments, "mem-only",
+                             CAPIO_SERVER_ARG_PARSER_STORE_ALL_IN_MEMORY_OPT_HELP, {"mem-only"});
+
+    const auto usage_error = [&parser](const std::string &message) {
+        std::ostringstream usage;
+        usage << message << "\n" << parser;
+        return std::runtime_error(usage.str());
+    };
+
+    try {
+        parser.ParseCLI(argc, argv);
+    } catch (args::Help &) {
+        std::cout << parser;
+        exit(EXIT_SUCCESS);
+    } catch (args::ParseError &e) {
+        throw usage_error(e.what());
+    } catch (args::ValidationError &e) {
+        throw usage_error(e.what());
+    }
+
+    discovery_type = discovery_flag ? args::get(discovery_flag) : CAPIO_MCAST_PROTO_FLAG;
+    if (discovery_type != CAPIO_MCAST_PROTO_FLAG && discovery_type != CAPIO_FS_PROTO_FLAG) {
+        throw std::runtime_error("Invalid discovery interface: " + discovery_type +
+                                 ". Expected mcast or fs.");
+    }
+    mcast_address = mcast_addr_flag ? args::get(mcast_addr_flag) : CAPIO_MCAST_ADV_DEFAULT_ADDR;
+    mcast_port    = mcast_port_flag ? args::get(mcast_port_flag) : CAPIO_MCAST_ADV_DEFAULT_PORT;
+    token_directory =
+        token_directory_flag ? args::get(token_directory_flag) : CAPIO_FS_DEFAULT_TOKEN_DIRECTORY;
+
+    location_query_timeout_ms    = location_query_timeout_flag
+                                       ? args::get(location_query_timeout_flag)
+                                       : CAPIO_LOCATION_QUERY_TIMEOUT_DEFAULT_MS;
+    location_requery_interval_ms = location_requery_interval_flag
+                                       ? args::get(location_requery_interval_flag)
+                                       : CAPIO_LOCATION_REQUERY_INTERVAL_DEFAULT_MS;
+    if (location_query_timeout_ms <= 0 || location_requery_interval_ms <= 0) {
+        throw std::runtime_error("The location query timeout and requery interval must be "
+                                 "positive numbers of milliseconds.");
+    }
+
+    continue_on_error   = continueOnErrorFlag;
+    store_all_in_memory = mem_only_flag;
+
+    if (config) {
+        capio_cl_config_path = args::get(config);
+        if (capio_cl_config_path == "dynamic") {
+            capio_cl_dynamic_config = true;
+        }
+    } else if (!noConfigFile) {
+        throw std::runtime_error(
+            "Error: no config file provided. To skip config file use --no-config option!");
+    }
+
+    backend_name       = backend_flag ? args::get(backend_flag) : "";
+    mtcl_protocol      = CAPIO_MTCL_DEFAULT_PROTOCOL;
+    mtcl_port          = CAPIO_MTCL_DEFAULT_PORT;
+    mtcl_poll_interval = CAPIO_MTCL_DEFAULT_POLL_INTERVAL;
+    if (const auto options = backend_options_flag ? args::get(backend_options_flag) : "";
+        backend_name == "mtcl" && !options.empty()) {
+        const auto colon = options.find(':');
+        const auto at    = options.find('@', colon + 1);
+        if (colon == std::string::npos || at == std::string::npos || colon == 0 ||
+            at == colon + 1 || at + 1 == options.size() ||
+            options.find(':', colon + 1) != std::string::npos ||
+            options.find('@', at + 1) != std::string::npos) {
+            throw std::runtime_error("Invalid MTCL backend options '" + options +
+                                     "'. Expected PROTO:PORT@POLL_INTERVAL_US.");
+        }
+        mtcl_protocol = options.substr(0, colon);
+        try {
+            size_t parsed = 0;
+            mtcl_port     = std::stoi(options.substr(colon + 1, at - colon - 1), &parsed);
+            if (parsed != at - colon - 1 || mtcl_port <= 0 || mtcl_port > 65535) {
+                throw std::invalid_argument("invalid port");
+            }
+            mtcl_poll_interval = std::stoi(options.substr(at + 1), &parsed);
+            if (parsed != options.size() - at - 1 || mtcl_poll_interval <= 0) {
+                throw std::invalid_argument("invalid poll interval");
+            }
+        } catch (const std::exception &) {
+            throw std::runtime_error("Invalid MTCL port or poll interval in backend options '" +
+                                     options + "'. Expected positive integers.");
         }
     }
-    capio_cl_configuration =
-        capiocl::configuration::CapioClConfiguration(std::move(capio_cl_values));
+
+    if (root_flag) {
+        std::error_code error;
+        root = std::filesystem::canonical(args::get(root_flag), error);
+        if (error || !std::filesystem::is_directory(root, error)) {
+            throw std::runtime_error("Invalid -r '" + args::get(root_flag) +
+                                     "': it must be an existing directory.");
+        }
+    }
+    cache_lines          = env_number("CAPIO_CACHE_LINES", CAPIO_CACHE_LINES_DEFAULT);
+    cache_line_size      = env_number("CAPIO_CACHE_LINE_SIZE", CAPIO_CACHE_LINE_SIZE_DEFAULT);
+    file_initial_size    = env_number("CAPIO_FILE_INIT_SIZE", CAPIO_DEFAULT_FILE_INITIAL_SIZE);
+    prefetch_data_size   = env_number("CAPIO_PREFETCH_DATA_SIZE", 0);
+    const char *metadata = std::getenv("CAPIO_METADATA_DIR");
+    metadata_dir         = metadata != nullptr ? std::filesystem::path(metadata) : "";
 }
 
-template <typename T> const T &RuntimeConfiguration::value(const std::string &key) const {
-    return std::get<T>(values.at(key));
+const std::filesystem::path &RuntimeConfiguration::getRoot() const { return root; }
+
+std::filesystem::path
+RuntimeConfiguration::getMetadataDir(const std::filesystem::path &root) const {
+    return metadata_dir.empty() ? root : metadata_dir;
 }
 
-const std::filesystem::path &RuntimeConfiguration::getCapioDir() const { return capio_dir; }
+bool RuntimeConfiguration::getContinueOnError() const { return continue_on_error; }
 
-bool RuntimeConfiguration::getContinueOnError() const {
-    return value<bool>("capio.continue_on_error");
-}
+long RuntimeConfiguration::getCacheLines() const { return cache_lines; }
 
-long RuntimeConfiguration::getCacheLines() const { return value<long long>("capio.cache.lines"); }
+long RuntimeConfiguration::getCacheLineSize() const { return cache_line_size; }
 
-long RuntimeConfiguration::getCacheLineSize() const {
-    return value<long long>("capio.cache.line_size");
-}
+off64_t RuntimeConfiguration::getFileInitialSize() const { return file_initial_size; }
 
-off64_t RuntimeConfiguration::getFileInitialSize() const {
-    return value<long long>("capio.storage.file_initial_size");
-}
+off64_t RuntimeConfiguration::getPrefetchDataSize() const { return prefetch_data_size; }
 
-off64_t RuntimeConfiguration::getPrefetchDataSize() const {
-    return value<long long>("capio.storage.prefetch_data_size");
-}
-
-const std::string &RuntimeConfiguration::getDiscoveryType() const {
-    return value<std::string>("capio.discovery.type");
-}
+const std::string &RuntimeConfiguration::getDiscoveryType() const { return discovery_type; }
 
 const std::string &RuntimeConfiguration::getMulticastDiscoveryAddress() const {
-    return value<std::string>("capio.discovery.mcast.address");
+    return mcast_address;
 }
 
-unsigned int RuntimeConfiguration::getMulticastDiscoveryPort() const {
-    return value<long long>("capio.discovery.mcast.port");
-}
+unsigned int RuntimeConfiguration::getMulticastDiscoveryPort() const { return mcast_port; }
 
 const std::string &RuntimeConfiguration::getFsDiscoveryTokenDirectory() const {
-    return value<std::string>("capio.discovery.fs.token_directory");
+    return token_directory;
 }
 
-const std::string &RuntimeConfiguration::getBackendName() const {
-    return value<std::string>("capio.backend.type");
+const std::string &RuntimeConfiguration::getBackendName() const { return backend_name; }
+
+const std::string &RuntimeConfiguration::getMtclProtocol() const { return mtcl_protocol; }
+
+int RuntimeConfiguration::getMtclPort() const { return mtcl_port; }
+
+int RuntimeConfiguration::getMtclPollInterval() const { return mtcl_poll_interval; }
+
+std::chrono::milliseconds RuntimeConfiguration::getLocationQueryTimeout() const {
+    return std::chrono::milliseconds(location_query_timeout_ms);
 }
 
-const std::string &RuntimeConfiguration::getMtclProtocol() const {
-    return value<std::string>("capio.backend.mtcl.protocol");
+std::chrono::milliseconds RuntimeConfiguration::getLocationRequeryInterval() const {
+    return std::chrono::milliseconds(location_requery_interval_ms);
 }
 
-int RuntimeConfiguration::getMtclPort() const {
-    return value<long long>("capio.backend.mtcl.port");
-}
-
-int RuntimeConfiguration::getMtclPollInterval() const {
-    return value<long long>("capio.backend.mtcl.poll_interval_us");
-}
-
-const capiocl::configuration::CapioClConfiguration &
-RuntimeConfiguration::getCapioClConfiguration() const {
-    return capio_cl_configuration;
+bool RuntimeConfiguration::hasConfig() const {
+    return capio_cl_dynamic_config || !capio_cl_config_path.empty();
 }
 
 capiocl::engine::Engine *RuntimeConfiguration::createCapioClEngine() const {
-    return capiocl::parser::Parser::parse(capio_cl_configuration);
+    // Paths are virtual: "/" is the CAPIO_DIR of the clients. Commits travel by multicast, and,
+    // once the real directory of "/" is known (-r), as tokens next to the files (the file system
+    // monitor), which a server that starts later still finds. Counted on_close keeps its counters
+    // in the metadata directory, which the servers of a workflow must share. Without -r, the file
+    // system monitor starts with the first file system streaming client (see handshake).
+    // Not loadDefaults(): it would reset the metadata directory to none. Options that are not in
+    // the map take their default where they are read.
+    std::unordered_map<std::string, std::string> options{
+        {"capiocl.monitor.mcast.enabled", "true"},
+        {"capiocl.monitor.filesystem.enabled", root.empty() ? "false" : "true"},
+        {"capiocl.monitor.filesystem.root", root.string()},
+        {"capiocl.monitor.filesystem.metadata_dir", getMetadataDir(root).string()}};
+
+    capiocl::engine::Engine *engine;
+    if (capio_cl_dynamic_config) {
+        engine = new capiocl::engine::Engine(
+            capiocl::configuration::CapioClConfiguration(std::move(options)));
+        engine->startApiServer();
+    } else if (!capio_cl_config_path.empty()) {
+        options["capiocl.config_path"]         = capio_cl_config_path;
+        options["capiocl.resolve_path"]        = "/"; // a relative name is inside CAPIO_DIR
+        options["capiocl.store_all_in_memory"] = store_all_in_memory ? "true" : "false";
+        engine                                 = capiocl::parser::Parser::parse(
+            capiocl::configuration::CapioClConfiguration(std::move(options)));
+    } else {
+        const char *workflow_name = std::getenv("CAPIO_WORKFLOW_NAME");
+        engine                    = new capiocl::engine::Engine(
+            capiocl::configuration::CapioClConfiguration(std::move(options)));
+        engine->setWorkflowName(workflow_name != nullptr ? workflow_name
+                                                         : CAPIO_DEFAULT_WORKFLOW_NAME);
+    }
+    if (store_all_in_memory) {
+        engine->setAllStoreInMemory();
+    }
+    return engine;
 }
 
 void RuntimeConfiguration::set(RuntimeConfiguration configuration) {
@@ -549,103 +271,26 @@ const RuntimeConfiguration &RuntimeConfiguration::get() {
     return *configuration;
 }
 
-void RuntimeConfiguration::writeTemplate(std::ostream &output) {
-    output
-        << "# CAPIO server configuration.\n"
-           "# Every option is commented out and shows its default value: uncomment and edit only\n"
-           "# the ones you need. Any option can also be set from the command line with\n"
-           "# 'capio_server -o key=value', e.g. -o capio.backend.type=mtcl\n";
-    std::string current_table;
-    for (const auto &option : options()) {
-        const auto dot   = option.key.rfind('.');
-        const auto table = option.key.substr(0, dot);
-        if (table != current_table) {
-            output << "\n[" << table << "]\n";
-            if (table == CAPIOCL_SECTION) {
-                write_comment(output, "Options forwarded to CAPIO-CL. When unset, CAPIO-CL "
-                                      "applies its own default.");
-            }
-            current_table = table;
-        }
-        auto help = option.help;
-        if (option.env != nullptr) {
-            help += (help.empty() ? "" : " ") + std::string{"Defaults to $"} + option.env +
-                    " when set.";
-        }
-        write_comment(output, help);
-        output << "# " << option.key.substr(dot + 1) << " = " << to_toml(option.default_value)
-               << '\n';
-    }
-}
-
-void RuntimeConfiguration::write(std::ostream &output) const {
-    for (const auto &[key, value] : values) {
-        output << key << " = " << to_toml(value) << '\n';
-    }
-}
-
 void RuntimeConfiguration::initialize(int argc, char **argv) {
-    std::optional<std::filesystem::path> file;
-    std::vector<std::string> overrides;
-    bool print_config = false;
-
-    for (int i = 1; i < argc; ++i) {
-        const std::string argument = argv[i];
-        if (argument == "-h" || argument == "--help") {
-            write_usage(std::cout);
-            std::exit(EXIT_SUCCESS);
-        } else if (argument == "--genconf") {
-            writeTemplate(std::cout);
-            std::exit(EXIT_SUCCESS);
-        } else if (argument == "--print-config") {
-            print_config = true;
-        } else if (argument == "-o" || argument == "--set") {
-            if (i + 1 == argc) {
-                usage_error(argument + " requires a KEY=VALUE argument");
-            }
-            overrides.emplace_back(argv[++i]);
-        } else if (argument.rfind("--set=", 0) == 0) {
-            overrides.emplace_back(argument.substr(6));
-        } else if (!argument.empty() && argument.front() == '-') {
-            usage_error("unknown option '" + argument + "'");
-        } else if (file) {
-            usage_error("only one configuration file can be given");
-        } else {
-            file = argument;
-        }
-    }
-
     try {
-        set(RuntimeConfiguration(file, overrides));
+        set(RuntimeConfiguration(argc, argv));
     } catch (const std::exception &error) {
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Invalid configuration: %s", error.what());
-        std::exit(EXIT_FAILURE);
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "%s", error.what());
+        exit(EXIT_FAILURE);
     }
     const auto &config = get();
 
-    if (print_config) {
-        config.write(std::cout);
-        std::exit(EXIT_SUCCESS);
-    }
-
-    if (file) {
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Loaded configuration from %s",
-                         file->string().c_str());
-    } else {
-        warn_running_with_defaults(config, overrides);
-    }
-    check_application_environment(config);
-
     if (config.getContinueOnError()) {
 #ifdef CAPIO_LOG
-        continue_on_error = true;
+        ::continue_on_error = true;
         for (const auto line : CAPIO_LOG_SERVER_CLI_CONT_ON_ERR_WARNING) {
             CALF_PRINT("%s", line);
         }
+
 #else
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
-                         "capio.continue_on_error is enabled, but logging is not compiled in. "
-                         "Option is ignored.");
+                         "--continue-on-error flag given, but logger is not compiled into "
+                         "CAPIO. Flag is ignored.");
 #endif
     }
 
@@ -653,10 +298,16 @@ void RuntimeConfiguration::initialize(int argc, char **argv) {
     for (const auto line : CAPIO_LOG_SERVER_CLI_LOGGING_ENABLED_WARNING) {
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "%s", line);
     }
+
     auto log = new Logger(__func__, __FILE__, __LINE__, gettid(), "Created new log file");
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "started logging to logfile %s",
                      log->getLogFileName().c_str());
 #endif
 
-    CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "CAPIO directory=%s", config.getCapioDir().c_str());
+    if (config.capio_cl_dynamic_config) {
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO,
+                         "Starting CAPIO-CL engine with dynamic configuration");
+    } else if (config.capio_cl_config_path.empty()) {
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "skipping config file parsing.");
+    }
 }

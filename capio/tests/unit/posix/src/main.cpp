@@ -1,7 +1,11 @@
 #include <gtest/gtest.h>
 
 #include "broadcast_flush.hpp"
+#include "copy_file_range.hpp"
+#include "file_descriptor_table.hpp"
+#include "path.hpp"
 #include "realpath.hpp"
+#include "write_read_cache.hpp"
 
 int main(int argc, char *argv[]) {
     ::testing::InitGoogleTest(&argc, argv);

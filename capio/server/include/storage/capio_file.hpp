@@ -8,12 +8,14 @@
 #include <shared_mutex>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "calf/StlLogger.h"
 
 #include "common/constants.hpp"
 #include "common/queue.hpp"
+#include "file_buffer.hpp"
 
 /**
  * @class CapioFile
@@ -29,14 +31,16 @@ class CapioFile {
                         const std::pair<off64_t, off64_t> &rhs) const;
     };
 
-    char *_buf        = nullptr; ///< Raw pointer to memory buffer for file content
-    off64_t _buf_size = 0;       ///< Allocated size of _buf
-    int _fd           = -1;      ///< File descriptor for permanent/mmap storage
+    using HeapBuffer   = FileBuffer<HeapStorageInterface>;
+    using MappedBuffer = FileBuffer<MappedStorageInterface>;
 
-    // TODO: check if it is possible to move from int to unsigned int
-    std::atomic<int> _n_close            = 0; ///< Current count of close() operations
-    std::atomic<int> _n_opens            = 0; ///< Current count of open() operations
-    std::atomic<int> _n_files            = 0; ///< Count of dirent64 stored (if directory)
+    /// Backing storage: plain heap for in-memory files, mmap of a file for permanent ones.
+    std::variant<HeapBuffer, MappedBuffer> _buffer;
+    off64_t _requested_size = 0; ///< Init size to allocate on createBuffer()
+
+    std::atomic<unsigned int> _n_close   = 0; ///< Current count of close() operations
+    std::atomic<unsigned int> _n_opens   = 0; ///< Current count of open() operations
+    std::atomic<unsigned int> _n_files   = 0; ///< Count of dirent64 stored (if directory)
     const unsigned int _n_files_expected = 0; ///< Target dirent64 count (if directory)
     const unsigned int _n_close_expected = 0; ///< Target close() operations for commitment
 
@@ -67,13 +71,6 @@ class CapioFile {
      */
     off64_t _getStoredSize() const;
 
-    /**
-     * @brief Reallocates the buffer and copies existing sectors to their correct offsets.
-     * @param new_p The pointer to the newly allocated memory.
-     * @param old_p The pointer to the old memory buffer.
-     */
-    void _memcopyCapioFile(char *new_p, const char *old_p) const;
-
   public:
     /** @brief Default constructor. Initializes an empty file. */
     CapioFile();
@@ -87,7 +84,7 @@ class CapioFile {
      * @param n_close_expected Expected number of close calls.
      */
     CapioFile(bool directory, unsigned int n_files_expected, bool permanent, off64_t init_size,
-              int n_close_expected);
+              unsigned int n_close_expected);
 
     /**
      * @brief Standard constructor for files.
@@ -154,7 +151,10 @@ class CapioFile {
     /** @brief Increments the internal open counter. */
     void open();
 
-    /** @brief Increments the _n_close counter, while decrementing the _n_open counter. */
+    /**
+     * @brief Increments the _n_close counter, while decrementing the _n_open counter. The open
+     * counter stops at 0: a descriptor inherited by a clone is closed without having been opened.
+     */
     void close();
 
     /**
@@ -197,6 +197,18 @@ class CapioFile {
      */
     void readFromQueue(SPSCQueue &queue, size_t offset, long int num_bytes) const;
 
+    /**
+     * @brief Copies data from the buffer of another file, or of this file, into this file buffer.
+     * The buffer must already hold @p dst_offset + @p num_bytes bytes, and the caller records the
+     * new data with insertSector(), as for readFromQueue().
+     * @param src Source file, which may be this file.
+     * @param src_offset Source offset in @p src.
+     * @param dst_offset Destination offset in this file.
+     * @param num_bytes Number of bytes to copy.
+     */
+    void copyFromFile(const CapioFile &src, off64_t src_offset, off64_t dst_offset,
+                      off64_t num_bytes) const;
+
     /** @brief Explicitly sets the total file size. */
     void setRealFileSize(off64_t size);
 
@@ -207,7 +219,13 @@ class CapioFile {
      * @brief Increases the count of files contained in this directory.
      * @param count the number to increase the internal counter
      */
-    void incrementDirectoryFileCount(int count = 1);
+    void incrementDirectoryFileCount(unsigned int count = 1);
+
+    /**
+     * @brief Removes the entry called @p name from this directory's listing.
+     * @return true if the directory listed it.
+     */
+    bool removeDirectoryEntry(const std::string &name);
 
     /** @return Pointer to the raw memory buffer. */
     char *getBuffer() const;
