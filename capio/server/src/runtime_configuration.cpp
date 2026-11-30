@@ -67,24 +67,24 @@ const std::vector<Option> &options() {
         {"capio.cache.line_size", static_cast<long long>(CAPIO_CACHE_LINE_SIZE_DEFAULT),
          CAPIO_SERVER_CONFIG_CACHE_LINE_SIZE_HELP,
          "CAPIO_CACHE_LINE_SIZE", {}, 1},
-        {"capio.discovery.type", std::string{CAPIO_MCAST_PROTO_FLAG},
+        {"capio.discovery.selected", std::string{CAPIO_MCAST_PROTO_FLAG},
          CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP,
-         nullptr, {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG}},
-        {"capio.discovery.mcast.address", std::string{CAPIO_MCAST_ADV_DEFAULT_ADDR},
+         nullptr, {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG, CAPIO_ALL_PROTO_FLAG}},
+        {"capio.discovery.config.mcast.address", std::string{CAPIO_MCAST_ADV_DEFAULT_ADDR},
          CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP},
-        {"capio.discovery.mcast.port", static_cast<long long>(CAPIO_MCAST_ADV_DEFAULT_PORT),
+        {"capio.discovery.config.mcast.port", static_cast<long long>(CAPIO_MCAST_ADV_DEFAULT_PORT),
          CAPIO_SERVER_CONFIG_MCAST_PORT_HELP,
          nullptr, {}, 1, 65535},
-        {"capio.discovery.fs.token_directory", std::string{CAPIO_FS_DEFAULT_TOKEN_DIRECTORY},
+        {"capio.discovery.config.fs.token_directory", std::string{CAPIO_FS_DEFAULT_TOKEN_DIRECTORY},
          CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP},
-        {"capio.backend.type", std::string{"none"},
+        {"capio.backend.selected", std::string{"none"},
          CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP},
-        {"capio.backend.mtcl.protocol", std::string{CAPIO_MTCL_DEFAULT_PROTOCOL},
+        {"capio.backend.config.mtcl.protocol", std::string{CAPIO_MTCL_DEFAULT_PROTOCOL},
          CAPIO_SERVER_CONFIG_MTCL_PROTOCOL_HELP},
-        {"capio.backend.mtcl.port", static_cast<long long>(CAPIO_MTCL_DEFAULT_PORT),
+        {"capio.backend.config.mtcl.port", static_cast<long long>(CAPIO_MTCL_DEFAULT_PORT),
          CAPIO_SERVER_CONFIG_MTCL_PORT_HELP,
          nullptr, {}, 1, 65535},
-        {"capio.backend.mtcl.poll_interval_us", static_cast<long long>(CAPIO_MTCL_DEFAULT_POLL_INTERVAL),
+        {"capio.backend.config.mtcl.poll_interval_us", static_cast<long long>(CAPIO_MTCL_DEFAULT_POLL_INTERVAL),
          CAPIO_SERVER_CONFIG_MTCL_POLL_INTERVAL_HELP,
          nullptr, {}, 1, INT_MAX},
         {"capio.location.query_timeout_ms", static_cast<long long>(CAPIO_LOCATION_QUERY_TIMEOUT_DEFAULT_MS),
@@ -249,11 +249,21 @@ void load_node(ValueMap &values, const YAML::Node &node, const std::string &orig
         const auto &child = entry.second;
         if (child.IsMap()) {
             load_node(values, child, origin, key);
+        } else if (child.IsSequence()) {
+            // A list of single-name mappings: `config: [- mtcl: {...}, - mpi: {...}]`. The names
+            // are the next part of the key
+            for (const auto &item : child) {
+                if (!item.IsMap()) {
+                    throw std::runtime_error(origin + ": every item of '" + key +
+                                             "' must be a mapping");
+                }
+                load_node(values, item, origin, key);
+            }
         } else if (child.IsScalar() || child.IsNull()) {
             set_value(values, key, parse_text(key, child.IsNull() ? "" : child.Scalar(), origin),
                       origin);
         } else {
-            throw std::runtime_error(origin + ": '" + key + "' must be a single value");
+            throw std::runtime_error(origin + ": '" + key + "' must be a single value or a list");
         }
     }
 }
@@ -348,6 +358,26 @@ std::vector<std::string> split_key(const std::string &key) {
     return parts;
 }
 
+/**
+ * @brief Write the names above the last part of @p parts that are not open yet, then close the ones
+ * that are no longer. A name under `config` is an item of a list: `- mtcl:`, at the indentation of
+ * `config`, whose settings are indented as if the item were a mapping.
+ */
+void write_headers(std::ostream &output, std::string_view prefix,
+                   const std::vector<std::string> &parts, std::vector<std::string> &open) {
+    size_t common = 0;
+    while (common < open.size() && common + 1 < parts.size() && open[common] == parts[common]) {
+        ++common;
+    }
+    open.resize(common);
+    for (size_t depth = common; depth + 1 < parts.size(); ++depth) {
+        const bool item = depth > 0 && parts[depth - 1] == "config";
+        output << prefix << std::string((item ? depth - 1 : depth) * 2, ' ') << (item ? "- " : "")
+               << parts[depth] << ":\n";
+        open.push_back(parts[depth]);
+    }
+}
+
 void write_usage(std::ostream &output) {
     output
         << "Usage: capio_server [CONFIG.yaml] [-o KEY=VALUE]...\n"
@@ -357,7 +387,7 @@ void write_usage(std::ostream &output) {
            "overrides.\n"
            "\n"
            "Options:\n"
-           "  -o, --set KEY=VALUE  Override one setting, e.g. -o capio.backend.type=mtcl.\n"
+           "  -o, --set KEY=VALUE  Override one setting, e.g. -o capio.backend.selected=mtcl.\n"
            "                       May be repeated.\n"
            "  --genconf            Print a documented configuration template and exit.\n"
            "  --print-config       Print the resolved configuration and exit.\n"
@@ -444,35 +474,35 @@ off64_t RuntimeConfiguration::getPrefetchDataSize() const {
 }
 
 const std::string &RuntimeConfiguration::getDiscoveryType() const {
-    return value<std::string>("capio.discovery.type");
+    return value<std::string>("capio.discovery.selected");
 }
 
 const std::string &RuntimeConfiguration::getMulticastDiscoveryAddress() const {
-    return value<std::string>("capio.discovery.mcast.address");
+    return value<std::string>("capio.discovery.config.mcast.address");
 }
 
 unsigned int RuntimeConfiguration::getMulticastDiscoveryPort() const {
-    return value<long long>("capio.discovery.mcast.port");
+    return value<long long>("capio.discovery.config.mcast.port");
 }
 
 const std::string &RuntimeConfiguration::getFsDiscoveryTokenDirectory() const {
-    return value<std::string>("capio.discovery.fs.token_directory");
+    return value<std::string>("capio.discovery.config.fs.token_directory");
 }
 
 const std::string &RuntimeConfiguration::getBackendName() const {
-    return value<std::string>("capio.backend.type");
+    return value<std::string>("capio.backend.selected");
 }
 
 const std::string &RuntimeConfiguration::getMtclProtocol() const {
-    return value<std::string>("capio.backend.mtcl.protocol");
+    return value<std::string>("capio.backend.config.mtcl.protocol");
 }
 
 int RuntimeConfiguration::getMtclPort() const {
-    return value<long long>("capio.backend.mtcl.port");
+    return value<long long>("capio.backend.config.mtcl.port");
 }
 
 int RuntimeConfiguration::getMtclPollInterval() const {
-    return value<long long>("capio.backend.mtcl.poll_interval_us");
+    return value<long long>("capio.backend.config.mtcl.poll_interval_us");
 }
 
 std::chrono::milliseconds RuntimeConfiguration::getLocationQueryTimeout() const {
@@ -557,7 +587,7 @@ void RuntimeConfiguration::writeTemplate(std::ostream &output) {
         << "# CAPIO server configuration.\n"
            "# Every option shows its default value: edit only the ones you need, and delete the\n"
            "# others if you wish. Any option can also be set from the command line with\n"
-           "# 'capio_server -o key=value', e.g. -o capio.backend.type=mtcl\n";
+           "# 'capio_server -o key=value', e.g. -o capio.backend.selected=mtcl\n";
     std::vector<std::string> open;
     for (const auto &option : options()) {
         const auto parts = split_key(option.key);
@@ -567,19 +597,12 @@ void RuntimeConfiguration::writeTemplate(std::ostream &output) {
         if (parts.front() == CAPIOCL_SECTION && (open.empty() || open.front() != parts.front())) {
             output << "\n";
             write_comment(output, CAPIO_SERVER_CONFIG_CAPIOCL_HELP, "", "");
+            output << "\n";
         }
-        size_t common = 0;
-        while (common < open.size() && common + 1 < parts.size() && open[common] == parts[common]) {
-            ++common;
+        if (parts.front() == CAPIO_SECTION && open.empty()) {
+            output << '\n';
         }
-        open.resize(common);
-        for (size_t depth = common; depth + 1 < parts.size(); ++depth) {
-            if (depth == 0) {
-                output << '\n';
-            }
-            output << prefix << std::string(depth * 2, ' ') << parts[depth] << ":\n";
-            open.push_back(parts[depth]);
-        }
+        write_headers(output, prefix, parts, open);
         const std::string indent((parts.size() - 1) * 2, ' ');
         auto help = option.help;
         if (option.env != nullptr) {
@@ -596,15 +619,7 @@ void RuntimeConfiguration::write(std::ostream &output) const {
     std::vector<std::string> open;
     for (const auto &[key, value] : values) {
         const auto parts = split_key(key);
-        size_t common    = 0;
-        while (common < open.size() && common + 1 < parts.size() && open[common] == parts[common]) {
-            ++common;
-        }
-        open.resize(common);
-        for (size_t depth = common; depth + 1 < parts.size(); ++depth) {
-            output << std::string(depth * 2, ' ') << parts[depth] << ":\n";
-            open.push_back(parts[depth]);
-        }
+        write_headers(output, "", parts, open);
         output << std::string((parts.size() - 1) * 2, ' ') << parts.back() << ": "
                << to_yaml(value) << '\n';
     }

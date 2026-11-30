@@ -27,6 +27,7 @@ constexpr long CAPIO_LOCATION_REQUERY_INTERVAL_DEFAULT_MS = 500;
 // CAPIO available discovery service
 constexpr char CAPIO_MCAST_PROTO_FLAG[]           = "mcast";
 constexpr char CAPIO_FS_PROTO_FLAG[]              = "fs";
+constexpr char CAPIO_ALL_PROTO_FLAG[]             = "all";
 constexpr char CAPIO_FS_DEFAULT_TOKEN_DIRECTORY[] = ".capio_tokens/";
 
 /// @brief FS variant: the record that the server sends in place of the entries of a directory, to
@@ -171,8 +172,8 @@ constexpr char CAPIO_SERVER_CONFIG_CACHE_LINE_SIZE_HELP[] =
     "Size in bytes of a cache line. Applications must be started with the same value in "
     "CAPIO_CACHE_LINE_SIZE.";
 constexpr char CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP[] =
-    "How CAPIO servers find each other: 'mcast' (UDP multicast) or 'fs' (token files in a "
-    "shared directory).";
+    "How CAPIO servers find each other: 'mcast' (UDP multicast), 'fs' (token files in a shared "
+    "directory) or 'all' (both). Settings of each one are listed in config.";
 constexpr char CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP[] =
     "Multicast group used by the 'mcast' discovery.";
 constexpr char CAPIO_SERVER_CONFIG_MCAST_PORT_HELP[] =
@@ -186,7 +187,8 @@ constexpr char CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP[] =
 #else
     "'none' (single node) or 'mtcl'. "
 #endif
-    "Unknown backends fall back to 'none' with a warning.";
+    "Unknown backends fall back to 'none' with a warning. Settings of each one are listed in "
+    "config.";
 constexpr char CAPIO_SERVER_CONFIG_MTCL_PROTOCOL_HELP[] =
     "MTCL protocol, see https://github.com/ParaGroup/MTCL for the supported ones.";
 constexpr char CAPIO_SERVER_CONFIG_MTCL_PORT_HELP[] =

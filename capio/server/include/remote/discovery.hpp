@@ -4,7 +4,9 @@
 #include <atomic>
 #include <filesystem>
 #include <string>
+#include <memory>
 #include <thread>
+#include <vector>
 
 #include "common/constants.hpp"
 #include "utils/runtime_configuration.hpp"
@@ -36,6 +38,27 @@ class DiscoveryInterface {
 
     /// @brief Stop all work performed by the discovery interface.
     virtual void stop() = 0;
+};
+
+/// @brief Runs several discovery interfaces at once (capio.discovery.selected = all)
+class CompositeDiscoveryInterface : public DiscoveryInterface {
+    std::vector<std::unique_ptr<DiscoveryInterface>> interfaces;
+
+  public:
+    explicit CompositeDiscoveryInterface(std::vector<std::unique_ptr<DiscoveryInterface>> members)
+        : interfaces(std::move(members)) {}
+
+    void start(const std::string &token, unsigned int delay) override {
+        for (const auto &interface : interfaces) {
+            interface->start(token, delay);
+        }
+    }
+
+    void stop() override {
+        for (const auto &interface : interfaces) {
+            interface->stop();
+        }
+    }
 };
 
 /**
@@ -88,13 +111,24 @@ class DiscoveryService {
 
 inline DiscoveryService *select_discovery_service() {
     const auto &config = RuntimeConfiguration::get();
-    if (config.getDiscoveryType() == CAPIO_MCAST_PROTO_FLAG) {
-        return new DiscoveryService(std::make_unique<MulticastDiscoveryInterface>(
-            config.getMulticastDiscoveryAddress(), config.getMulticastDiscoveryPort()));
-    } else {
-        return new DiscoveryService(
-            std::make_unique<FSDiscoveryInterface>(config.getFsDiscoveryTokenDirectory()));
+    const auto &type   = config.getDiscoveryType();
+    const auto mcast   = [&config] {
+        return std::make_unique<MulticastDiscoveryInterface>(config.getMulticastDiscoveryAddress(),
+                                                             config.getMulticastDiscoveryPort());
+    };
+    const auto fs = [&config] {
+        return std::make_unique<FSDiscoveryInterface>(config.getFsDiscoveryTokenDirectory());
+    };
+    if (type == CAPIO_MCAST_PROTO_FLAG) {
+        return new DiscoveryService(mcast());
     }
+    if (type == CAPIO_ALL_PROTO_FLAG) {
+        std::vector<std::unique_ptr<DiscoveryInterface>> members;
+        members.push_back(mcast());
+        members.push_back(fs());
+        return new DiscoveryService(std::make_unique<CompositeDiscoveryInterface>(std::move(members)));
+    }
+    return new DiscoveryService(fs());
 }
 
 #endif // CAPIO_DISCOVERY_HPP

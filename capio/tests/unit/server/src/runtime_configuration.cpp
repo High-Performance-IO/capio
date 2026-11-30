@@ -91,17 +91,20 @@ TEST_F(RuntimeConfigurationTest, ParsesExplicitOptions) {
 capio:
   continue_on_error: true
   backend:
-    type: mtcl
-    mtcl:
-      protocol: TCP
-      port: 7601
-      poll_interval_us: 50
+    selected: mtcl
+    config:
+    - mtcl:
+        protocol: TCP
+        port: 7601
+        poll_interval_us: 50
   discovery:
-    type: fs
-    mcast.address: 239.1.2.3
-    mcast.port: 12345
-    fs:
-      token_directory: /tokens
+    selected: fs
+    config:
+    - mcast:
+        address: 239.1.2.3
+        port: 12345
+    - fs:
+        token_directory: /tokens
   location:
     query_timeout_ms: 750
 )",
@@ -112,6 +115,7 @@ capio:
     EXPECT_EQ(config.getMtclPort(), 7601);
     EXPECT_EQ(config.getMtclPollInterval(), 50);
     EXPECT_EQ(config.getDiscoveryType(), CAPIO_FS_PROTO_FLAG);
+    EXPECT_EQ(parse({"capio.discovery.selected=all"}).getDiscoveryType(), CAPIO_ALL_PROTO_FLAG);
     EXPECT_EQ(config.getMulticastDiscoveryAddress(), "239.1.2.3");
     EXPECT_EQ(config.getMulticastDiscoveryPort(), 12345);
     EXPECT_EQ(config.getFsDiscoveryTokenDirectory(), "/tokens");
@@ -187,11 +191,11 @@ TEST_F(RuntimeConfigurationTest, RejectsInvalidConfigurations) {
     EXPECT_THROW(parse({"capio.unknown=1"}), std::runtime_error);
     EXPECT_THROW(parse({"unknown.key=1"}), std::runtime_error);
     EXPECT_THROW(parse({"no-equal-sign"}), std::runtime_error);
-    EXPECT_THROW(parse({"capio.discovery.type=dns"}), std::runtime_error);
-    EXPECT_THROW(parse({"capio.backend.mtcl.port=0"}), std::runtime_error);
-    EXPECT_THROW(parse({"capio.backend.mtcl.port=70000"}), std::runtime_error);
-    EXPECT_THROW(parse({"capio.backend.mtcl.port=76x"}), std::runtime_error);
-    EXPECT_THROW(parse({"capio.backend.mtcl.poll_interval_us=0"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.discovery.selected=dns"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.backend.config.mtcl.port=0"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.backend.config.mtcl.port=70000"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.backend.config.mtcl.port=76x"}), std::runtime_error);
+    EXPECT_THROW(parse({"capio.backend.config.mtcl.poll_interval_us=0"}), std::runtime_error);
     EXPECT_THROW(parse({"capio.location.query_timeout_ms=0"}), std::runtime_error);
     EXPECT_THROW(parse({"capio.location.requery_interval_ms=-5"}), std::runtime_error);
     EXPECT_THROW(parse({"capio.location.query_timeout_ms=soon"}), std::runtime_error);
@@ -216,6 +220,9 @@ TEST_F(RuntimeConfigurationTest, RejectsInvalidYamlFiles) {
     EXPECT_THROW(parseFile("capio:\n  cache:\n    lines: [1, 2]\n"), std::runtime_error);
     EXPECT_THROW(parseFile("capio:\n  cache:\n    lines: many\n"), std::runtime_error);
     EXPECT_THROW(parseFile("capio:\n  nonsense: 1\n"), std::runtime_error);
+    EXPECT_THROW(parseFile("capio:\n  backend:\n    config:\n    - mtcl\n"), std::runtime_error);
+    EXPECT_THROW(parseFile("capio:\n  backend:\n    config:\n    - mtcl:\n        port: 0\n"),
+                 std::runtime_error);
 }
 
 TEST_F(RuntimeConfigurationTest, TheOverridesBeatTheFileAndTheFileBeatsTheEnvironment) {
@@ -317,7 +324,7 @@ int initialize_with(std::vector<std::string> arguments) {
 
 TEST_F(RuntimeConfigurationTest, InitializeSetsTheConfigurationOrExits) {
     EXPECT_EQ(run_in_child([] {
-                  initialize_with({"-o", "capio.backend.type=mpi", "--set",
+                  initialize_with({"-o", "capio.backend.selected=mpi", "--set",
                                    "capio.continue_on_error=true", "--set=capio.cache.lines=4"});
                   EXPECT_EQ(RuntimeConfiguration::get().getBackendName(), "mpi");
                   EXPECT_TRUE(RuntimeConfiguration::get().getContinueOnError());

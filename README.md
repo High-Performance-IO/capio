@@ -125,7 +125,7 @@ capiocl:
   config_path: conf.json   # the CAPIO-CL file of step 1
 capio:
   backend:
-    type: mtcl             # only to use several nodes, see Backends
+    selected: mtcl         # only to use several nodes, see Backends
 ```
 
 and start the server with it:
@@ -194,7 +194,8 @@ capio_server [CONFIG.yaml] [-o KEY=VALUE]... [--genconf] [--print-config]
 
 Each setting has a key (`capio.cache.lines`). Its value comes, from lowest to highest priority, from the built-in
 default, the environment variable that names it in the table below, `CONFIG.yaml`, and `-o KEY=VALUE`. A YAML file
-may nest the names (`capio:` / `cache:` / `lines: 20`) or write them dotted. `capio_server --genconf > capio.yaml`
+may nest the names (`capio:` / `cache:` / `lines: 20`) or write them dotted. The settings of a backend or of a
+discovery service are a list under `config`, one item per name (`- mtcl:` holds `capio.backend.config.mtcl.*`). `capio_server --genconf > capio.yaml`
 prints a template that documents every key with its default, and `capio_server CONFIG.yaml --print-config` the values
 a server would run with. An unknown key, a mistyped value or an out-of-range value stops the server at startup.
 
@@ -206,11 +207,11 @@ a server would run with. An unknown key, a mistyped value or an out-of-range val
 | `capiocl.dynamic_api.enabled`         | Change the CAPIO-CL configuration at runtime through the API, instead of a file     |
 | `capio.root`                          | Real directory of the virtual `/` (the `CAPIO_DIR` of the applications), for the files kept on disk (default: the `CAPIO_DIR` of the first file system streaming application) |
 | `capio.metadata_dir`                  | Counters of `on_close:N`, shared by the servers (default: `capio.root`, or `CAPIO_METADATA_DIR`) |
-| `capio.backend.type`                  | Communication backend (see below)                                                   |
-| `capio.backend.mtcl.protocol`, `.port`, `.poll_interval_us` | MTCL options (see below)                                      |
-| `capio.discovery.type`                | How servers find each other: `mcast` (default) or `fs`, token files on a shared filesystem |
-| `capio.discovery.mcast.address`, `.port` | Multicast discovery address and port (default `224.0.0.2`, `22334`)              |
-| `capio.discovery.fs.token_directory`  | Token directory for `fs` discovery (default `.capio_tokens/`)                       |
+| `capio.backend.selected`                  | Communication backend (see below)                                                   |
+| `capio.backend.config.mtcl.protocol`, `.port`, `.poll_interval_us` | MTCL options (see below)                                      |
+| `capio.discovery.selected`                | How servers find each other: `mcast` (default), `fs` (token files on a shared filesystem) or `all` (both) |
+| `capio.discovery.config.mcast.address`, `.port` | Multicast discovery address and port (default `224.0.0.2`, `22334`)              |
+| `capio.discovery.config.fs.token_directory`  | Token directory for `fs` discovery (default `.capio_tokens/`)                       |
 | `capio.location.query_timeout_ms`     | How long a file lookup waits for the other servers to answer (default 5000)         |
 | `capio.location.requery_interval_ms`  | How often a server waiting for a file to be created asks again (default 500)        |
 | `capio.cache.lines`, `.line_size`     | Cache lines shared with each application, and their size (`CAPIO_CACHE_LINES`, `CAPIO_CACHE_LINE_SIZE`) |
@@ -229,11 +230,11 @@ template.
 | `mpi`     | Communication through MPI (only if built with MPI)               |
 | `mpisync` | Like `mpi`, but with blocking receives (only if built with MPI)  |
 
-Use the `capio.backend.mtcl.*` keys to configure the MTCL backend, for example:
+Use the `capio.backend.config.mtcl.*` keys to configure the MTCL backend, for example:
 
 ```bash
-capio_server -o capio.backend.type=mtcl -o capio.backend.mtcl.protocol=TCP \
-  -o capio.backend.mtcl.port=7600 -o capio.backend.mtcl.poll_interval_us=1000000
+capio_server -o capio.backend.selected=mtcl -o capio.backend.config.mtcl.protocol=TCP \
+  -o capio.backend.config.mtcl.port=7600 -o capio.backend.config.mtcl.poll_interval_us=1000000
 ```
 
 If omitted, MTCL defaults to `TCP`, port 7600 and a poll interval of 1000000 microseconds. See the [MTCL repository](https://github.com/ParaGroup/MTCL) for
@@ -248,14 +249,14 @@ on each server to the address of the interface to use on that node (e.g. its Inf
 
 ```bash
 CAPIO_MTCL_ADVERTISE_HOST=10.10.0.12 \
-  capio_server -o capiocl.config_path=conf.json -o capio.backend.type=mtcl
+  capio_server -o capiocl.config_path=conf.json -o capio.backend.selected=mtcl
 ```
 
 The value is specific to each node, so it has to be set separately for every server. Nodes are still identified by
 their hostname. All servers must run a CAPIO version that supports this variable, because it changes the format of the
 advertised token.
 
-With `capio.discovery.type=fs`, the token directory must be on a file system shared by all nodes. Each server publishes its
+With `capio.discovery.selected=fs`, the token directory must be on a file system shared by all nodes. Each server publishes its
 token as `<hostname>.capio`; hidden files in the directory are tokens still being written and are ignored.
 
 ## Environment variables

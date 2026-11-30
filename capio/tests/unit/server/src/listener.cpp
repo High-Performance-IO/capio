@@ -52,11 +52,11 @@ TEST(SelectBackendTest, TheConfigurationNamesTheBackend) {
         EXPECT_EQ(run_in_child([&name, &type] {
                       std::vector<std::string> arguments;
                       if (!name.empty()) {
-                          arguments.push_back("capio.backend.type=" + std::string(name));
+                          arguments.push_back("capio.backend.selected=" + std::string(name));
                       }
                       if (name == "mtcl") { // a port no other test uses
-                          arguments.insert(arguments.end(), {"capio.backend.mtcl.port=7699",
-                                                             "capio.backend.mtcl.poll_interval_us=1000"});
+                          arguments.insert(arguments.end(), {"capio.backend.config.mtcl.port=7699",
+                                                             "capio.backend.config.mtcl.poll_interval_us=1000"});
                       }
                       configure(arguments);
                       std::array<char *, 2> argv{const_cast<char *>("capio_server"), nullptr};

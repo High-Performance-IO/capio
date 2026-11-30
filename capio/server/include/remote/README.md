@@ -18,7 +18,7 @@ the final return statement, comparing the new backend name with the one chosen b
 new backend if the names matches.
 
 The last thing to do, is to let the user know that your backend actually exists. To do this, change the help of the
-option `capio.backend.type`, in the option table of `src/runtime_configuration.cpp`, to include the name of your backend.
+option `capio.backend.selected`, in the option table of `src/runtime_configuration.cpp`, to include the name of your backend.
 Backend-specific settings go in that table too, under `capio.backend.<name>.*`, so that they are validated and
 documented by `capio_server --genconf`.
 
