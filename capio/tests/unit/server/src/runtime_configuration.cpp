@@ -244,7 +244,30 @@ TEST_F(RuntimeConfigurationTest, TheTemplateIsAValidConfiguration) {
     EXPECT_EQ(config.getCacheLines(), defaults.getCacheLines());
     EXPECT_EQ(config.getMtclPort(), defaults.getMtclPort());
     EXPECT_FALSE(config.hasConfig());
-    EXPECT_NE(output.str().find("# capiocl:"), std::string::npos);
+    EXPECT_NE(output.str().find("\ncapiocl:\n"), std::string::npos);
+    EXPECT_NE(output.str().find("# workflow_name:"), std::string::npos); // the server chooses it
+}
+
+TEST_F(RuntimeConfigurationTest, TheTemplateKeepsWhatTheServerChooses) {
+    char dir[] = "/tmp/capio_template_XXXXXX";
+    ASSERT_NE(mkdtemp(dir), nullptr);
+    const auto root = std::filesystem::canonical(dir);
+    std::ofstream(root / "config.json") << R"({"name": "from_json", "IO_Graph": []})";
+    std::ostringstream output;
+    RuntimeConfiguration::writeTemplate(output);
+
+    // The template gives CAPIO-CL what the server gives it: the name stays the one of the JSON
+    // file, and capio.root still starts the file system monitor
+    const auto config = parseFile(output.str(), {"capio.root=" + root.string(),
+                                                 "capiocl.config_path=" +
+                                                     (root / "config.json").string()});
+    const std::unique_ptr<capiocl::engine::Engine> engine(config.createCapioClEngine());
+    EXPECT_EQ(engine->getWorkflowName(), "from_json");
+    engine->setCommitRule("/f", capiocl::commitRules::ON_CLOSE);
+    engine->setCommitedCloseNumber("/f", 1);
+    EXPECT_TRUE(engine->increaseCloseCount("/f"));
+    EXPECT_TRUE(std::filesystem::exists(root / ".f.commit"));
+    std::filesystem::remove_all(root);
 }
 
 TEST_F(RuntimeConfigurationTest, TheResolvedConfigurationIsAValidConfiguration) {

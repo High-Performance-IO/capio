@@ -137,6 +137,15 @@ const std::vector<Option> &options() {
     return table;
 }
 
+/// @brief Whether the template shows @p key commented out: the server chooses its value, from the
+/// configuration file of CAPIO-CL or from capio.root, and a value written in the file would
+/// override that choice
+bool commented_in_template(const std::string &key) {
+    return key == "capiocl.workflow_name" || key == "capiocl.monitor.filesystem.enabled" ||
+           key == "capiocl.monitor.filesystem.root" ||
+           key == "capiocl.monitor.filesystem.metadata_dir";
+}
+
 const Option *find_option(const std::string &key) {
     const auto &table = options();
     const auto it =
@@ -363,7 +372,7 @@ std::vector<std::string> split_key(const std::string &key) {
  * that are no longer. A name under `config` is an item of a list: `- mtcl:`, at the indentation of
  * `config`, whose settings are indented as if the item were a mapping.
  */
-void write_headers(std::ostream &output, std::string_view prefix,
+void write_headers(std::ostream &output, std::string_view comment,
                    const std::vector<std::string> &parts, std::vector<std::string> &open) {
     size_t common = 0;
     while (common < open.size() && common + 1 < parts.size() && open[common] == parts[common]) {
@@ -372,7 +381,7 @@ void write_headers(std::ostream &output, std::string_view prefix,
     open.resize(common);
     for (size_t depth = common; depth + 1 < parts.size(); ++depth) {
         const bool item = depth > 0 && parts[depth - 1] == "config";
-        output << prefix << std::string((item ? depth - 1 : depth) * 2, ' ') << (item ? "- " : "")
+        output << std::string((item ? depth - 1 : depth) * 2, ' ') << comment << (item ? "- " : "")
                << parts[depth] << ":\n";
         open.push_back(parts[depth]);
     }
@@ -591,9 +600,8 @@ void RuntimeConfiguration::writeTemplate(std::ostream &output) {
     std::vector<std::string> open;
     for (const auto &option : options()) {
         const auto parts = split_key(option.key);
-        // The capiocl section is commented out: CAPIO-CL gets only the keys that are set, and
-        // uncommenting a key means uncommenting the names above it as well
-        const std::string prefix = parts.front() == CAPIOCL_SECTION ? "# " : "";
+        // Uncommenting a key means uncommenting the names above it as well
+        const std::string_view comment = commented_in_template(option.key) ? "# " : "";
         if (parts.front() == CAPIOCL_SECTION && (open.empty() || open.front() != parts.front())) {
             output << "\n";
             write_comment(output, CAPIO_SERVER_CONFIG_CAPIOCL_HELP, "", "");
@@ -602,15 +610,15 @@ void RuntimeConfiguration::writeTemplate(std::ostream &output) {
         if (parts.front() == CAPIO_SECTION && open.empty()) {
             output << '\n';
         }
-        write_headers(output, prefix, parts, open);
+        write_headers(output, comment, parts, open);
         const std::string indent((parts.size() - 1) * 2, ' ');
         auto help = option.help;
         if (option.env != nullptr) {
             help += (help.empty() ? "" : " ") + std::string{"Defaults to $"} + option.env +
                     " when set.";
         }
-        write_comment(output, help, prefix, indent);
-        output << prefix << indent << parts.back() << ": " << to_yaml(option.default_value)
+        write_comment(output, help, "", indent);
+        output << indent << comment << parts.back() << ": " << to_yaml(option.default_value)
                << '\n';
     }
 }

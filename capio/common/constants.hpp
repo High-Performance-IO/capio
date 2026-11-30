@@ -211,8 +211,9 @@ constexpr char CAPIO_SERVER_CONFIG_CL_CONFIG_PATH_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_CL_RESOLVE_PATH_HELP[] =
     "Prefix used to resolve relative paths found in the CAPIO-CL JSON file.";
 constexpr char CAPIO_SERVER_CONFIG_CL_WORKFLOW_NAME_HELP[] =
-    "Workflow name. If set, it overrides the name in the CAPIO-CL JSON file. Applications "
-    "must be started with the same value in CAPIO_WORKFLOW_NAME.";
+    "Workflow name. If set, it overrides the name in the CAPIO-CL JSON file. If unset, it is the "
+    "name in the JSON file, or CAPIO without one. Applications must be started with the same "
+    "value in CAPIO_WORKFLOW_NAME.";
 constexpr char CAPIO_SERVER_CONFIG_CL_STORE_ALL_IN_MEMORY_HELP[] =
     "Keep every file in memory, ignoring the storage policy of the CAPIO-CL JSON file.";
 constexpr char CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_ENABLED_HELP[] =
@@ -236,14 +237,14 @@ constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_HOMENODE_PORT_HELP[] =
     "Port used to exchange home node messages.";
 constexpr char CAPIO_SERVER_CONFIG_CL_FS_ENABLED_HELP[] =
     "Commits and home nodes are recorded as token files next to the files, which a server "
-    "that starts later still finds. Enabled when capio.root is set.";
+    "that starts later still finds. Enabled by the server when capio.root is set.";
 constexpr char CAPIO_SERVER_CONFIG_CL_FS_ROOT_HELP[] =
     "Real directory of the virtual '/' for the token files. Set from capio.root.";
 constexpr char CAPIO_SERVER_CONFIG_CL_FS_METADATA_DIR_HELP[] =
     "Directory, shared among nodes, where the filesystem monitor keeps the on_close counters. "
     "Set from capio.metadata_dir, or capio.root.";
 constexpr char CAPIO_SERVER_CONFIG_CAPIOCL_HELP[] =
-    "Options forwarded to CAPIO-CL. Uncomment a key together with the names above it. When unset, "
-    "the CAPIO server or CAPIO-CL applies its own default.";
+    "Options forwarded to CAPIO-CL, with the values the CAPIO server gives it. The commented keys are "
+    "chosen by the server: uncomment one, together with the names above it, only to override it.";
 
 #endif // CAPIO_COMMON_CONSTANTS_HPP
