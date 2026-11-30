@@ -4,12 +4,11 @@
 #if defined(SYS_exit) || defined(SYS_exit_group)
 
 #include "utils/requests.hpp"
+#include "utils/tid.hpp"
 
 /*
- * TODO: adding cleaning of shared memory
- * The process can never interact with the server
- * maybe because is a child process don't need to interact
- * with CAPIO
+ * At an exit, the server removes the shared memory of the thread (its response and data queues).
+ * A client killed by a signal never tells it, so its queues stay until the server exits (#319).
  */
 
 /**
@@ -51,13 +50,13 @@ inline void capio_exit(const long tid, const bool whole_process) {
 }
 
 int exit_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
-    capio_exit(syscall_no_intercept(SYS_gettid), false);
+    capio_exit(capio_tid(), false);
     return CAPIO_POSIX_SYSCALL_SKIP;
 }
 
 int exit_group_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5,
                        long *result) {
-    capio_exit(syscall_no_intercept(SYS_gettid), true);
+    capio_exit(capio_tid(), true);
     return CAPIO_POSIX_SYSCALL_SKIP;
 }
 

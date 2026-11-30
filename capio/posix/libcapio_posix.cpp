@@ -12,6 +12,7 @@
 
 #ifdef CAPIO_LOG
 #include "syscallnames.h"
+#include "utils/tid.hpp"
 #endif
 
 template <typename T> std::string demangled_name(const T &obj) {
@@ -384,7 +385,6 @@ static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3,
                 long arg5, long *result) {
     static constexpr std::array<CPHandler_t, CAPIO_NR_SYSCALLS> syscallTable =
         build_syscall_table();
-    static const char *capio_dir = std::getenv("CAPIO_DIR");
 
 #ifdef SYS_futex
     /**
@@ -403,22 +403,6 @@ static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3,
         return 1;
     }
 
-    START_LOG(syscall_no_intercept(SYS_gettid), "call(syscall_number=%ld, syscall_name=%s)",
-              syscall_number, sys_num_to_string(syscall_number).c_str());
-
-    // If the syscall_number is higher than the maximum
-    // syscall captured by CAPIO, simply return
-    if (syscall_number >= CAPIO_NR_SYSCALLS) {
-        return 1;
-    }
-
-    // If CAPIO_DIR is not set as environment variable,
-    // then capio will not intercept the system calls
-    if (capio_dir == nullptr) {
-        LOG("CAPIO_DIR env var not set. returning control to kernel");
-        return 1;
-    }
-
     // A thread started before libcapio was initialized (e.g. by the constructor of another
     // library, as UCX does with its fuse thread) never went through the clone hook, so it has no
     // caches and no connection to the server. Only such a thread gets past this test, once.
@@ -426,12 +410,29 @@ static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3,
     // for the main thread, without waiting: no clone request announced it to the server. While it
     // is set up, its own system calls (malloc's, for instance) go to the kernel, through
     // syscall_no_intercept_flag.
-    if (buf_requests == nullptr) {
+    // Before the log of the hook: the logger of a thread issues its system calls through the
+    // handler that initialize_new_thread sets. Until then it uses libc's syscall(), which comes
+    // back here, and logs again, until the stack is gone.
+    const bool set_up_now = buf_requests == nullptr;
+    if (set_up_now) {
         if (syscall_number == SYS_exit || syscall_number == SYS_exit_group) {
             return 1;
         }
-        LOG("Thread not initialized by libcapio: initializing it");
         initialize_new_thread();
+    }
+
+    START_LOG(capio_tid(), "call(syscall_number=%ld, syscall_name=%s)", syscall_number,
+              sys_num_to_string(syscall_number).c_str());
+    DBG(capio_tid(), [&] {
+        if (set_up_now) {
+            LOG("Thread not initialized by libcapio: initialized it");
+        }
+    }());
+
+    // If the syscall_number is higher than the maximum
+    // syscall captured by CAPIO, simply return
+    if (syscall_number >= CAPIO_NR_SYSCALLS) {
+        return 1;
     }
 
     try {
@@ -447,7 +448,7 @@ static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3,
             << "|  syscall(" << syscall_number << ", arg0:" << arg0 << ", arg1:" << arg1
             << ", arg2:" << arg2 << ", arg3:" << arg3 << ", arg4:" << arg4 << ", arg5: " << arg5
             << ")" << std::endl
-            << "|  TID of offending thread: " << syscall_no_intercept(SYS_gettid) << std::endl
+            << "|  TID of offending thread: " << capio_tid() << std::endl
             << "|  PID of offending thread: " << syscall_no_intercept(SYS_getpid) << std::endl
             << "|  PPID of offending thread: " << syscall_no_intercept(SYS_getppid) << std::endl
             << "|  " << std::endl
@@ -464,13 +465,16 @@ static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3,
 static __attribute__((constructor)) void init() {
     SET_CALF_SYSCALL_HANDLER(syscall_no_intercept);
 
-    const long tid = syscall_no_intercept(SYS_gettid);
+    // Without CAPIO_DIR, CAPIO is off: no server, no hooks
+    if (get_capio_dir().empty()) {
+        return;
+    }
 
     FileDescriptorTable::protectAcrossFork();
     // After the handlers of the table, so that the child has a free lock
     FS_MODE({ pthread_atfork(nullptr, nullptr, announce_inherited_descriptors_fs); })
-    init_client(tid);
-    init_filesystem(tid); // with the descriptors of the program before an exec, if any
+    init_client(capio_tid());
+    init_filesystem(capio_tid()); // with the descriptors of the program before an exec, if any
     initialize_new_thread();
     FS_MODE({
         // The program after an exec, e.g. the child of a fork, writes the files it got too
@@ -481,12 +485,12 @@ static __attribute__((constructor)) void init() {
                                 !S_ISDIR(info.st_mode);
             create_request_fs(fd_table->path(fd), fd,
                               writes ? CAPIO_FS_PRODUCED_IF_NO_PRODUCER : CAPIO_FS_NOT_PRODUCED,
-                              tid);
+                              capio_tid());
         }
         // Counted only now, so that a failed exec closes nothing: the server still has them, as
         // the process is the same
         for (const int fd : fd_table->closedByExec()) {
-            close_request(fd, tid);
+            close_request(fd, capio_tid());
         }
     })
 

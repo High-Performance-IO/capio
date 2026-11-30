@@ -86,6 +86,7 @@ COPY --from=builder                                         \
 COPY --from=builder                                         \
     "/usr/local/lib/libcapio_posix.so*"                     \
     "/usr/local/lib/libcapio_posix_fs.so*"                  \
+    "/usr/local/lib/libcapio_syscall_early_threa[d].so"     \
     "/usr/local/lib/libgmock.[a]"                           \
     "/usr/local/lib/libgmock_main.[a]"                      \
     "/usr/local/lib/libgtest.[a]"                           \
@@ -110,7 +111,6 @@ COPY --from=builder                                         \
 
 # Pkgconfig
 COPY --from=builder                                         \
-    "/usr/local/lib/pkgconfig/args.pc"                      \
     "/usr/local/lib/pkgconfig/gmock.p[c]"                   \
     "/usr/local/lib/pkgconfig/gmock_main.p[c]"              \
     "/usr/local/lib/pkgconfig/gtest.p[c]"                   \

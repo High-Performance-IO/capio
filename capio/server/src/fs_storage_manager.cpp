@@ -1,4 +1,5 @@
 #include "storage/fs_storage_manager.hpp"
+#include "utils/fs_root.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -20,8 +21,8 @@
 #include "utils/capiocl_adapter.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/runtime_configuration.hpp"
-
-extern ClientManager *client_manager;
+#include "utils/server_state.hpp"
+#include "utils/thread_manager.hpp"
 
 namespace {
 
@@ -47,23 +48,6 @@ void move_at_or_below(Map &map, const std::string &from, const std::string &to) 
     map.merge(moved);
 }
 
-/**
- * @brief Run @p body on a detached thread that does not get the termination signals: their
- * handler frees memory and exits, and run on a thread that holds a lock (malloc's or CAPIO-CL's)
- * it would wait for it forever.
- * TODO: a thread manager for the threads of the server
- */
-template <typename Body> void spawn_without_signals(Body &&body) {
-    sigset_t signals, previous;
-    sigemptyset(&signals);
-    for (const int signal : {SIGTERM, SIGINT, SIGQUIT, SIGPIPE}) {
-        sigaddset(&signals, signal);
-    }
-    pthread_sigmask(SIG_BLOCK, &signals, &previous);
-    std::thread(std::forward<Body>(body)).detach();
-    pthread_sigmask(SIG_SETMASK, &previous, nullptr);
-}
-
 constexpr off64_t RECORD = sizeof(linux_dirent64);
 
 /// @brief Let thread @p tid, which asked for @p count bytes of entries from @p offset, list the
@@ -78,7 +62,7 @@ void reply_kernel_lists(const pid_t tid, const off64_t offset, const off64_t cou
 /// or -1 if it can't be read
 long count_entries(const std::filesystem::path &directory) {
     std::error_code error;
-    std::filesystem::directory_iterator entry(directory, error);
+    std::filesystem::directory_iterator entry(fs_root().real(directory), error);
     long count = 0;
     while (!error && entry != std::filesystem::directory_iterator()) {
         count += !is_forbidden_path(entry->path().filename().native());
@@ -128,10 +112,11 @@ std::vector<linux_dirent64> read_directory(const std::filesystem::path &path) {
         strncpy(record.d_name, name.c_str(), sizeof(record.d_name) - 1);
         records.push_back(record);
     };
-    add(".", path);
-    add("..", path / "..");
+    const auto real_path = fs_root().real(path);
+    add(".", real_path);
+    add("..", real_path / "..");
     std::error_code error;
-    for (std::filesystem::directory_iterator entry(path, error), end; !error && entry != end;
+    for (std::filesystem::directory_iterator entry(real_path, error), end; !error && entry != end;
          entry.increment(error)) {
         if (const std::string name = entry->path().filename(); !is_forbidden_path(name)) {
             add(name, entry->path());
@@ -143,6 +128,11 @@ std::vector<linux_dirent64> read_directory(const std::filesystem::path &path) {
 } // namespace
 
 FsStorageManager::FsStorageManager() {
+    // The root given with -r. Without it, the CAPIO_DIR of the first client becomes the root (see
+    // handshake_named_handler).
+    if (const auto &root = RuntimeConfiguration::get().getRoot(); !root.empty()) {
+        fs_root().set(root);
+    }
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_STATUS, "initialization completed.");
 }
 
@@ -186,22 +176,21 @@ void FsStorageManager::applyOnClose(const std::filesystem::path &path, const lon
         commit(path); // what increaseCloseCount does, without asking first
         return;
     }
-    // Counting asks the other nodes, so it runs on its own thread; the server waits for it before
-    // it exits
-    ++_pending_counts;
-    spawn_without_signals([this, path, n_closes] {
-        try {
-            for (long i = 0; i < n_closes; ++i) {
-                if (CapioCLEngine::get().increaseCloseCount(path)) {
-                    break;
+    // Counting asks the other nodes, so it runs on its own thread: a task, that the server waits
+    // for before it exits
+    thread_manager().startTask(
+        "count of " + std::to_string(n_closes) + " close(s) of " + path.string(), [path, n_closes] {
+            try {
+                for (long i = 0; i < n_closes; ++i) {
+                    if (CapioCLEngine::get().increaseCloseCount(path)) {
+                        break;
+                    }
                 }
+            } catch (const std::exception &exception) {
+                CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Could not count a close of %s: %s",
+                                 path.c_str(), exception.what());
             }
-        } catch (const std::exception &exception) {
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Could not count a close of %s: %s",
-                             path.c_str(), exception.what());
-        }
-        --_pending_counts;
-    });
+        });
 }
 
 void FsStorageManager::countClose(const std::filesystem::path &path) {
@@ -324,11 +313,11 @@ void FsStorageManager::rename(const pid_t tid, const std::string &from, const bo
     // directory. Count them for on_n_files directories.
     noteNewEntry(to);
     std::error_code error;
-    const bool is_directory = std::filesystem::is_directory(to, error);
+    const bool is_directory = std::filesystem::is_directory(fs_root().real(to), error);
     if (is_directory) {
-        for (std::filesystem::recursive_directory_iterator entry(to, error), end;
+        for (std::filesystem::recursive_directory_iterator entry(fs_root().real(to), error), end;
              !error && entry != end; entry.increment(error)) {
-            noteNewEntry(entry->path());
+            noteNewEntry(fs_root().virtualPath(entry->path()));
         }
     }
     if (!from_capio) {
@@ -385,7 +374,8 @@ void FsStorageManager::list(const pid_t tid, const pid_t pid, const int fd, cons
         const std::lock_guard lock(_listings_mutex);
         _listings.erase(key);
     }
-    spawn_without_signals(
+    thread_manager().startWaiter(
+        thread_name("listing", path, tid, "its entries"),
         [this, tid, key, path, offset, count, as_it_grows = engine.isFirable(path)] {
             serveListing(tid, key, path, offset, count, as_it_grows);
         });
@@ -444,7 +434,7 @@ bool FsStorageManager::nextEntries(const std::pair<pid_t, int> key, const std::s
 
 void FsStorageManager::waitForCreation(const std::filesystem::path &path) const {
     std::error_code error;
-    while (!std::filesystem::exists(path, error)) {
+    while (!std::filesystem::exists(fs_root().real(path), error)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 }
@@ -455,7 +445,7 @@ std::optional<off64_t> FsStorageManager::readable(const std::filesystem::path &p
         return std::nullopt;
     }
     std::error_code error;
-    const auto size = std::filesystem::file_size(path, error);
+    const auto size = std::filesystem::file_size(fs_root().real(path), error);
     if (error || size < static_cast<uintmax_t>(end_of_read)) {
         return std::nullopt;
     }
@@ -478,10 +468,11 @@ off64_t FsStorageManager::waitForData(const std::filesystem::path &path,
 off64_t FsStorageManager::waitForConsent(const std::filesystem::path &path) const {
     const auto &engine = CapioCLEngine::get();
     for (;;) {
-        if (std::error_code error; std::filesystem::exists(path, error)) {
+        if (std::error_code error; std::filesystem::exists(fs_root().real(path), error)) {
             // Directories are never committed, except those with an on_n_files rule
             const bool by_entries = engine.getCommitRule(path) == capiocl::commitRules::ON_N_FILES;
-            if ((std::filesystem::is_directory(path, error) && !by_entries) || !isDeclared(path)) {
+            if ((std::filesystem::is_directory(fs_root().real(path), error) && !by_entries) ||
+                !isDeclared(path)) {
                 return 0;
             }
             if (engine.isFirable(path) ||
@@ -490,12 +481,5 @@ off64_t FsStorageManager::waitForConsent(const std::filesystem::path &path) cons
             }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
-}
-
-void FsStorageManager::waitForPendingCounts(const std::chrono::milliseconds timeout) const {
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (_pending_counts > 0 && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }

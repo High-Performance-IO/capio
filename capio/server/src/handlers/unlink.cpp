@@ -1,11 +1,17 @@
-#ifndef CAPIO_SERVER_HANDLERS_UNLINK_HPP
-#define CAPIO_SERVER_HANDLERS_UNLINK_HPP
-#include "client-manager/client_manager.hpp"
-#include "storage/manager.hpp"
-#include "utils/common.hpp"
+#include "handlers.hpp"
 
-extern StorageManager *storage_manager;
-extern ClientManager *client_manager;
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <unistd.h>
+
+#include "client-manager/client_manager.hpp"
+#include "remote/home_node_service.hpp"
+#include "storage/fs_storage_manager.hpp"
+#include "storage/manager.hpp"
+#include "utils/capiocl_adapter.hpp"
+#include "utils/common.hpp"
+#include "utils/server_state.hpp"
 
 void unlink_handler(const char *const str) {
     int tid, consumed = 0;
@@ -30,5 +36,3 @@ void unlink_handler(const char *const str) {
         client_manager->replyToClient(tid, -1);
     }
 }
-
-#endif // CAPIO_SERVER_HANDLERS_UNLINK_HPP

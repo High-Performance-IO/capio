@@ -15,14 +15,12 @@
 #include "storage/capio_file.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
+#include "utils/server_state.hpp"
+#include "utils/thread_manager.hpp"
 #include "utils/types.hpp"
 
-extern ClientManager *client_manager;
-extern FsStorageManager *fs_storage_manager;
-extern StorageManager *storage_manager;
-
-void wait_for_dirent_data(off64_t wait_size, int wait_tid, int wait_fd, int wait_count,
-                          CapioFile &wait_c_file);
+inline void wait_for_dirent_data(off64_t wait_size, int wait_tid, int wait_fd, int wait_count,
+                                 CapioFile &wait_c_file);
 
 inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t offset,
                                   off64_t count) {
@@ -37,7 +35,7 @@ inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t of
     off64_t actual_size = (last_entry - first_entry) * static_cast<off64_t>(sizeof(linux_dirent64));
 
     if (actual_size > 0) {
-        auto dirents = std::unique_ptr<linux_dirent64[]>(new linux_dirent64[actual_size]);
+        auto dirents = std::make_unique<linux_dirent64[]>(last_entry - first_entry);
 
         for (int i = first_entry; i < last_entry; i++) {
             dir_entity = (struct linux_dirent64 *) (incoming + i * sizeof(linux_dirent64));
@@ -52,8 +50,8 @@ inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t of
             LOG("DIRENT NAME: %s - TARGET NAME: %s", dir_entity->d_name, current_dirent.d_name);
         }
 
-        client_manager->replyToClient(tid, offset, reinterpret_cast<char *>(dirents.get()) - offset,
-                                      actual_size);
+        client_manager->replyToClientWithData(
+            tid, offset + actual_size, reinterpret_cast<const char *>(dirents.get()), actual_size);
         storage_manager->setFileOffset(tid, fd, offset + actual_size);
         return;
     }
@@ -65,9 +63,9 @@ inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t of
     if (!c_file.isCommitted() && CapioCLEngine::get().isFirable(path_to_check) &&
         !CapioCLEngine::get().isProducer(path_to_check, client_manager->getAppName(tid))) {
         LOG("File %s has mode no_update and not enough data is available", path_to_check.c_str());
-        std::thread t(wait_for_dirent_data, (last_entry + 1) * sizeof(linux_dirent64), tid, fd,
-                      count, std::ref(c_file));
-        t.detach();
+        thread_manager().startWaiter(
+            thread_name("getdents", path_to_check, tid, "its entries"), wait_for_dirent_data,
+            (last_entry + 1) * sizeof(linux_dirent64), tid, fd, count, std::ref(c_file));
         return;
     }
 

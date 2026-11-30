@@ -1,27 +1,27 @@
-#ifndef CAPIO_SERVER_HANDLERS_STAT_HPP
-#define CAPIO_SERVER_HANDLERS_STAT_HPP
+#include "handlers.hpp"
 
 #include <chrono>
 #include <csignal>
+#include <cstdio>
+#include <filesystem>
 #include <mutex>
 #include <pthread.h>
+#include <string>
 #include <thread>
-
-#include "remote/backend.hpp"
-
-#include "remote/requests.hpp"
-
-#include "remote/home_node_service.hpp"
-#include "utils/runtime_configuration.hpp"
-#include "utils/types.hpp"
+#include <unistd.h>
 
 #include "client-manager/client_manager.hpp"
+#include "remote/backend.hpp"
+#include "remote/home_node_service.hpp"
+#include "remote/requests.hpp"
+#include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
+#include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
-
-extern StorageManager *storage_manager;
-extern ClientManager *client_manager;
-extern Backend *backend;
+#include "utils/fs_root.hpp"
+#include "utils/server_state.hpp"
+#include "utils/thread_manager.hpp"
+#include "utils/types.hpp"
 
 void wait_for_file_completion(int tid, const std::filesystem::path &path) {
     START_LOG(gettid(), "call(tid=%d, path=%s)", tid, path.c_str());
@@ -42,7 +42,7 @@ void wait_for_file_completion(int tid, const std::filesystem::path &path) {
     }
 }
 
-inline void reply_stat(int tid, const std::filesystem::path &path) {
+void reply_stat(int tid, const std::filesystem::path &path) {
     START_LOG(gettid(), "call(tid=%d, path=%s)", tid, path.c_str());
 
     auto file_location_opt = home_node_service->getHome(path);
@@ -63,22 +63,18 @@ inline void reply_stat(int tid, const std::filesystem::path &path) {
             } else {
                 LOG("File found but not ready yet. Starting a thread to wait for file %s",
                     path.c_str());
-                std::thread t(wait_for_file_completion, tid, std::filesystem::path(path));
-                t.detach();
+                thread_manager().startWaiter(thread_name("stat", path, tid, "its commit"),
+                                             wait_for_file_completion, tid,
+                                             std::filesystem::path(path));
             }
             return;
         }
     }
-    auto c_file_opt = storage_manager->tryGet(path);
-    CapioFile &c_file =
-        (c_file_opt)
-            ? c_file_opt->get()
-            : storage_manager->add(path, false, RuntimeConfiguration::get().getFileInitialSize());
+    auto c_file_opt   = storage_manager->tryGet(path);
+    CapioFile &c_file = c_file_opt ? c_file_opt->get() : storage_manager->addFile(path);
     LOG("Obtained capio file. ready to reply to client");
-    const std::filesystem::path &capio_dir = RuntimeConfiguration::get().getCapioDir();
-    LOG("Obtained capio_dir");
     if (c_file.isCommitted() || *file_location_opt == backend->get_node_name() ||
-        CapioCLEngine::get().isFirable(path) || capio_dir == path) {
+        CapioCLEngine::get().isFirable(path)) {
         LOG("Sending response to client");
         client_manager->replyToClient(tid, c_file.getFileSize());
         client_manager->replyToClient(tid, static_cast<int>(c_file.isDirectory() ? 1 : 0));
@@ -110,11 +106,6 @@ void stat_handler(const char *const str) {
     reply_stat(tid, path);
 }
 
-/*
- * stat, access, chdir: wait for the path to exist, as open does, and then, for a declared path in
- * update mode, for its commit. The reply is 1 if it holds from now on, so that the client can cache
- * it, and 0 if it only holds now (the path is missing, or is not declared).
- */
 void consent_handler(const char *const str) {
     int tid, consumed = 0;
     if (sscanf(str, "%d%n", &tid, &consumed) != 1) {
@@ -123,7 +114,7 @@ void consent_handler(const char *const str) {
     const std::filesystem::path path = fs_request_path(tid, str, consumed);
 
     std::error_code error;
-    const bool exists = std::filesystem::exists(path, error);
+    const bool exists = std::filesystem::exists(fs_root().real(path), error);
     if (!exists && !FsStorageManager::waitsForCreation(tid, path)) {
         client_manager->replyToClient(tid, 0);
         return;
@@ -134,7 +125,7 @@ void consent_handler(const char *const str) {
             return;
         }
         // Directories are never committed, except those with an on_n_files rule
-        if ((std::filesystem::is_directory(path, error) &&
+        if ((std::filesystem::is_directory(fs_root().real(path), error) &&
              CapioCLEngine::get().getCommitRule(path) != capiocl::commitRules::ON_N_FILES) ||
             !FsStorageManager::isDeclared(path)) {
             client_manager->replyToClient(tid, 0);
@@ -145,20 +136,7 @@ void consent_handler(const char *const str) {
             return;
         }
     }
-    // The waiter does not get the termination signals: their handler frees memory and exits, and
-    // run on a thread that holds a lock (malloc's, CAPIO-CL's) it would wait for it forever.
-    // TODO: a thread manager for the threads of the server
-    sigset_t signals, previous;
-    sigemptyset(&signals);
-    for (const int signal : {SIGTERM, SIGINT, SIGQUIT, SIGPIPE}) {
-        sigaddset(&signals, signal);
-    }
-    pthread_sigmask(SIG_BLOCK, &signals, &previous);
-    std::thread t([path, tid] {
+    thread_manager().startWaiter(thread_name("stat", path, tid, "its consent"), [path, tid] {
         client_manager->replyToClient(tid, fs_storage_manager->waitForConsent(path));
     });
-    t.detach();
-    pthread_sigmask(SIG_SETMASK, &previous, nullptr);
 }
-
-#endif // CAPIO_SERVER_HANDLERS_STAT_HPP

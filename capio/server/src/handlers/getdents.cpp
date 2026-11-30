@@ -1,20 +1,24 @@
-#ifndef CAPIO_GETDENTS_HPP
-#define CAPIO_GETDENTS_HPP
+#include "handlers.hpp"
 
+#include <cstdio>
+#include <filesystem>
+#include <string>
 #include <thread>
+#include <unistd.h>
 
+#include "client-manager/client_manager.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/requests.hpp"
+#include "storage/fs_storage_manager.hpp"
+#include "storage/manager.hpp"
+#include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
 #include "utils/runtime_configuration.hpp"
+#include "utils/server_state.hpp"
+#include "utils/thread_manager.hpp"
 
-extern StorageManager *storage_manager;
-extern Backend *backend;
-
-/// @brief Serve a getdents of a directory whose home is @p home, another server, from what this
-/// server has of it, or ask @p home for the entries
-inline void request_remote_getdents(int tid, int fd, off64_t count, const std::string &home) {
+void request_remote_getdents(int tid, int fd, off64_t count, const std::string &home) {
     START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld, home=%s)", tid, fd, count, home.c_str());
 
     CapioFile &c_file     = storage_manager->get(tid, fd);
@@ -38,29 +42,28 @@ inline void request_remote_getdents(int tid, int fd, off64_t count, const std::s
     }
 }
 
-inline void handle_getdents(int tid, int fd, long int count) {
+void handle_getdents(int tid, int fd, long int count) {
     START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
 
     const std::string &app_name                = client_manager->getAppName(tid);
     const std::filesystem::path &path_to_check = storage_manager->getPath(tid, fd);
-    const std::filesystem::path &capio_dir     = RuntimeConfiguration::get().getCapioDir();
     bool is_prod           = CapioCLEngine::get().isProducer(path_to_check, app_name);
     auto file_location_opt = home_node_service->getHome(path_to_check);
 
     if (!file_location_opt && !is_prod) {
-        std::thread t([tid, fd, count, path_to_check] {
-            START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
+        thread_manager().startWaiter(
+            thread_name("getdents", path_to_check, tid, "its creation"),
+            [tid, fd, count, path_to_check] {
+                START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
 
-            if (const auto home = home_node_service->waitForHome(path_to_check);
-                home == backend->get_node_name()) {
-                handle_getdents(tid, fd, count);
-            } else {
-                request_remote_getdents(tid, fd, count, home);
-            }
-        });
-        t.detach();
-    } else if (is_prod || *file_location_opt == backend->get_node_name() ||
-               capio_dir == path_to_check) {
+                if (const auto home = home_node_service->waitForHome(path_to_check);
+                    home == backend->get_node_name()) {
+                    handle_getdents(tid, fd, count);
+                } else {
+                    request_remote_getdents(tid, fd, count, home);
+                }
+            });
+    } else if (is_prod || *file_location_opt == backend->get_node_name()) {
         CapioFile &c_file = storage_manager->get(path_to_check);
         off64_t offset    = storage_manager->getFileOffset(tid, fd);
         send_dirent_to_client(tid, fd, c_file, offset, count);
@@ -70,8 +73,6 @@ inline void handle_getdents(int tid, int fd, long int count) {
     }
 }
 
-/// @brief "tid fd count offset". The offset is only used for descriptors of the FS variant: the
-/// server tracks the offset of memory ones itself.
 void getdents_handler(const char *const str) {
     int tid, fd;
     off64_t count, offset = 0;
@@ -83,5 +84,3 @@ void getdents_handler(const char *const str) {
     }
     handle_getdents(tid, fd, count);
 }
-
-#endif // CAPIO_GETDENTS_HPP

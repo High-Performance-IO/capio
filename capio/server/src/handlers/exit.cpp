@@ -1,9 +1,18 @@
-#ifndef CAPIO_SERVER_HANDLERS_EXIT_HPP
-#define CAPIO_SERVER_HANDLERS_EXIT_HPP
+#include "handlers.hpp"
 
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <unistd.h>
+
+#include "client-manager/client_manager.hpp"
+#include "remote/home_node_service.hpp"
+#include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
+#include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
-extern StorageManager *storage_manager;
+#include "utils/fs_root.hpp"
+#include "utils/server_state.hpp"
 
 void handle_exit_group(int tid) {
     START_LOG(gettid(), "call(tid=%d)", tid);
@@ -18,7 +27,7 @@ void handle_exit_group(int tid) {
             if (!c_file_opt) {
                 // The FS variant produces files that are only on the file system. Any other file
                 // missing from storage was removed before exiting and has nothing left to commit.
-                if (std::error_code error; std::filesystem::exists(path, error)) {
+                if (std::error_code error; std::filesystem::exists(fs_root().real(path), error)) {
                     LOG("File %s is on the file system. Setting it to complete", path.c_str());
                     fs_storage_manager->commit(path);
                 } else {
@@ -29,7 +38,7 @@ void handle_exit_group(int tid) {
             CapioFile &c_file = c_file_opt->get();
             if (c_file.isDirectory()) {
                 LOG("file %s is dir", path.c_str());
-                long int n_committed = c_file.getDirectoryExpectedFileCount();
+                const unsigned int n_committed = c_file.getDirectoryExpectedFileCount();
                 if (n_committed <= c_file.getCurrentDirectoryFileCount()) {
                     LOG("Setting file %s to complete", path.c_str());
                     c_file.setCommitted();
@@ -57,5 +66,3 @@ void exit_group_handler(const char *const str) {
     sscanf(str, "%d", &tid);
     handle_exit_group(tid);
 }
-
-#endif // CAPIO_SERVER_HANDLERS_EXIT_HPP

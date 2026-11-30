@@ -11,6 +11,7 @@
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/runtime_configuration.hpp"
+#include "utils/thread_manager.hpp"
 
 ClientManager::ClientDataBuffers::ClientDataBuffers(const std::string &clientToServerName,
                                                     const std::string &serverToClientName,
@@ -53,19 +54,20 @@ void ClientManager::registerClient(pid_t tid, const std::string &app_name, const
     }(tid, app_name));
 
     if (wait) {
-        std::thread t([&, target_tid = tid]() {
-            std::unique_lock<std::mutex> lock(mutex_thread_allowed_to_continue);
-            cv_thread_allowed_to_continue.wait(lock, [&, target_tid]() {
-                return std::find(thread_allowed_to_continue.begin(),
-                                 thread_allowed_to_continue.end(),
-                                 target_tid) != thread_allowed_to_continue.end();
+        thread_manager().startWaiter(
+            "clone of " + std::to_string(tid) + ": its parent lets it continue",
+            [&, target_tid = tid]() {
+                std::unique_lock<std::mutex> lock(mutex_thread_allowed_to_continue);
+                cv_thread_allowed_to_continue.wait(lock, [&, target_tid]() {
+                    return std::find(thread_allowed_to_continue.begin(),
+                                     thread_allowed_to_continue.end(),
+                                     target_tid) != thread_allowed_to_continue.end();
+                });
+                this->replyToClient(target_tid, 1);
+                const auto it = std::find(thread_allowed_to_continue.begin(),
+                                          thread_allowed_to_continue.end(), target_tid);
+                thread_allowed_to_continue.erase(it);
             });
-            this->replyToClient(target_tid, 1);
-            const auto it = std::find(thread_allowed_to_continue.begin(),
-                                      thread_allowed_to_continue.end(), target_tid);
-            thread_allowed_to_continue.erase(it);
-        });
-        t.detach();
     }
 }
 
@@ -266,7 +268,7 @@ int ClientManager::readNextRequest(char *str) {
         strcpy(str, ptr + 1);
     } else {
 
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Received invalid request: %s", str);
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Received invalid request: %s", req);
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Code: %d is not mapped to a valid request handler",
                          code);
 

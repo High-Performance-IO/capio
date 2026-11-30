@@ -22,8 +22,10 @@
 #include "common/path.hpp"
 #include "common/syscall.hpp"
 
+#include "env.hpp"
 #include "file_descriptor_table.hpp"
 #include "types.hpp"
+#include "utils/tid.hpp"
 
 inline bool in_dir(const std::string &path, const std::string &glob) {
     const size_t res = path.find('/', glob.length() - 1);
@@ -31,7 +33,7 @@ inline bool in_dir(const std::string &path, const std::string &glob) {
 }
 
 inline bool is_directory(int dirfd) {
-    START_LOG(capio_syscall(SYS_gettid), "call(dirfd=%d)", dirfd);
+    START_LOG(capio_tid(), "call(dirfd=%d)", dirfd);
 
     struct stat path_stat{};
     int tmp = fstat(dirfd, &path_stat);
@@ -43,21 +45,33 @@ inline bool is_directory(int dirfd) {
     return S_ISDIR(path_stat.st_mode) == 1;
 }
 
+/// @brief Whether @p path_2 is @p path_1 or is inside it
 inline bool is_prefix(const std::filesystem::path &path_1, const std::filesystem::path &path_2) {
     const auto relpath = path_2.lexically_relative(path_1);
-    return !relpath.empty() && relpath.native().rfind("..", 0) != 0;
+    // A first component "..": outside. A name that only starts with "..", as "..f", is inside
+    return !relpath.empty() && *relpath.begin() != "..";
 }
 
 inline bool is_capio_dir(const std::filesystem::path &path_to_check) {
-    START_LOG(capio_syscall(SYS_gettid), "call(path_to_check=%s)", path_to_check.c_str());
+    START_LOG(capio_tid(), "call(path_to_check=%s)", path_to_check.c_str());
 
     const auto res = get_capio_dir().compare(path_to_check) == 0;
     LOG("is_capio_dir: %s", res ? "yes" : "no");
     return res;
 }
 
+/**
+ * @brief The name the server knows a CAPIO path by: its place in the virtual file system whose "/"
+ * is CAPIO_DIR, e.g. "/d/f" for CAPIO_DIR/d/f and "/" for CAPIO_DIR. The same file has the same
+ * name on every node, wherever CAPIO_DIR is mounted. @p path must be a normalized CAPIO path.
+ */
+inline std::string capio_virtual_path(const std::filesystem::path &path) {
+    const auto relative = path.lexically_relative(get_capio_dir());
+    return relative == "." ? "/" : "/" + relative.native();
+}
+
 inline bool is_capio_path(const std::filesystem::path &path_to_check) {
-    START_LOG(capio_syscall(SYS_gettid), "call(path_to_check=%s)", path_to_check.c_str());
+    START_LOG(capio_tid(), "call(path_to_check=%s)", path_to_check.c_str());
 
     // check if path_to_check begins with CAPIO_DIR
     const auto res = is_prefix(get_capio_dir(), path_to_check);
@@ -91,7 +105,7 @@ inline std::filesystem::path capio_normal_path(const std::filesystem::path &path
 }
 
 std::filesystem::path capio_posix_realpath(const std::filesystem::path &pathname) {
-    START_LOG(syscall_no_intercept(SYS_gettid), "call(path=%s)", pathname.c_str());
+    START_LOG(capio_tid(), "call(path=%s)", pathname.c_str());
     // Relative paths start from CAPIO's working directory, which differs from the kernel's after
     // a chdir into a CAPIO directory. CAPIO paths have no symlinks, so they are resolved
     // lexically; the kernel resolves the others.
@@ -169,7 +183,7 @@ inline void destroy_filesystem() {
  * @return the corresponding path
  */
 std::filesystem::path get_dir_path(int dirfd) {
-    START_LOG(syscall_no_intercept(SYS_gettid), "call(dirfd=%d)", dirfd);
+    START_LOG(capio_tid(), "call(dirfd=%d)", dirfd);
 
     if (dirfd == AT_FDCWD) {
         LOG("Returning current CWD");

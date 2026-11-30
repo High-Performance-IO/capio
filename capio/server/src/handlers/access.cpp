@@ -1,10 +1,17 @@
-#ifndef CAPIO_SERVER_HANDLERS_ACCESS_HPP
-#define CAPIO_SERVER_HANDLERS_ACCESS_HPP
+#include "handlers.hpp"
 
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <unistd.h>
+
+#include "client-manager/client_manager.hpp"
 #include "remote/home_node_service.hpp"
+#include "storage/fs_storage_manager.hpp"
+#include "storage/manager.hpp"
+#include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
-
-extern ClientManager *client_manager;
+#include "utils/server_state.hpp"
 
 void access_handler(const char *const str) {
     START_LOG(gettid(), "call(str=%s)", str);
@@ -21,5 +28,3 @@ void access_handler(const char *const str) {
 
     client_manager->replyToClient(tid, home_node_service->getHome(path) ? 0 : -1);
 }
-
-#endif // CAPIO_SERVER_HANDLERS_ACCESS_HPP
