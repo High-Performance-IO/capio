@@ -48,89 +48,124 @@ constexpr std::string_view CAPIOCL_SECTION = "capiocl";
 const std::vector<Option> &options() {
     static const std::vector<Option> table = {
         // CAPIO server
-        {"capio.root", std::string{""},
-         CAPIO_SERVER_CONFIG_ROOT_HELP},
-        {"capio.metadata_dir", std::string{""},
-         CAPIO_SERVER_CONFIG_METADATA_DIR_HELP,
+        {"capio.root", std::string{""}, CAPIO_SERVER_CONFIG_ROOT_HELP},
+        {"capio.metadata_dir", std::string{""}, CAPIO_SERVER_CONFIG_METADATA_DIR_HELP,
          "CAPIO_METADATA_DIR"},
-        {"capio.continue_on_error", false,
-         CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP},
-        {"capio.storage.file_initial_size", static_cast<long long>(CAPIO_DEFAULT_FILE_INITIAL_SIZE),
+        {"capio.storage.file_initial_size",
+         static_cast<long long>(CAPIO_DEFAULT_FILE_INITIAL_SIZE),
          CAPIO_SERVER_CONFIG_FILE_INITIAL_SIZE_HELP,
-         "CAPIO_FILE_INIT_SIZE", {}, 1},
-        {"capio.storage.prefetch_data_size", 0LL,
+         "CAPIO_FILE_INIT_SIZE",
+         {},
+         1},
+        {"capio.storage.prefetch_data_size",
+         0LL,
          CAPIO_SERVER_CONFIG_PREFETCH_DATA_SIZE_HELP,
-         "CAPIO_PREFETCH_DATA_SIZE", {}, 0},
-        {"capio.cache.lines", static_cast<long long>(CAPIO_CACHE_LINES_DEFAULT),
+         "CAPIO_PREFETCH_DATA_SIZE",
+         {},
+         0},
+        {"capio.cache.lines",
+         static_cast<long long>(CAPIO_CACHE_LINES_DEFAULT),
          CAPIO_SERVER_CONFIG_CACHE_LINES_HELP,
-         "CAPIO_CACHE_LINES", {}, 1},
-        {"capio.cache.line_size", static_cast<long long>(CAPIO_CACHE_LINE_SIZE_DEFAULT),
+         "CAPIO_CACHE_LINES",
+         {},
+         1},
+        {"capio.cache.line_size",
+         static_cast<long long>(CAPIO_CACHE_LINE_SIZE_DEFAULT),
          CAPIO_SERVER_CONFIG_CACHE_LINE_SIZE_HELP,
-         "CAPIO_CACHE_LINE_SIZE", {}, 1},
-        {"capio.discovery.selected", std::string{CAPIO_MCAST_PROTO_FLAG},
+         "CAPIO_CACHE_LINE_SIZE",
+         {},
+         1},
+        {"capio.discovery.selected",
+         std::string{CAPIO_MCAST_PROTO_FLAG},
          CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP,
-         nullptr, {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG}},
+         nullptr,
+         {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG}},
         {"capio.discovery.config.mcast.address", std::string{CAPIO_MCAST_ADV_DEFAULT_ADDR},
          CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP},
-        {"capio.discovery.config.mcast.port", static_cast<long long>(CAPIO_MCAST_ADV_DEFAULT_PORT),
+        {"capio.discovery.config.mcast.port",
+         static_cast<long long>(CAPIO_MCAST_ADV_DEFAULT_PORT),
          CAPIO_SERVER_CONFIG_MCAST_PORT_HELP,
-         nullptr, {}, 1, 65535},
+         nullptr,
+         {},
+         1,
+         65535},
         {"capio.discovery.config.fs.token_directory", std::string{CAPIO_FS_DEFAULT_TOKEN_DIRECTORY},
          CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP},
-        {"capio.backend.selected", std::string{"none"},
-         CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP},
+        {"capio.backend.selected", std::string{"none"}, CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP},
         {"capio.backend.config.mtcl.protocol", std::string{CAPIO_MTCL_DEFAULT_PROTOCOL},
          CAPIO_SERVER_CONFIG_MTCL_PROTOCOL_HELP},
-        {"capio.backend.config.mtcl.port", static_cast<long long>(CAPIO_MTCL_DEFAULT_PORT),
+        {"capio.backend.config.mtcl.port",
+         static_cast<long long>(CAPIO_MTCL_DEFAULT_PORT),
          CAPIO_SERVER_CONFIG_MTCL_PORT_HELP,
-         nullptr, {}, 1, 65535},
-        {"capio.backend.config.mtcl.poll_interval_us", static_cast<long long>(CAPIO_MTCL_DEFAULT_POLL_INTERVAL),
+         nullptr,
+         {},
+         1,
+         65535},
+        {"capio.backend.config.mtcl.poll_interval_us",
+         static_cast<long long>(CAPIO_MTCL_DEFAULT_POLL_INTERVAL),
          CAPIO_SERVER_CONFIG_MTCL_POLL_INTERVAL_HELP,
-         nullptr, {}, 1, INT_MAX},
-        {"capio.location.query_timeout_ms", static_cast<long long>(CAPIO_LOCATION_QUERY_TIMEOUT_DEFAULT_MS),
+         nullptr,
+         {},
+         1,
+         INT_MAX},
+        {"capio.location.query_timeout_ms",
+         static_cast<long long>(CAPIO_LOCATION_QUERY_TIMEOUT_DEFAULT_MS),
          CAPIO_SERVER_CONFIG_LOCATION_QUERY_TIMEOUT_HELP,
-         nullptr, {}, 1},
-        {"capio.location.requery_interval_ms", static_cast<long long>(CAPIO_LOCATION_REQUERY_INTERVAL_DEFAULT_MS),
+         nullptr,
+         {},
+         1},
+        {"capio.location.requery_interval_ms",
+         static_cast<long long>(CAPIO_LOCATION_REQUERY_INTERVAL_DEFAULT_MS),
          CAPIO_SERVER_CONFIG_LOCATION_REQUERY_INTERVAL_HELP,
-         nullptr, {}, 1},
+         nullptr,
+         {},
+         1},
+        {"capio.continue_on_error", false, CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP},
 
         // CAPIO-CL. These keys are forwarded to CAPIO-CL only when set; the others take the CAPIO
         // server's choice, described in their help, or CAPIO-CL's default.
-        {"capiocl.config_path", std::string{""},
-         CAPIO_SERVER_CONFIG_CL_CONFIG_PATH_HELP},
-        {"capiocl.resolve_path", std::string{"/"},
-         CAPIO_SERVER_CONFIG_CL_RESOLVE_PATH_HELP},
+        {"capiocl.config_path", std::string{""}, CAPIO_SERVER_CONFIG_CL_CONFIG_PATH_HELP},
+        {"capiocl.resolve_path", std::string{"/"}, CAPIO_SERVER_CONFIG_CL_RESOLVE_PATH_HELP},
         {"capiocl.workflow_name", std::string{CAPIO_DEFAULT_WORKFLOW_NAME},
-         CAPIO_SERVER_CONFIG_CL_WORKFLOW_NAME_HELP,
-         "CAPIO_WORKFLOW_NAME"},
-        {"capiocl.store_all_in_memory", false,
-         CAPIO_SERVER_CONFIG_CL_STORE_ALL_IN_MEMORY_HELP},
-        {"capiocl.dynamic_api.enabled", false,
-         CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_ENABLED_HELP},
+         CAPIO_SERVER_CONFIG_CL_WORKFLOW_NAME_HELP, "CAPIO_WORKFLOW_NAME"},
+        {"capiocl.store_all_in_memory", false, CAPIO_SERVER_CONFIG_CL_STORE_ALL_IN_MEMORY_HELP},
+        {"capiocl.dynamic_api.enabled", false, CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_ENABLED_HELP},
         {"capiocl.dynamic_api.ip", std::string{"224.224.224.3"},
          CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_IP_HELP},
-        {"capiocl.dynamic_api.port", 11223LL,
+        {"capiocl.dynamic_api.port",
+         11223LL,
          CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_PORT_HELP,
-         nullptr, {}, 1, 65535},
-        {"capiocl.monitor.mcast.enabled", true,
-         CAPIO_SERVER_CONFIG_CL_MCAST_ENABLED_HELP},
-        {"capiocl.monitor.mcast.delay_ms", 300LL,
+         nullptr,
+         {},
+         1,
+         65535},
+        {"capiocl.monitor.mcast.enabled", true, CAPIO_SERVER_CONFIG_CL_MCAST_ENABLED_HELP},
+        {"capiocl.monitor.mcast.delay_ms",
+         300LL,
          CAPIO_SERVER_CONFIG_CL_MCAST_DELAY_HELP,
-         nullptr, {}, 0},
+         nullptr,
+         {},
+         0},
         {"capiocl.monitor.mcast.commit.ip", std::string{"224.224.224.1"},
          CAPIO_SERVER_CONFIG_CL_MCAST_COMMIT_IP_HELP},
-        {"capiocl.monitor.mcast.commit.port", 12345LL,
+        {"capiocl.monitor.mcast.commit.port",
+         12345LL,
          CAPIO_SERVER_CONFIG_CL_MCAST_COMMIT_PORT_HELP,
-         nullptr, {}, 1, 65535},
+         nullptr,
+         {},
+         1,
+         65535},
         {"capiocl.monitor.mcast.homenode.ip", std::string{"224.224.224.2"},
          CAPIO_SERVER_CONFIG_CL_MCAST_HOMENODE_IP_HELP},
-        {"capiocl.monitor.mcast.homenode.port", 12345LL,
+        {"capiocl.monitor.mcast.homenode.port",
+         12345LL,
          CAPIO_SERVER_CONFIG_CL_MCAST_HOMENODE_PORT_HELP,
-         nullptr, {}, 1, 65535},
-        {"capiocl.monitor.filesystem.enabled", false,
-         CAPIO_SERVER_CONFIG_CL_FS_ENABLED_HELP},
-        {"capiocl.monitor.filesystem.root", std::string{""},
-         CAPIO_SERVER_CONFIG_CL_FS_ROOT_HELP},
+         nullptr,
+         {},
+         1,
+         65535},
+        {"capiocl.monitor.filesystem.enabled", false, CAPIO_SERVER_CONFIG_CL_FS_ENABLED_HELP},
+        {"capiocl.monitor.filesystem.root", std::string{""}, CAPIO_SERVER_CONFIG_CL_FS_ROOT_HELP},
         {"capiocl.monitor.filesystem.metadata_dir", std::string{""},
          CAPIO_SERVER_CONFIG_CL_FS_METADATA_DIR_HELP},
     };
@@ -253,8 +288,8 @@ Value parse_text(const std::string &key, const std::string &text, const std::str
 void load_node(ValueMap &values, const YAML::Node &node, const std::string &origin,
                const std::string &prefix = "") {
     for (const auto &entry : node) {
-        const auto name = entry.first.as<std::string>();
-        const auto key  = prefix.empty() ? name : prefix + "." + name;
+        const auto name   = entry.first.as<std::string>();
+        const auto key    = prefix.empty() ? name : prefix + "." + name;
         const auto &child = entry.second;
         if (child.IsMap()) {
             load_node(values, child, origin, key);
@@ -592,30 +627,37 @@ const RuntimeConfiguration &RuntimeConfiguration::get() {
 }
 
 void RuntimeConfiguration::writeTemplate(std::ostream &output) {
-    output
-        << "# CAPIO server configuration.\n"
-           "# Every option shows its default value: edit only the ones you need, and delete the\n"
-           "# others if you wish. Any option can also be set from the command line with\n"
-           "# 'capio_server -o key=value', e.g. -o capio.backend.selected=mtcl\n";
+    // The option that starts each group of the template, and the heading of the group
+    static const std::map<std::string, std::string> titles = {
+        {"capio.root", CAPIO_SERVER_CONFIG_TITLE_FILES},
+        {"capio.storage.file_initial_size", CAPIO_SERVER_CONFIG_TITLE_STORAGE},
+        {"capio.cache.lines", CAPIO_SERVER_CONFIG_TITLE_CACHE},
+        {"capio.discovery.selected", CAPIO_SERVER_CONFIG_TITLE_DISCOVERY},
+        {"capio.backend.selected", CAPIO_SERVER_CONFIG_TITLE_BACKEND},
+        {"capio.location.query_timeout_ms", CAPIO_SERVER_CONFIG_TITLE_LOCATION},
+        {"capio.continue_on_error", CAPIO_SERVER_CONFIG_TITLE_DEBUG},
+        {"capiocl.config_path", CAPIO_SERVER_CONFIG_TITLE_CAPIOCL}};
+
+    output << CAPIO_SERVER_CONFIG_INTRO;
     std::vector<std::string> open;
     for (const auto &option : options()) {
         const auto parts = split_key(option.key);
+        if (const auto title = titles.find(option.key); title != titles.end()) {
+            output << "\n# " << title->second << "\n# " << std::string(title->second.size(), '-')
+                   << '\n';
+            if (option.key == "capiocl.config_path") {
+                write_comment(output, CAPIO_SERVER_CONFIG_CAPIOCL_HELP, "", "");
+            }
+        }
         // Uncommenting a key means uncommenting the names above it as well
         const std::string_view comment = commented_in_template(option.key) ? "# " : "";
-        if (parts.front() == CAPIOCL_SECTION && (open.empty() || open.front() != parts.front())) {
-            output << "\n";
-            write_comment(output, CAPIO_SERVER_CONFIG_CAPIOCL_HELP, "", "");
-            output << "\n";
-        }
-        if (parts.front() == CAPIO_SECTION && open.empty()) {
-            output << '\n';
-        }
         write_headers(output, comment, parts, open);
         const std::string indent((parts.size() - 1) * 2, ' ');
         auto help = option.help;
         if (option.env != nullptr) {
-            help += (help.empty() ? "" : " ") + std::string{"Defaults to $"} + option.env +
-                    " when set.";
+            std::string env_help = CAPIO_SERVER_CONFIG_ENV_HELP;
+            env_help.replace(env_help.find("%s"), 2, option.env);
+            help += (help.empty() ? "" : " ") + env_help;
         }
         write_comment(output, help, "", indent);
         output << indent << comment << parts.back() << ": " << to_yaml(option.default_value)
@@ -628,8 +670,8 @@ void RuntimeConfiguration::write(std::ostream &output) const {
     for (const auto &[key, value] : values) {
         const auto parts = split_key(key);
         write_headers(output, "", parts, open);
-        output << std::string((parts.size() - 1) * 2, ' ') << parts.back() << ": "
-               << to_yaml(value) << '\n';
+        output << std::string((parts.size() - 1) * 2, ' ') << parts.back() << ": " << to_yaml(value)
+               << '\n';
     }
 }
 

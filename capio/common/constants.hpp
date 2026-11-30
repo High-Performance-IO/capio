@@ -146,105 +146,128 @@ constexpr char CAPIO_LOG_SERVER_CLI_CONT_ON_ERR_WARNING[8][80] = {
     "\033[1;31m|==================================================================|\033[0m",
     ""};
 
-// CAPIO server configuration: the description of each option, shown in the template printed by
-// `capio_server --genconf` (see RuntimeConfiguration)
+// CAPIO server configuration: the text shown in the template printed by `capio_server --genconf`
+// (see RuntimeConfiguration). The description of each option:
 constexpr char CAPIO_SERVER_CONFIG_ROOT_HELP[] =
-    "Real directory of the virtual '/' that the applications see (their CAPIO_DIR), where "
-    "file system streaming keeps the files and their commit tokens. It must exist. If empty, "
-    "it is the CAPIO_DIR of the first file system streaming client, and until then every file "
-    "stays in memory.";
+    "Real directory behind the virtual '/' that applications see as their CAPIO_DIR. File "
+    "system streaming keeps its files and commit tokens here, so the directory must exist. "
+    "Leave empty to use the CAPIO_DIR of the first file system streaming application; until "
+    "then, files stay in memory.";
 constexpr char CAPIO_SERVER_CONFIG_METADATA_DIR_HELP[] =
-    "Directory, shared among the servers of a workflow, where CAPIO-CL keeps the counters of "
-    "on_close:N. If empty, it is capio.root.";
+    "Directory where CAPIO-CL keeps the counters of the on_close:N commit rules. Every server "
+    "of a workflow must see the same directory. Leave empty to use capio.root.";
 constexpr char CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP[] =
-    "Debug only: keep running after a fatal error. Requires a build with -DCAPIO_LOG=TRUE. "
-    "Behaviour after a fatal error is undefined.";
+    "For debugging only: keep running after a fatal error instead of stopping. Needs a build "
+    "with -DCAPIO_LOG=TRUE. What happens after a fatal error is undefined.";
 constexpr char CAPIO_SERVER_CONFIG_FILE_INITIAL_SIZE_HELP[] =
-    "Bytes preallocated for each new file. Larger values reduce reallocations but use more "
-    "memory.";
+    "Bytes reserved for every new file. Bigger values avoid reallocations but use more memory.";
 constexpr char CAPIO_SERVER_CONFIG_PREFETCH_DATA_SIZE_HELP[] =
-    "Minimum size in bytes of each data transfer between nodes (0 = no prefetching).";
+    "Smallest amount of data, in bytes, moved in one transfer between nodes. 0 turns "
+    "prefetching off.";
 constexpr char CAPIO_SERVER_CONFIG_CACHE_LINES_HELP[] =
-    "Number of cache lines shared with each application. Applications must be started with "
-    "the same value in CAPIO_CACHE_LINES.";
+    "Number of cache lines shared with each application. Applications must use the same value "
+    "in CAPIO_CACHE_LINES.";
 constexpr char CAPIO_SERVER_CONFIG_CACHE_LINE_SIZE_HELP[] =
-    "Size in bytes of a cache line. Applications must be started with the same value in "
+    "Size of one cache line, in bytes. Applications must use the same value in "
     "CAPIO_CACHE_LINE_SIZE.";
 constexpr char CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP[] =
-    "How CAPIO servers find each other: either 'mcast' (UDP multicast) or 'fs' (token files in a "
-    "shared directory). Settings of each one are listed in config.";
+    "How servers find each other: either 'mcast' (UDP multicast) or 'fs' (token files in a "
+    "shared directory). The settings of each one are in config below.";
 constexpr char CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP[] =
     "Multicast group used by the 'mcast' discovery.";
-constexpr char CAPIO_SERVER_CONFIG_MCAST_PORT_HELP[] =
-    "UDP port used by the 'mcast' discovery.";
+constexpr char CAPIO_SERVER_CONFIG_MCAST_PORT_HELP[] = "UDP port used by the 'mcast' discovery.";
 constexpr char CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP[] =
-    "Directory, shared among all nodes, used by the 'fs' discovery.";
+    "Directory, shared by all nodes, where the servers leave their token files ('fs' "
+    "discovery).";
+constexpr char CAPIO_SERVER_CONFIG_MTCL_PROTOCOL_HELP[] =
+    "MTCL protocol. See https://github.com/ParaGroup/MTCL for the available ones.";
+constexpr char CAPIO_SERVER_CONFIG_MTCL_PORT_HELP[] =
+    "Port on which MTCL waits for the other servers.";
+constexpr char CAPIO_SERVER_CONFIG_MTCL_POLL_INTERVAL_HELP[] =
+    "Microseconds between two MTCL polls. It also sets how often a server announces itself.";
+constexpr char CAPIO_SERVER_CONFIG_LOCATION_QUERY_TIMEOUT_HELP[] =
+    "How long, in milliseconds, a server waits for the other servers to say which of them holds "
+    "a file.";
+constexpr char CAPIO_SERVER_CONFIG_LOCATION_REQUERY_INTERVAL_HELP[] =
+    "How often, in milliseconds, a server that waits for a file to be created asks the other "
+    "servers again.";
+constexpr char CAPIO_SERVER_CONFIG_CL_CONFIG_PATH_HELP[] =
+    "CAPIO-CL JSON file that describes the workflow. Leave empty to run without a workflow "
+    "description. File names inside it are paths of the virtual file system: 'd/f' and '/d/f' "
+    "both mean CAPIO_DIR/d/f.";
+constexpr char CAPIO_SERVER_CONFIG_CL_RESOLVE_PATH_HELP[] =
+    "Directory against which relative names in the CAPIO-CL JSON file are resolved.";
+constexpr char CAPIO_SERVER_CONFIG_CL_WORKFLOW_NAME_HELP[] =
+    "Name of the workflow. When set, it replaces the name in the CAPIO-CL JSON file. When "
+    "unset, the name is the one in the JSON file, or CAPIO without a file. Applications must "
+    "use the same value in CAPIO_WORKFLOW_NAME.";
+constexpr char CAPIO_SERVER_CONFIG_CL_STORE_ALL_IN_MEMORY_HELP[] =
+    "Keep every file in memory, ignoring the storage policy of the CAPIO-CL JSON file.";
+constexpr char CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_ENABLED_HELP[] =
+    "Start the CAPIO-CL API, to change the workflow at runtime instead of reading a JSON file.";
+constexpr char CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_IP_HELP[]   = "Multicast group of the API.";
+constexpr char CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_PORT_HELP[] = "Port of the API.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_ENABLED_HELP[] =
+    "Share commits and file homes with the other CAPIO-CL engines over UDP multicast.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_DELAY_HELP[] =
+    "Milliseconds between two operations of the multicast monitor.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_COMMIT_IP_HELP[] =
+    "Multicast group for commit messages.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_COMMIT_PORT_HELP[] = "Port for commit messages.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_HOMENODE_IP_HELP[] =
+    "Multicast group for file home messages.";
+constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_HOMENODE_PORT_HELP[] = "Port for file home messages.";
+constexpr char CAPIO_SERVER_CONFIG_CL_FS_ENABLED_HELP[] =
+    "Record commits and file homes as token files next to the files, so that a server that "
+    "starts later still finds them. The server turns it on when capio.root is set.";
+constexpr char CAPIO_SERVER_CONFIG_CL_FS_ROOT_HELP[] =
+    "Real directory of the virtual '/' for the token files. The server takes it from "
+    "capio.root.";
+constexpr char CAPIO_SERVER_CONFIG_CL_FS_METADATA_DIR_HELP[] =
+    "Directory, shared by all nodes, where this monitor keeps the on_close counters. The server "
+    "takes it from capio.metadata_dir, or else capio.root.";
 constexpr char CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP[] =
-    "Backend used to communicate with other CAPIO servers: "
+    "How servers talk to each other: "
 #ifdef CAPIO_HAS_MPI
     "'none' (single node), 'mtcl', 'mpi' or 'mpisync'. "
 #else
     "'none' (single node) or 'mtcl'. "
 #endif
-    "Unknown backends fall back to 'none' with a warning. The settings of 'mtcl' are listed in "
-    "config"
+    "An unknown name falls back to 'none' with a warning. The settings of 'mtcl' are in config "
+    "below"
 #ifdef CAPIO_HAS_MPI
-    "; 'none', 'mpi' and 'mpisync' have no settings."
+    "; 'none', 'mpi' and 'mpisync' have none."
 #else
-    "; 'none' has no settings."
+    "; 'none' has none."
 #endif
     ;
-constexpr char CAPIO_SERVER_CONFIG_MTCL_PROTOCOL_HELP[] =
-    "MTCL protocol, see https://github.com/ParaGroup/MTCL for the supported ones.";
-constexpr char CAPIO_SERVER_CONFIG_MTCL_PORT_HELP[] =
-    "Port on which MTCL listens for other CAPIO servers.";
-constexpr char CAPIO_SERVER_CONFIG_MTCL_POLL_INTERVAL_HELP[] =
-    "Microseconds between MTCL polls. Also sets the discovery advertisement period.";
-constexpr char CAPIO_SERVER_CONFIG_LOCATION_QUERY_TIMEOUT_HELP[] =
-    "Milliseconds a lookup of a file's home waits for the other servers to answer.";
-constexpr char CAPIO_SERVER_CONFIG_LOCATION_REQUERY_INTERVAL_HELP[] =
-    "Milliseconds between the lookups of a server waiting for a file to be created.";
-constexpr char CAPIO_SERVER_CONFIG_CL_CONFIG_PATH_HELP[] =
-    "CAPIO-CL JSON file describing the workflow. If empty, CAPIO runs without a workflow "
-    "description. Names inside it are paths of the virtual file system: 'd/f' and '/d/f' both "
-    "mean CAPIO_DIR/d/f.";
-constexpr char CAPIO_SERVER_CONFIG_CL_RESOLVE_PATH_HELP[] =
-    "Prefix used to resolve relative paths found in the CAPIO-CL JSON file.";
-constexpr char CAPIO_SERVER_CONFIG_CL_WORKFLOW_NAME_HELP[] =
-    "Workflow name. If set, it overrides the name in the CAPIO-CL JSON file. If unset, it is the "
-    "name in the JSON file, or CAPIO without one. Applications must be started with the same "
-    "value in CAPIO_WORKFLOW_NAME.";
-constexpr char CAPIO_SERVER_CONFIG_CL_STORE_ALL_IN_MEMORY_HELP[] =
-    "Keep every file in memory, ignoring the storage policy of the CAPIO-CL JSON file.";
-constexpr char CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_ENABLED_HELP[] =
-    "Start the CAPIO-CL API server to change the workflow configuration at runtime, instead "
-    "of reading a JSON file.";
-constexpr char CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_IP_HELP[] =
-    "Multicast group of the API.";
-constexpr char CAPIO_SERVER_CONFIG_CL_DYNAMIC_API_PORT_HELP[] =
-    "Port of the API.";
-constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_ENABLED_HELP[] =
-    "Commits and home nodes are exchanged among the CAPIO-CL engines over UDP multicast.";
-constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_DELAY_HELP[] =
-    "Milliseconds between multicast monitor operations.";
-constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_COMMIT_IP_HELP[] =
-    "Multicast group used to exchange commit messages.";
-constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_COMMIT_PORT_HELP[] =
-    "Port used to exchange commit messages.";
-constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_HOMENODE_IP_HELP[] =
-    "Multicast group used to exchange home node messages.";
-constexpr char CAPIO_SERVER_CONFIG_CL_MCAST_HOMENODE_PORT_HELP[] =
-    "Port used to exchange home node messages.";
-constexpr char CAPIO_SERVER_CONFIG_CL_FS_ENABLED_HELP[] =
-    "Commits and home nodes are recorded as token files next to the files, which a server "
-    "that starts later still finds. Enabled by the server when capio.root is set.";
-constexpr char CAPIO_SERVER_CONFIG_CL_FS_ROOT_HELP[] =
-    "Real directory of the virtual '/' for the token files. Set from capio.root.";
-constexpr char CAPIO_SERVER_CONFIG_CL_FS_METADATA_DIR_HELP[] =
-    "Directory, shared among nodes, where the filesystem monitor keeps the on_close counters. "
-    "Set from capio.metadata_dir, or capio.root.";
+
+// Headings of the groups of options in the template
+constexpr char CAPIO_SERVER_CONFIG_TITLE_FILES[]     = "Files and directories";
+constexpr char CAPIO_SERVER_CONFIG_TITLE_STORAGE[]   = "Memory and storage";
+constexpr char CAPIO_SERVER_CONFIG_TITLE_CACHE[]     = "Cache shared with the applications";
+constexpr char CAPIO_SERVER_CONFIG_TITLE_DISCOVERY[] = "Finding the other servers";
+constexpr char CAPIO_SERVER_CONFIG_TITLE_BACKEND[]   = "Talking to the other servers";
+constexpr char CAPIO_SERVER_CONFIG_TITLE_LOCATION[]  = "Locating files across servers";
+constexpr char CAPIO_SERVER_CONFIG_TITLE_DEBUG[]     = "Debugging";
+constexpr char CAPIO_SERVER_CONFIG_TITLE_CAPIOCL[]   = "CAPIO-CL";
+
+constexpr char CAPIO_SERVER_CONFIG_INTRO[] =
+    "# CAPIO server configuration\n"
+    "#\n"
+    "# Start a server with:  capio_server capio.yaml\n"
+    "#\n"
+    "# Every setting is shown with its default value: keep the ones you want to change and delete\n"
+    "# the others. A setting can also be given on the command line, which wins over this file:\n"
+    "#   capio_server capio.yaml -o capio.backend.selected=mtcl\n"
+    "# Order of precedence, from the weakest: built-in default, environment variable, this file,\n"
+    "# command line.\n";
+constexpr char CAPIO_SERVER_CONFIG_ENV_HELP[] =
+    "Environment variable: %s (used when the setting is not in this file).";
 constexpr char CAPIO_SERVER_CONFIG_CAPIOCL_HELP[] =
-    "Options forwarded to CAPIO-CL, with the values the CAPIO server gives it. The commented keys are "
-    "chosen by the server: uncomment one, together with the names above it, only to override it.";
+    "These settings are passed to CAPIO-CL, with the values the CAPIO server gives it. The "
+    "commented "
+    "ones are chosen by the server: to override one, uncomment it together with the names above "
+    "it.";
 
 #endif // CAPIO_COMMON_CONSTANTS_HPP

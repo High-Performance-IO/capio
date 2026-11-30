@@ -8,10 +8,10 @@
 #include <fstream>
 #include <iostream>
 #include <list>
-#include <string_view>
 #include <semaphore.h>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <unistd.h>
 #include <unordered_map>

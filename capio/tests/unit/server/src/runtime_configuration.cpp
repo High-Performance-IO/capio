@@ -11,8 +11,8 @@
 #include <memory>
 #include <optional>
 #include <sstream>
-#include <unistd.h>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -23,9 +23,9 @@ class RuntimeConfigurationTest : public testing::Test {
     std::filesystem::path working_dir;
 
     void SetUp() override {
-        for (const auto env : {"CAPIO_CACHE_LINES", "CAPIO_CACHE_LINE_SIZE", "CAPIO_FILE_INIT_SIZE",
-                               "CAPIO_PREFETCH_DATA_SIZE", "CAPIO_METADATA_DIR",
-                               "CAPIO_WORKFLOW_NAME"}) {
+        for (const auto env :
+             {"CAPIO_CACHE_LINES", "CAPIO_CACHE_LINE_SIZE", "CAPIO_FILE_INIT_SIZE",
+              "CAPIO_PREFETCH_DATA_SIZE", "CAPIO_METADATA_DIR", "CAPIO_WORKFLOW_NAME"}) {
             const char *value      = std::getenv(env);
             saved_environment[env] = value ? std::optional<std::string>{value} : std::nullopt;
             unsetenv(env);
@@ -258,9 +258,9 @@ TEST_F(RuntimeConfigurationTest, TheTemplateKeepsWhatTheServerChooses) {
 
     // The template gives CAPIO-CL what the server gives it: the name stays the one of the JSON
     // file, and capio.root still starts the file system monitor
-    const auto config = parseFile(output.str(), {"capio.root=" + root.string(),
-                                                 "capiocl.config_path=" +
-                                                     (root / "config.json").string()});
+    const auto config =
+        parseFile(output.str(), {"capio.root=" + root.string(),
+                                 "capiocl.config_path=" + (root / "config.json").string()});
     const std::unique_ptr<capiocl::engine::Engine> engine(config.createCapioClEngine());
     EXPECT_EQ(engine->getWorkflowName(), "from_json");
     engine->setCommitRule("/f", capiocl::commitRules::ON_CLOSE);
@@ -290,8 +290,10 @@ TEST_F(RuntimeConfigurationTest, NamesInTheConfigurationAreVirtual) {
         << R"({"name": "reader", "input_stream": ["out.dat"], "output_stream": []}]})";
 
     // Wherever the server runs and whatever -r says, a name is a path inside CAPIO_DIR
-    for (const auto &extra : std::vector<std::vector<std::string>>{{}, {"capio.root=" + root.string()}}) {
-        std::vector<std::string> arguments{"capiocl.config_path=" + (root / "config.json").string()};
+    for (const auto &extra :
+         std::vector<std::vector<std::string>>{{}, {"capio.root=" + root.string()}}) {
+        std::vector<std::string> arguments{"capiocl.config_path=" +
+                                           (root / "config.json").string()};
         arguments.insert(arguments.end(), extra.begin(), extra.end());
         const std::unique_ptr<capiocl::engine::Engine> engine(
             parse(arguments).createCapioClEngine());
@@ -366,8 +368,8 @@ TEST_F(RuntimeConfigurationTest, InitializeSetsTheConfigurationOrExits) {
              {{"a.yaml", "b.yaml"}, EXIT_FAILURE},
              {{"/does/not/exist.yaml"}, EXIT_FAILURE},
              {{"-o", "capio.unknown=1"}, EXIT_FAILURE},
-             {{"--help"}, EXIT_SUCCESS},        // the usage, and nothing else
-             {{"--genconf"}, EXIT_SUCCESS},     // the template, and nothing else
+             {{"--help"}, EXIT_SUCCESS},    // the usage, and nothing else
+             {{"--genconf"}, EXIT_SUCCESS}, // the template, and nothing else
              {{"--print-config"}, EXIT_SUCCESS}}) {
         EXPECT_EQ(run_in_child([arguments] { _exit(initialize_with(arguments)); }), status)
             << arguments.back();
