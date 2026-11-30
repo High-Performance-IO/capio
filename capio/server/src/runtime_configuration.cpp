@@ -137,31 +137,6 @@ const std::vector<Option> &options() {
     return table;
 }
 
-/// @brief A backend or discovery service without settings: shown in the template as an item of
-/// `config` with only a comment, and accepted, with nothing in it, in a file
-struct EmptySection {
-    std::string key;
-    std::string help;
-    /// @brief The option after which the template shows it
-    std::string after;
-};
-
-const std::vector<EmptySection> &empty_sections() {
-    static const std::vector<EmptySection> table = {
-        {"capio.backend.config.mpi", CAPIO_SERVER_CONFIG_MPI_HELP,
-         "capio.backend.config.mtcl.poll_interval_us"},
-        {"capio.backend.config.mpisync", CAPIO_SERVER_CONFIG_MPISYNC_HELP,
-         "capio.backend.config.mtcl.poll_interval_us"},
-    };
-    return table;
-}
-
-bool is_empty_section(const std::string &key) {
-    const auto &table = empty_sections();
-    return std::any_of(table.begin(), table.end(),
-                       [&](const EmptySection &section) { return section.key == key; });
-}
-
 const Option *find_option(const std::string &key) {
     const auto &table = options();
     const auto it =
@@ -284,8 +259,6 @@ void load_node(ValueMap &values, const YAML::Node &node, const std::string &orig
                 }
                 load_node(values, item, origin, key);
             }
-        } else if (child.IsNull() && is_empty_section(key)) {
-            continue;
         } else if (child.IsScalar() || child.IsNull()) {
             set_value(values, key, parse_text(key, child.IsNull() ? "" : child.Scalar(), origin),
                       origin);
@@ -639,15 +612,6 @@ void RuntimeConfiguration::writeTemplate(std::ostream &output) {
         write_comment(output, help, prefix, indent);
         output << prefix << indent << parts.back() << ": " << to_yaml(option.default_value)
                << '\n';
-        for (const auto &section : empty_sections()) {
-            if (section.after == option.key) {
-                auto section_parts = split_key(section.key);
-                section_parts.emplace_back(); // the header of the section, not a setting
-                write_headers(output, prefix, section_parts, open);
-                write_comment(output, section.help, prefix,
-                              std::string((section_parts.size() - 1) * 2, ' '));
-            }
-        }
     }
 }
 

@@ -187,8 +187,14 @@ constexpr char CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP[] =
 #else
     "'none' (single node) or 'mtcl'. "
 #endif
-    "Unknown backends fall back to 'none' with a warning. Settings of each one are listed in "
-    "config.";
+    "Unknown backends fall back to 'none' with a warning. The settings of 'mtcl' are listed in "
+    "config"
+#ifdef CAPIO_HAS_MPI
+    "; 'none', 'mpi' and 'mpisync' have no settings."
+#else
+    "; 'none' has no settings."
+#endif
+    ;
 constexpr char CAPIO_SERVER_CONFIG_MTCL_PROTOCOL_HELP[] =
     "MTCL protocol, see https://github.com/ParaGroup/MTCL for the supported ones.";
 constexpr char CAPIO_SERVER_CONFIG_MTCL_PORT_HELP[] =
@@ -240,7 +246,5 @@ constexpr char CAPIO_SERVER_CONFIG_CL_FS_METADATA_DIR_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_CAPIOCL_HELP[] =
     "Options forwarded to CAPIO-CL. Uncomment a key together with the names above it. When unset, "
     "the CAPIO server or CAPIO-CL applies its own default.";
-constexpr char CAPIO_SERVER_CONFIG_MPI_HELP[]     = "The 'mpi' backend has no settings.";
-constexpr char CAPIO_SERVER_CONFIG_MPISYNC_HELP[] = "The 'mpisync' backend has no settings.";
 
 #endif // CAPIO_COMMON_CONSTANTS_HPP
