@@ -118,11 +118,24 @@ Write a CAPIO-CL configuration file to inject streaming into your workflow. Refe
 
 ### 2. Launch the CAPIO servers
 
-Start one server per node:
+Start one server per node. Put the settings in a YAML file, for example `capio.yaml`:
+
+```yaml
+capiocl:
+  config_path: conf.json   # the CAPIO-CL file of step 1
+capio:
+  backend:
+    type: mtcl             # only to use several nodes, see Backends
+```
+
+and start the server with it:
 
 ```bash
-capio_server -c conf.json
+capio_server capio.yaml
 ```
+
+`capio_server --genconf > capio.yaml` writes a template that documents every setting. A single setting can also be
+given on the command line, without a file: `capio_server -o capiocl.config_path=conf.json`.
 
 The server does not use `CAPIO_DIR`. It sees a virtual file system whose `/` is the `CAPIO_DIR` of the applications:
 the file `CAPIO_DIR/d/f` is `/d/f` to the server, whatever directory `CAPIO_DIR` is on each node. The names in the
@@ -131,9 +144,10 @@ configuration file are paths of that virtual file system too: `d/f` and `/d/f` b
 `CAPIO_DIR` is an empty mount point: files already in that directory are ignored, and with `libcapio_posix.so` the
 directory does not even have to exist. A server keeps files on disk (those the configuration does not keep in memory,
 and every file of file system streaming) only once it knows the real directory behind `/`: the one given with
-`-r DIR`, or else the `CAPIO_DIR` of its first `libcapio_posix_fs.so` application. Without it, every file stays in memory.
+`capio.root`, or else the `CAPIO_DIR` of its first `libcapio_posix_fs.so` application. Without it, every file stays in memory.
 
-To start a server without a configuration file, pass `--no-config` instead of `-c`.
+All the settings are described in [Server options](#server-options). To start a server without a CAPIO-CL
+configuration file, leave `capiocl.config_path` unset.
 
 ### 3. Launch your application
 
@@ -165,7 +179,7 @@ mixed (the server refuses a process that uses the other one), and keep the input
 `CAPIO_DIR`, which is a working directory.
 
 File system streaming needs `CAPIO_DIR` to exist, on a file system that the nodes share. Each server streams through
-one directory: its `-r DIR` if given, else the `CAPIO_DIR` of its first `libcapio_posix_fs.so` process (the server
+one directory: its `capio.root` if given, else the `CAPIO_DIR` of its first `libcapio_posix_fs.so` process (the server
 prints a warning). It refuses a `libcapio_posix_fs.so` process whose `CAPIO_DIR` is another directory. The commit tokens
 and, by default, the `on_close:N` counters are kept in that directory.
 
@@ -174,21 +188,37 @@ and exits.
 
 ## Server options
 
-| Option                            | Description                                                                         |
-|-----------------------------------|-------------------------------------------------------------------------------------|
-| `-c, --config FILE`               | CAPIO-CL configuration file                                                         |
-| `--no-config`                     | Start without a configuration file, using default settings                          |
-| `-r, --root DIR`                  | Real directory of the virtual `/` (the `CAPIO_DIR` of the applications), for the files kept on disk (default: the `CAPIO_DIR` of the first file system streaming application) |
-| `--mem-only`                      | Store all files in memory, regardless of the configuration file                     |
-| `-b, --backend NAME`              | Communication backend (see below)                                                   |
-| `--backend-options OPTS`          | Backend-specific options (see below)                                                |
-| `--discovery mcast\|fs`           | How servers find each other: multicast (default) or token files on a shared filesystem |
-| `--mcast-addr ADDR`               | Multicast discovery address (default `224.0.0.2`)                                   |
-| `--mcast-port PORT`               | Multicast discovery port (default `22334`)                                          |
-| `--token-directory DIR`           | Token directory for `fs` discovery (default `.capio_tokens/`)                       |
-| `--location-query-timeout MS`     | How long a file lookup waits for the other servers to answer (default 5000)         |
-| `--location-requery-interval MS`  | How often a server waiting for a file to be created asks again (default 500)        |
-| `--continue-on-error`             | Try to keep running after a fatal error. Only for debugging: behaviour is undefined |
+```
+capio_server [CONFIG.yaml] [-o KEY=VALUE]... [--genconf] [--print-config]
+```
+
+Each setting has a key (`capio.cache.lines`). Its value comes, from lowest to highest priority, from the built-in
+default, the environment variable that names it in the table below, `CONFIG.yaml`, and `-o KEY=VALUE`. A YAML file
+may nest the names (`capio:` / `cache:` / `lines: 20`) or write them dotted. `capio_server --genconf > capio.yaml`
+prints a template that documents every key with its default, and `capio_server CONFIG.yaml --print-config` the values
+a server would run with. An unknown key, a mistyped value or an out-of-range value stops the server at startup.
+
+| Key                                   | Description                                                                         |
+|---------------------------------------|-------------------------------------------------------------------------------------|
+| `capiocl.config_path`                 | CAPIO-CL configuration file. Unset: no workflow description                         |
+| `capiocl.workflow_name`               | Workflow name (default `CAPIO`, or `CAPIO_WORKFLOW_NAME`)                           |
+| `capiocl.store_all_in_memory`         | Store all files in memory, regardless of the configuration file                     |
+| `capiocl.dynamic_api.enabled`         | Change the CAPIO-CL configuration at runtime through the API, instead of a file     |
+| `capio.root`                          | Real directory of the virtual `/` (the `CAPIO_DIR` of the applications), for the files kept on disk (default: the `CAPIO_DIR` of the first file system streaming application) |
+| `capio.metadata_dir`                  | Counters of `on_close:N`, shared by the servers (default: `capio.root`, or `CAPIO_METADATA_DIR`) |
+| `capio.backend.type`                  | Communication backend (see below)                                                   |
+| `capio.backend.mtcl.protocol`, `.port`, `.poll_interval_us` | MTCL options (see below)                                      |
+| `capio.discovery.type`                | How servers find each other: `mcast` (default) or `fs`, token files on a shared filesystem |
+| `capio.discovery.mcast.address`, `.port` | Multicast discovery address and port (default `224.0.0.2`, `22334`)              |
+| `capio.discovery.fs.token_directory`  | Token directory for `fs` discovery (default `.capio_tokens/`)                       |
+| `capio.location.query_timeout_ms`     | How long a file lookup waits for the other servers to answer (default 5000)         |
+| `capio.location.requery_interval_ms`  | How often a server waiting for a file to be created asks again (default 500)        |
+| `capio.cache.lines`, `.line_size`     | Cache lines shared with each application, and their size (`CAPIO_CACHE_LINES`, `CAPIO_CACHE_LINE_SIZE`) |
+| `capio.storage.file_initial_size`, `.prefetch_data_size` | `CAPIO_FILE_INIT_SIZE`, `CAPIO_PREFETCH_DATA_SIZE`                |
+| `capio.continue_on_error`             | Try to keep running after a fatal error. Only for debugging: behaviour is undefined |
+
+The other `capiocl.*` keys (the multicast and file system monitors, the API address) are passed to CAPIO-CL, see the
+template.
 
 ### Backends
 
@@ -199,13 +229,14 @@ and exits.
 | `mpi`     | Communication through MPI (only if built with MPI)               |
 | `mpisync` | Like `mpi`, but with blocking receives (only if built with MPI)  |
 
-Use `--backend-options` to configure the MTCL backend. Its format is `PROTO:PORT@POLL_INTERVAL_US`, for example:
+Use the `capio.backend.mtcl.*` keys to configure the MTCL backend, for example:
 
 ```bash
-capio_server --no-config --backend mtcl --backend-options TCP:7600@1000000
+capio_server -o capio.backend.type=mtcl -o capio.backend.mtcl.protocol=TCP \
+  -o capio.backend.mtcl.port=7600 -o capio.backend.mtcl.poll_interval_us=1000000
 ```
 
-If omitted, MTCL defaults to `TCP:7600@1000000`. See the [MTCL repository](https://github.com/ParaGroup/MTCL) for
+If omitted, MTCL defaults to `TCP`, port 7600 and a poll interval of 1000000 microseconds. See the [MTCL repository](https://github.com/ParaGroup/MTCL) for
 supported protocols and their requirements.
 
 If the server cannot listen on the MTCL port (for example because another process already uses it), it prints an error
@@ -217,14 +248,14 @@ on each server to the address of the interface to use on that node (e.g. its Inf
 
 ```bash
 CAPIO_MTCL_ADVERTISE_HOST=10.10.0.12 \
-  capio_server -c conf.json --backend mtcl
+  capio_server -o capiocl.config_path=conf.json -o capio.backend.type=mtcl
 ```
 
 The value is specific to each node, so it has to be set separately for every server. Nodes are still identified by
 their hostname. All servers must run a CAPIO version that supports this variable, because it changes the format of the
 advertised token.
 
-With `--discovery fs`, the token directory must be on a file system shared by all nodes. Each server publishes its
+With `capio.discovery.type=fs`, the token directory must be on a file system shared by all nodes. Each server publishes its
 token as `<hostname>.capio`; hidden files in the directory are tokens still being written and are ignored.
 
 ## Environment variables
@@ -234,7 +265,7 @@ token as `<hostname>.capio`; hidden files in the directory are tokens still bein
 | Variable                | Description                                                                |
 |-------------------------|----------------------------------------------------------------------------|
 | `CAPIO_DIR`             | CAPIO mount point of an application, the `/` of the server (not used by the server) |
-| `CAPIO_METADATA_DIR`    | Counters of `on_close:N`, shared by the servers (default: the directory of `-r`) |
+| `CAPIO_METADATA_DIR`    | Counters of `on_close:N`, shared by the servers (default: the directory of `capio.root`) |
 | `CAPIO_CACHE_LINES`     | Number of cache lines between application and server (default: 10)         |
 | `CAPIO_CACHE_LINE_SIZE` | Size of a cache line, in bytes (default: 256KB)                            |
 | `CALF_LOG_DIR`          | Directory for log files (default: `./capio_logs`). Needs `CAPIO_LOG`        |

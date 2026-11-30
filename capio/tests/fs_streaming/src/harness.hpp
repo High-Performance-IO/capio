@@ -140,13 +140,12 @@ class FsStreamingTest : public testing::Test {
         }
     }
 
-    /// @brief Start the server with @p streams, or with --no-config if there are none, streaming
-    /// through work (-r) unless @p with_root is false: then the first app's CAPIO_DIR is used
+    /// @brief Start the server with @p streams, or without a configuration file if there are none,
+    /// streaming through work (capio.root) unless @p with_root is false: then the first app's
+    /// CAPIO_DIR is used
     void startServer(const std::vector<Stream> &streams, const bool with_root = true) {
         std::vector<std::string> command{setting("CAPIO_SERVER_PATH", "capio_server")};
-        if (streams.empty()) {
-            command.emplace_back("--no-config");
-        } else {
+        if (!streams.empty()) {
             std::string outputs, inputs, rules;
             for (const auto &stream : streams) {
                 // Virtual: "/" is the apps' CAPIO_DIR, work
@@ -171,12 +170,12 @@ class FsStreamingTest : public testing::Test {
                 << R"("output_stream":[)" << outputs << R"(],"streaming":[)" << rules
                 << R"(]},{"name":"cons","input_stream":[)" << inputs
                 << R"(],"output_stream":[],"streaming":[)" << rules << "]}]}";
-            command.emplace_back("-c");
-            command.push_back((root / "config.json").string());
+            command.emplace_back("-o");
+            command.push_back("capiocl.config_path=" + (root / "config.json").string());
         }
         if (with_root) {
-            command.emplace_back("-r");
-            command.push_back(work.string());
+            command.emplace_back("-o");
+            command.push_back("capio.root=" + work.string());
         }
         server = spawn(command, {"CAPIO_DIR", "CAPIO_WORKFLOW_NAME=" + workflow, "LD_PRELOAD="},
                        root / "server.log", root);
