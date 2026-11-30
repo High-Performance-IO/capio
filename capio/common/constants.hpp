@@ -240,5 +240,7 @@ constexpr char CAPIO_SERVER_CONFIG_CL_FS_METADATA_DIR_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_CAPIOCL_HELP[] =
     "Options forwarded to CAPIO-CL. Uncomment a key together with the names above it. When unset, "
     "the CAPIO server or CAPIO-CL applies its own default.";
+constexpr char CAPIO_SERVER_CONFIG_MPI_HELP[]     = "The 'mpi' backend has no settings.";
+constexpr char CAPIO_SERVER_CONFIG_MPISYNC_HELP[] = "The 'mpisync' backend has no settings.";
 
 #endif // CAPIO_COMMON_CONSTANTS_HPP
