@@ -1,10 +1,7 @@
 #####################################
 # External projects
 #####################################
-find_package(GTest CONFIG QUIET)
-if (NOT GTest_FOUND)
-    find_package(GTest QUIET)
-endif ()
+find_package(GTest QUIET)
 if (TARGET GTest::gtest_main)
     message(STATUS "Using pre-installed GTest")
 else ()
