@@ -115,7 +115,7 @@ else ()
     FetchContent_Declare(
             calf
             GIT_REPOSITORY https://github.com/High-Performance-IO/calf.git
-            GIT_TAG v0.3.1
+            GIT_TAG v0.3.2
     )
     FetchContent_MakeAvailable(calf)
 endif ()
@@ -136,7 +136,7 @@ else ()
     FetchContent_Declare(
             capio_cl
             GIT_REPOSITORY https://github.com/High-Performance-IO/CAPIO-CL.git
-            GIT_TAG v2.1.0
+            GIT_TAG v2.1.1
     )
 endif ()
 
