@@ -78,7 +78,7 @@ jobs:
     steps:
       # Tags the commit CI tested. The notes list the pull requests merged since the previous release.
       - name: "Create Release"
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.version.outputs.version }}
           name: ${{ needs.version.outputs.version }}
