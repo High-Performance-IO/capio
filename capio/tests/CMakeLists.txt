@@ -5,11 +5,6 @@ find_package(GTest QUIET)
 if (TARGET GTest::gtest_main)
     message(STATUS "Using pre-installed GTest")
 else ()
-    FetchContent_Declare(
-            googletest
-            GIT_REPOSITORY https://github.com/google/googletest.git
-            GIT_TAG v1.14.0
-    )
     FetchContent_MakeAvailable(GoogleTest)
 endif ()
 

@@ -104,6 +104,46 @@ ENDIF ()
 
 
 #####################################
+# External dependency versions
+#####################################
+# Every FetchContent dependency is declared here, so that repositories and tags are updated in one
+# place. A declaration downloads nothing: only FetchContent_MakeAvailable does, and it is called
+# only for the dependencies that are not found pre-installed.
+FetchContent_Declare(
+        calf
+        GIT_REPOSITORY https://github.com/High-Performance-IO/calf.git
+        GIT_TAG v0.3.2
+)
+
+FetchContent_Declare(
+        capio_cl
+        GIT_REPOSITORY https://github.com/High-Performance-IO/CAPIO-CL.git
+        GIT_TAG v2.1.1
+)
+
+FetchContent_Declare(
+        mtcl
+        GIT_REPOSITORY https://github.com/ParaGroup/MTCL
+        GIT_TAG 2d534f7c1d594717e7081d88f1ac90c8b30758b1
+)
+
+FetchContent_Declare(
+        yaml-cpp
+        GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
+        GIT_TAG yaml-cpp-0.9.0
+)
+set(YAML_CPP_BUILD_TESTS OFF CACHE INTERNAL "")
+set(YAML_CPP_BUILD_TOOLS OFF CACHE INTERNAL "")
+set(YAML_CPP_BUILD_CONTRIB OFF CACHE INTERNAL "")
+set(YAML_CPP_INSTALL OFF CACHE INTERNAL "")
+
+FetchContent_Declare(
+        googletest
+        GIT_REPOSITORY https://github.com/google/googletest.git
+        GIT_TAG v1.14.0
+)
+
+#####################################
 # Global required dependencies
 #####################################
 set(CAPIO_USE_EXTERNAL_CALF FALSE)
@@ -112,11 +152,6 @@ if (CALF_FOUND AND COMMAND calf_enable_log)
     set(CAPIO_USE_EXTERNAL_CALF TRUE)
     message(STATUS "Using pre-installed CALF")
 else ()
-    FetchContent_Declare(
-            calf
-            GIT_REPOSITORY https://github.com/High-Performance-IO/calf.git
-            GIT_TAG v0.3.2
-    )
     FetchContent_MakeAvailable(calf)
 endif ()
 
@@ -132,12 +167,6 @@ elseif (TARGET libcapio_cl)
 endif ()
 if (CAPIO_USE_EXTERNAL_CAPIOCL)
     message(STATUS "Using pre-installed CAPIO-CL (${CAPIO_CL_TARGET})")
-else ()
-    FetchContent_Declare(
-            capio_cl
-            GIT_REPOSITORY https://github.com/High-Performance-IO/CAPIO-CL.git
-            GIT_TAG v2.1.1
-    )
 endif ()
 
 set(CAPIO_USE_EXTERNAL_MTCL FALSE)
@@ -146,12 +175,6 @@ if (MTCL_INCLUDE_DIR)
     set(CAPIO_USE_EXTERNAL_MTCL TRUE)
     set(CAPIO_MTCL_INCLUDE_DIR "${MTCL_INCLUDE_DIR}")
     message(STATUS "Using pre-installed MTCL (${CAPIO_MTCL_INCLUDE_DIR})")
-else ()
-    FetchContent_Declare(
-            mtcl
-            GIT_REPOSITORY https://github.com/ParaGroup/MTCL
-            GIT_TAG 2d534f7c1d594717e7081d88f1ac90c8b30758b1
-    )
 endif ()
 
 set(CAPIO_USE_EXTERNAL_YAML_CPP FALSE)
@@ -165,16 +188,6 @@ elseif (TARGET yaml-cpp)
 endif ()
 if (CAPIO_USE_EXTERNAL_YAML_CPP)
     message(STATUS "Using pre-installed yaml-cpp (${CAPIO_YAML_CPP_TARGET})")
-else ()
-    FetchContent_Declare(
-            yaml-cpp
-            GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
-            GIT_TAG yaml-cpp-0.9.0
-    )
-    set(YAML_CPP_BUILD_TESTS OFF CACHE INTERNAL "")
-    set(YAML_CPP_BUILD_TOOLS OFF CACHE INTERNAL "")
-    set(YAML_CPP_BUILD_CONTRIB OFF CACHE INTERNAL "")
-    set(YAML_CPP_INSTALL OFF CACHE INTERNAL "")
 endif ()
 
 macro(capio_fetch_server_deps)
