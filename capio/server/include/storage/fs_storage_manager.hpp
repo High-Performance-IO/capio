@@ -126,6 +126,9 @@ class FsStorageManager {
 
     /**
      * @brief Thread @p tid of process @p pid closed its descriptor @p fd
+     * @param tid
+     * @param pid
+     * @param fd
      * @param error what the close failed with, 0 if it worked
      */
     void closed(pid_t tid, pid_t pid, int fd, int error);
@@ -139,6 +142,9 @@ class FsStorageManager {
     /**
      * @brief @p tid has renamed @p from to @p to. Everything known about the file (or about the
      * files in the directory) moves to the new name, then the new name's commit rule is applied.
+     * @param tid
+     * @param from the old name
+     * @param to the new name
      * @param from_capio whether @p from is inside CAPIO_DIR
      * @param to_capio whether @p to is inside CAPIO_DIR
      */

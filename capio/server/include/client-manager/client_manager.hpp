@@ -72,14 +72,13 @@ class ClientManager {
     ~ClientManager();
 
     /**
-     * Add a new response buffer for thread @param tid
+     * Add a new response buffer for thread @p tid
      * @param tid
      * @param app_name
      * @param wait: wait flag is used whenever the handshake is called after a SYS_clone occurred.
      * if wait == true, then the server will spawn a thread waiting for the child tid to have its
      * data structures initialized
      * @param pid the process of @p tid, -1 if not known: @p tid itself
-     * @return
      */
     void registerClient(pid_t tid, const std::string &app_name = CAPIO_DEFAULT_APP_NAME,
                         bool wait = false, pid_t pid = -1);
@@ -91,9 +90,8 @@ class ClientManager {
     void unlockClonedChild(pid_t tid);
 
     /**
-     * Delete the response buffer associated with thread @param tid
+     * Delete the response buffer associated with thread @p tid
      * @param tid
-     * @return
      */
     void removeClient(pid_t tid);
 
@@ -103,7 +101,6 @@ class ClientManager {
      * @param offset
      * @param buf
      * @param count
-     * @return
      */
     void replyToClient(int tid, off64_t offset, char *buf, off64_t count);
 

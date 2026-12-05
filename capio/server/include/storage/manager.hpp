@@ -171,7 +171,7 @@ class StorageManager {
      * @param tid The thread ID.
      * @return A vector of file descriptors (integers).
      */
-    std::vector<int> getFileDescriptors(int tid) const;
+    std::vector<int> getFileDescriptors(pid_t tid) const;
 
     /**
      * @brief Retrieves a map of all open file descriptors across all tracked threads.
