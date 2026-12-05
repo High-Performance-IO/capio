@@ -15,6 +15,8 @@
 #include "utils/server_state.hpp"
 #include "utils/types.hpp"
 
+class CapioFile;
+
 /**
  * @brief Knows which server holds each CAPIO file: its home node.
  *
@@ -34,6 +36,12 @@
  * - Only the home of a file unlinks or renames it. unlinkFile() and renameFile() do it here if
  *   this server is the home, and otherwise send the request to the home (serveUnlink() and
  *   serveRename() on that side), whose reply answers the client.
+ *
+ * The home of a file follows its home node policy, `storage.home_node` in CAPIO-CL: with `create`,
+ * the default, it is the server of the first producer; with the name of a node (manual), it is that
+ * server, whoever produces the file. A server producing a file held elsewhere keeps its own copy
+ * and sends the home what it writes (forwardData()), its closes (forwardClose()) and its commit on
+ * termination (forwardCommit()). The home applies them to the file, which readers get from it.
  *
  * Thread id -1 stands for no client of this server: the operation was asked by another one.
  *
@@ -88,6 +96,12 @@ class HomeNodeService {
      */
     static void _send(int code, const std::string &fields, const std::filesystem::path &path,
                       const std::string &target);
+
+    /// @brief The node the manual policy gives @p path to, if any
+    static std::optional<std::string> _designatedHome(const std::filesystem::path &path);
+
+    /// @brief Whether the backend knows @p node, waiting up to the query timeout for it to connect
+    bool _waitForServer(const std::string &node) const;
 
     /// @brief The server that has to unlink or rename @p path, if it is not this one. May ask
     /// every other server
@@ -155,17 +169,21 @@ class HomeNodeService {
     void setHome(const std::filesystem::path &path);
 
     /**
-     * @brief Make this server the home of a file, as setHome() does, unless another server is.
-     * Announces it only if the file had no known home.
+     * @brief Give a file just produced on this server its home, if it has none. With the create
+     * policy it is this server, which announces it, as setHome() does. With the manual policy it is
+     * the designated node: if that is another server, it is recorded as the home, and the caller
+     * sends it the file with forwardData(). A designated node that does not connect within the
+     * query timeout is ignored, with a warning.
      * @param path the file, just produced on this server
      * @return true if this server is the home of @p path
      */
     [[nodiscard]] bool claimHome(const std::filesystem::path &path);
 
     /**
-     * @brief Settle which server keeps a file that this server and another one both created. The
-     * one whose name sorts first keeps it: either this server records the other as the home, or it
-     * announces the file again, for the other server and those that heard from it last.
+     * @brief Settle which server keeps a file that this server and another one both created: the
+     * node the manual policy designates, if it is one of the two, and otherwise the one whose name
+     * sorts first. Either this server records the other as the home, or it announces the file
+     * again, for the other server and those that heard from it last.
      * @param path a file, not a directory
      * @param other the server that announced it
      * @return true if this server gave the file up
@@ -269,6 +287,61 @@ class HomeNodeService {
      * @param source the server that removed it
      */
     void removed(const std::filesystem::path &path, const std::string &source);
+
+    /**
+     * @brief Whether another server is known to hold a file.
+     * @param path the file
+     */
+    [[nodiscard]] bool isHeldElsewhere(const std::filesystem::path &path) const;
+
+    /**
+     * @brief Send the home of a file data written to it here. Does nothing if this server is the
+     * home, or the home is unknown.
+     * @param path the file
+     * @param c_file the file, whose buffer holds the data
+     * @param offset start of the data
+     * @param end end of the data, excluded. With @p end equal to @p offset, the home only creates
+     * the file
+     */
+    void forwardData(const std::filesystem::path &path, const CapioFile &c_file, off64_t offset,
+                     off64_t end);
+
+    /**
+     * @brief Tell the home of a file that a producer here closed it, if the home is another server.
+     * @param path the file
+     */
+    void forwardClose(const std::filesystem::path &path);
+
+    /**
+     * @brief Tell the home of a file that a producer here committed it, if the home is another
+     * server.
+     * @param path the file
+     */
+    void forwardCommit(const std::filesystem::path &path);
+
+    /**
+     * @brief Another server sent data it wrote to a file this server holds, or created it. Call it
+     * from the remote listener thread, which receives the data.
+     * @param path the file
+     * @param source the server that sent it
+     * @param offset where the data goes
+     * @param nbytes size of the data, 0 to only create the file
+     */
+    void receiveData(const std::filesystem::path &path, const std::string &source, off64_t offset,
+                     off64_t nbytes);
+
+    /**
+     * @brief A producer on another server closed a file this server holds: count the close, and
+     * commit the file if its commit rule is on_close and all closes happened.
+     * @param path the file
+     */
+    static void receiveClose(const std::filesystem::path &path);
+
+    /**
+     * @brief A producer on another server committed a file this server holds.
+     * @param path the file
+     */
+    static void receiveCommit(const std::filesystem::path &path);
 
     /**
      * @brief Answer another server's lookup: whether this server is the home of a file.

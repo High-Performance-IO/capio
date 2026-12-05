@@ -37,8 +37,10 @@ homes, through the communication backend, as ARP keeps a table of addresses:
 | `LOCATION_ANSWER <id> <0 or 1> <path>` | to the server that asked | whether the sender is the home of `path` |
 
 Every server answers a query, so a lookup of a file that no server holds ends as soon as all have
-answered. A file has one home, the server of its first producer; if two servers announce a file they both created, the one
-whose name sorts first keeps it. Only the home unlinks or renames a file: the other servers send it the request
+answered. A file has one home, chosen by its CAPIO-CL home node policy: the server of its first producer (`create`), or a
+named node (manual). If two servers announce a file they both created, the designated one keeps it, or else the one
+whose name sorts first. A server producing a file held elsewhere sends the home what it writes (`WRITE <offset>
+<size> <path>` and the data), its closes (`CLOSE <path>`) and its commit on termination (`COMMIT <path>`). Only the home unlinks or renames a file: the other servers send it the request
 (`UNLINK <tid> <path>`, `RENAME <tid> <old size> <old path><new path>`), and its reply answers the client.
 
 A server waiting for a file to be created is woken by its announcement, and asks again

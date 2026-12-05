@@ -120,4 +120,30 @@ inline void remote_rename_reply_handler(const RemoteRequest &request) {
     HomeNodeService::completeRename(tid, result, paths.substr(0, old_size), paths.substr(old_size));
 }
 
+/// A producer on another server wrote to, or created, a file this server holds: "<offset> <size>
+/// <path>", followed by the data if the size is not 0
+inline void remote_write_handler(const RemoteRequest &request) {
+    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+              request.get_content());
+    off64_t offset, nbytes;
+    int path_start = 0;
+    if (sscanf(request.get_content(), "%ld %ld %n", &offset, &nbytes, &path_start) < 2 ||
+        path_start == 0) {
+        LOG("malformed write");
+        return;
+    }
+    home_node_service->receiveData(request.get_content() + path_start, request.get_source(), offset,
+                                   nbytes);
+}
+
+/// A producer on another server closed a file this server holds: "<path>"
+inline void remote_close_handler(const RemoteRequest &request) {
+    HomeNodeService::receiveClose(request.get_content());
+}
+
+/// A producer on another server committed a file this server holds: "<path>"
+inline void remote_commit_handler(const RemoteRequest &request) {
+    HomeNodeService::receiveCommit(request.get_content());
+}
+
 #endif // CAPIO_SERVER_REMOTE_HANDLERS_LOCATION_HPP

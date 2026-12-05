@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "capiocl.hpp"
+#include "capiocl/engine.h"
 #include "common/dirent.hpp"
 #include "remote/handlers/location.hpp"
 #include "remote/home_node_service.hpp"
@@ -16,6 +18,7 @@
 
 extern StorageManager *storage_manager;
 extern HomeNodeService *home_node_service;
+extern capiocl::engine::Engine *capio_cl_engine;
 
 namespace {
 
@@ -223,7 +226,7 @@ TEST_F(HomeNodeOperationsTest, SeveralProducersOfAFileListItOnce) {
     EXPECT_EQ(entries("file"), 1);
 }
 
-TEST_F(HomeNodeOperationsTest, AProducerOnAnotherServerThanTheHomeDoesNotTakeTheFile) {
+TEST_F(HomeNodeOperationsTest, AProducerOnAnotherServerThanTheHomeSendsItTheData) {
     home_node_service->learn(path, LATER);
 
     produce(path, "data");
@@ -231,6 +234,46 @@ TEST_F(HomeNodeOperationsTest, AProducerOnAnotherServerThanTheHomeDoesNotTakeThe
     EXPECT_EQ(home_node_service->getHome(path), LATER);
     EXPECT_EQ(entries("file"), 0);
     EXPECT_FALSE(sent("0006 " + path).has_value());
+    const auto write = sent("0014 ");
+    ASSERT_TRUE(write.has_value());
+    EXPECT_EQ(write->first, "0014 0 4 " + path);
+    EXPECT_EQ(write->second, LATER);
+    EXPECT_EQ(recording.file(0), "data");
+}
+
+TEST_F(HomeNodeOperationsTest, AFileWithAManualHomeIsSentThere) {
+    capio_cl_engine->setHomeNodePolicy(path, LATER);
+
+    produce(path, "data");
+
+    EXPECT_EQ(home_node_service->getHome(path), LATER);
+    EXPECT_EQ(entries("file"), 0);
+    ASSERT_TRUE(sent("0014 ").has_value());
+    EXPECT_EQ(sent("0014 ")->second, LATER);
+}
+
+TEST_F(HomeNodeOperationsTest, TheDesignatedNodeHoldsAFileProducedElsewhere) {
+    capio_cl_engine->setHomeNodePolicy(path, backend->get_node_name());
+    recording.incoming_file = "data";
+    storage_manager->addFile(path, 0); // empty: the default initial size is large for a test
+
+    remote_write_handler(from(LATER, "0014 0 4 " + path));
+
+    ASSERT_TRUE(storage_manager->tryGet(path).has_value());
+    EXPECT_EQ(storage_manager->get(path).getStoredSize(), 4);
+    EXPECT_EQ(home_node_service->getHome(path), backend->get_node_name());
+    EXPECT_EQ(entries("file"), 1);
+    EXPECT_TRUE(sent("0006 " + path).has_value());
+
+    remote_commit_handler(from(LATER, "0016 " + path));
+    EXPECT_TRUE(storage_manager->get(path).isCommitted());
+}
+
+TEST_F(HomeNodeOperationsTest, AnUnconnectedDesignatedNodeLeavesTheFileHere) {
+    capio_cl_engine->setHomeNodePolicy(path, "not a server");
+    HomeNodeService impatient{std::chrono::milliseconds(20), std::chrono::milliseconds(20)};
+
+    EXPECT_TRUE(impatient.claimHome(path));
 }
 
 TEST_F(HomeNodeOperationsTest, OfTwoServersThatCreatedAFileTheFirstByNameKeepsIt) {
@@ -243,4 +286,5 @@ TEST_F(HomeNodeOperationsTest, OfTwoServersThatCreatedAFileTheFirstByNameKeepsIt
     remote_location_announce_handler(from(EARLIER, "0006 " + path));
     EXPECT_EQ(home_node_service->getHome(path), EARLIER);
     EXPECT_EQ(entries("file"), 0);
+    ASSERT_TRUE(sent("0014 0 4 " + path).has_value()); // the new home gets what was written here
 }

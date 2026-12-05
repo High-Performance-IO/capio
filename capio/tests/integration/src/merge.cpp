@@ -3,6 +3,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <string>
+
 // Runs before Merge, while the input map produced on its node has not been read here yet: the
 // copy goes from the server of map to the server of merge, and never through this process.
 TEST(multinodeIntegration, CopyFileRangeOfARemoteFile) {
@@ -81,6 +83,27 @@ TEST(multinodeIntegration, RenameAndUnlinkOfRemoteFiles) {
 
     ASSERT_EQ(unlink(second), 0) << strerror(errno);
     EXPECT_NE(access(second, F_OK), 0);
+}
+
+// result.dat is produced here and held by the node of split, as its manual home node says: it is
+// read back from there.
+TEST(multinodeIntegration, AFileWithAManualHomeNode) {
+    const char *directory = getenv("CAPIO_DIR");
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/pinned.dat", directory);
+    const char line[] = "written on merge, held by split\n";
+
+    FILE *file = fopen(path, "w");
+    ASSERT_NE(file, nullptr);
+    ASSERT_EQ(fwrite(line, 1, sizeof(line) - 1, file), sizeof(line) - 1);
+    ASSERT_EQ(fclose(file), 0);
+
+    file = fopen(path, "r");
+    ASSERT_NE(file, nullptr);
+    const auto data = read_data(file);
+    fclose(file);
+    EXPECT_EQ(std::string(data.begin(), data.end()), line);
+    EXPECT_EQ(unlink(path), 0) << strerror(errno); // forwarded to split
 }
 
 int main(int argc, char **argv) { return run_tests(argc, argv); }

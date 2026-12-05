@@ -38,6 +38,9 @@ build_server_request_handlers_table() {
     _server_request_handlers[CAPIO_SERVER_REQUEST_UNLINK_REPLY]    = remote_unlink_reply_handler;
     _server_request_handlers[CAPIO_SERVER_REQUEST_RENAME]          = remote_rename_handler;
     _server_request_handlers[CAPIO_SERVER_REQUEST_RENAME_REPLY]    = remote_rename_reply_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_WRITE]           = remote_write_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_CLOSE]           = remote_close_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_COMMIT]          = remote_commit_handler;
 
     return _server_request_handlers;
 }

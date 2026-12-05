@@ -14,8 +14,7 @@ CAPIO 2.0 is not a drop-in replacement for 1.0. Check your launch scripts:
 
 ## Known limitations
 
-- With several nodes, a file is held by one server, its home: the one of its first producer. Data written to it on
-  another node is not sent to the home, so readers do not see it. Run all the producers of a file on the same node.
+- With several nodes, `rename` keeps a file on its home, even if the new name has a manual home node elsewhere.
 - `libcapio_posix.so` and `libcapio_posix_fs.so` cannot be used in the same workflow
   ([#337](https://github.com/High-Performance-IO/capio/issues/337)).
 - Paths that reach `CAPIO_DIR` through a symbolic link are not recognised as CAPIO paths

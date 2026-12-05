@@ -74,8 +74,9 @@ void reply_stat(int tid, const std::filesystem::path &path) {
     auto c_file_opt   = storage_manager->tryGet(path);
     CapioFile &c_file = c_file_opt ? c_file_opt->get() : storage_manager->addFile(path);
     LOG("Obtained capio file. ready to reply to client");
+    // A producer sees the file as it wrote it, even when another server holds it
     if (c_file.isCommitted() || *file_location_opt == backend->get_node_name() ||
-        CapioCLEngine::get().isFirable(path)) {
+        CapioCLEngine::get().isFirable(path) || client_manager->isProducer(tid, path)) {
         LOG("Sending response to client");
         client_manager->replyToClient(tid, c_file.getFileSize());
         client_manager->replyToClient(tid, static_cast<int>(c_file.isDirectory() ? 1 : 0));
