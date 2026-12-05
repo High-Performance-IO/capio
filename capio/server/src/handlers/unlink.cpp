@@ -1,3 +1,4 @@
+#include "common/requests.hpp"
 #include "handlers.hpp"
 
 #include <cstdio>
@@ -20,7 +21,7 @@ void unlink_handler(const char *const str) {
     }
     const std::string path = request_text(tid, str, consumed);
     if (CapioCLEngine::get().isExcluded(path)) {
-        client_manager->replyToClient(tid, CAPIO_POSIX_SYSCALL_REQUEST_SKIP);
+        client_manager->replyToClient(tid, CAPIO_REPLY_EXCLUDED);
         return;
     }
     const auto c_file_opt = storage_manager->tryGet(path);

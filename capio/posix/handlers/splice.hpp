@@ -19,8 +19,7 @@
 #include "utils/tid.hpp"
 
 /// @param off_in the offset of the copy in @p fd_in, or nullptr for the file offset
-inline int capio_in_kernel_copy(int fd_in, const loff_t *off_in, size_t count, int fd_out,
-                                long *result) {
+inline CPResult_t capio_in_kernel_copy(int fd_in, const loff_t *off_in, size_t count, int fd_out) {
     START_LOG(capio_tid(), "call(fd_in=%d, fd_out=%d)", fd_in, fd_out);
 
     FS_MODE({
@@ -28,20 +27,19 @@ inline int capio_in_kernel_copy(int fd_in, const loff_t *off_in, size_t count, i
         if (count != 0) {
             capio_wait_for_data_fs(fd_in, off_in != nullptr ? *off_in : -1, 1, capio_tid());
         }
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     })
 
     MEMORY_MODE({
         if (fd_table->contains(fd_in) || fd_table->contains(fd_out)) {
-            *result = -EINVAL;
-            return CAPIO_POSIX_SYSCALL_SUCCESS;
+            return -EINVAL;
         }
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     })
 }
 
 #ifdef SYS_splice
-int splice_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t splice_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     // splice(fd_in, off_in, fd_out, off_out, len, flags)
     const auto fd_in   = static_cast<int>(arg0);
     const auto *off_in = reinterpret_cast<const loff_t *>(arg1);
@@ -49,13 +47,12 @@ int splice_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long a
     const auto len     = static_cast<size_t>(arg4);
     START_LOG(capio_tid(), "call(fd_in=%d, fd_out=%d, len=%zu)", fd_in, fd_out, len);
 
-    return capio_in_kernel_copy(fd_in, off_in, len, fd_out, result);
+    return capio_in_kernel_copy(fd_in, off_in, len, fd_out);
 }
 #endif
 
 #ifdef SYS_sendfile
-int sendfile_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5,
-                     long *result) {
+CPResult_t sendfile_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     // sendfile(out_fd, in_fd, offset, count)
     const auto out_fd  = static_cast<int>(arg0);
     const auto in_fd   = static_cast<int>(arg1);
@@ -63,7 +60,7 @@ int sendfile_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long
     const auto count   = static_cast<size_t>(arg3);
     START_LOG(capio_tid(), "call(out_fd=%d, in_fd=%d, count=%zu)", out_fd, in_fd, count);
 
-    return capio_in_kernel_copy(in_fd, offset, count, out_fd, result);
+    return capio_in_kernel_copy(in_fd, offset, count, out_fd);
 }
 #endif
 

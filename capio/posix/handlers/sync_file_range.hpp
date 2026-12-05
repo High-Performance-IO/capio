@@ -12,8 +12,8 @@
  * descriptor. The memory variant does not implement them: its descriptors are of /dev/null, and the
  * kernel would sync nothing. The FS variant lets the kernel run them, as its descriptors are real.
  */
-int sync_file_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5,
-                            long *result) {
+CPResult_t sync_file_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                   long arg5) {
     [[maybe_unused]] const auto fd = static_cast<int>(arg0); // memory variant, and the log
     START_LOG(capio_tid(), "call(fd=%d)", fd);
 
@@ -22,7 +22,7 @@ int sync_file_range_handler(long arg0, long arg1, long arg2, long arg3, long arg
             throw CapioUnimplementedException("sync_file_range");
         }
     })
-    return CAPIO_POSIX_SYSCALL_SKIP;
+    return CAPIO_TO_KERNEL;
 }
 
 #endif // SYS_sync_file_range || SYS_sync_file_range2

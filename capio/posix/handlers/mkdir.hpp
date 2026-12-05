@@ -7,12 +7,13 @@
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
 
-inline off64_t capio_mkdirat(int dirfd, const std::string_view &pathname, mode_t mode, long tid) {
+inline CPResult_t capio_mkdirat(int dirfd, const std::string_view &pathname, mode_t mode,
+                                long tid) {
     START_LOG(tid, "call(dirfd=%d, pathname=%s, mode=%o)", dirfd, pathname.data(), mode);
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
-        return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        return CAPIO_TO_KERNEL;
     }
 
     std::filesystem::path path(pathname);
@@ -20,15 +21,15 @@ inline off64_t capio_mkdirat(int dirfd, const std::string_view &pathname, mode_t
         if (dirfd == AT_FDCWD) {
             path = capio_posix_realpath(path);
             if (path.empty()) {
-                return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+                return CAPIO_TO_KERNEL;
             }
         } else {
             if (!is_directory(dirfd)) {
-                return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+                return CAPIO_TO_KERNEL;
             }
             const std::filesystem::path dir_path = get_dir_path(dirfd);
             if (dir_path.empty()) {
-                return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+                return CAPIO_TO_KERNEL;
             }
             path = (dir_path / path).lexically_normal();
         }
@@ -37,38 +38,35 @@ inline off64_t capio_mkdirat(int dirfd, const std::string_view &pathname, mode_t
     if (is_capio_path(path)) {
         MEMORY_MODE({
             if (fd_table->containsPath(path)) {
-                errno = EEXIST;
-                return CAPIO_POSIX_SYSCALL_ERRNO;
+                return -EEXIST;
             }
-            off64_t res = mkdir_request(path, tid);
-            if (res == 1) {
-                return CAPIO_POSIX_SYSCALL_ERRNO;
-            } else {
-                LOG("Adding %s to capio_files_path", path.c_str());
-                fd_table->addPath(path);
-                return res;
+            const off64_t res = mkdir_request(path, tid);
+            if (res == 1) { // the server has the directory already
+                return -EEXIST;
             }
+            LOG("Adding %s to capio_files_path", path.c_str());
+            fd_table->addPath(path);
+            return res;
         })
         FS_MODE({
             // Announced once it worked: a failed mkdir must not make a producer
-            const auto res = capio_kernel_result(
-                syscall_no_intercept(SYS_mkdirat, dirfd, pathname.data(), mode));
+            const long res = syscall_no_intercept(SYS_mkdirat, dirfd, pathname.data(), mode);
             if (res == 0) {
                 create_request_fs(path, -1, CAPIO_FS_PRODUCED, tid);
             }
             return res;
         })
     } else {
-        return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        return CAPIO_TO_KERNEL;
     }
 }
 
-inline off64_t capio_rmdir(const std::string_view &pathname, long tid) {
+inline CPResult_t capio_rmdir(const std::string_view &pathname, long tid) {
     START_LOG(tid, "call(pathname=%s)", pathname.data());
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
-        return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        return CAPIO_TO_KERNEL;
     }
 
     std::filesystem::path path(pathname);
@@ -76,63 +74,59 @@ inline off64_t capio_rmdir(const std::string_view &pathname, long tid) {
         path = capio_posix_realpath(path);
         if (path.empty()) {
             LOG("path_to_check.len = 0!");
-            return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+            return CAPIO_TO_KERNEL;
         }
     }
 
     if (is_capio_path(path)) {
         FS_MODE({
-            const auto res = capio_kernel_result(
-                syscall_no_intercept(SYS_unlinkat, AT_FDCWD, path.c_str(), AT_REMOVEDIR));
+            const long res =
+                syscall_no_intercept(SYS_unlinkat, AT_FDCWD, path.c_str(), AT_REMOVEDIR);
             if (res == 0 && fd_table->containsPath(path)) {
                 fd_table->removePath(path);
             }
             return res;
         })
         if (!fd_table->containsPath(path)) {
-            LOG("capio_files_path.find == end. errno = "
-                "ENOENT");
-            errno = ENOENT;
-            return CAPIO_POSIX_SYSCALL_ERRNO;
+            LOG("capio_files_path.find == end: ENOENT");
+            return -ENOENT;
         }
         // The server replies 1 when it removed the directory and 2 when it had no such directory,
         // or asks to skip an excluded path. 1 is not rmdir's result: success is 0.
         off64_t res = rmdir_request(path, tid);
-        if (res == CAPIO_POSIX_SYSCALL_REQUEST_SKIP) {
-            return res;
+        if (res == CAPIO_REPLY_EXCLUDED) {
+            return CAPIO_TO_KERNEL;
         }
         if (res == 2) {
-            LOG("res == 2. errno = ENOENT");
-            errno = ENOENT;
-            return CAPIO_POSIX_SYSCALL_ERRNO;
+            LOG("res == 2: ENOENT");
+            return -ENOENT;
         }
         fd_table->removePath(path);
-        return CAPIO_POSIX_SYSCALL_SUCCESS;
+        return 0;
     } else {
-        return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        return CAPIO_TO_KERNEL;
     }
 }
 
-int mkdir_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t mkdir_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     const std::string_view pathname(reinterpret_cast<const char *>(arg0));
     auto mode = static_cast<mode_t>(arg1);
 
-    return posix_return_value(capio_mkdirat(AT_FDCWD, pathname, mode, capio_tid()), result);
+    return capio_mkdirat(AT_FDCWD, pathname, mode, capio_tid());
 }
 
-int mkdirat_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5,
-                    long *result) {
+CPResult_t mkdirat_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     int dirfd = static_cast<int>(arg0);
     const std::string_view pathname(reinterpret_cast<const char *>(arg1));
     auto mode = static_cast<mode_t>(arg2);
 
-    return posix_return_value(capio_mkdirat(dirfd, pathname, mode, capio_tid()), result);
+    return capio_mkdirat(dirfd, pathname, mode, capio_tid());
 }
 
-int rmdir_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t rmdir_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     const std::string_view pathname(reinterpret_cast<const char *>(arg0));
 
-    return posix_return_value(capio_rmdir(pathname, capio_tid()), result);
+    return capio_rmdir(pathname, capio_tid());
 }
 
 #endif // SYS_mkdir || SYS_mkdirat || SYS_rmdir

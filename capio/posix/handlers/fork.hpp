@@ -6,8 +6,9 @@
 #include "utils/clone.hpp"
 #include "utils/requests.hpp"
 #include "utils/tid.hpp"
+#include "utils/types.hpp"
 
-int fork_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t fork_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     auto pid = static_cast<pid_t>(syscall_no_intercept(SYS_fork));
     if (pid == 0) {
         capio_reset_tid(); // the child has the id of its parent until here
@@ -16,12 +17,9 @@ int fork_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg
 
     if (pid == 0) { // child
         initialize_new_thread();
-        *result = 0;
-    } else {
-        *result = pid;
     }
 
-    return CAPIO_POSIX_SYSCALL_SUCCESS;
+    return pid;
 }
 
 #endif // SYS_fork

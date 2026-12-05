@@ -86,60 +86,53 @@ inline long capio_fcntl_lock(int fd, int cmd, struct flock *lock) {
     return 0;
 }
 
-int fcntl_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t fcntl_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     auto fd  = static_cast<int>(arg0);
     auto cmd = static_cast<int>(arg1);
 
     START_LOG(capio_tid(), "call(fd=%d, cmd=%d, arg=%ld)", fd, cmd, arg2);
 
     if (!fd_table->contains(fd)) {
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     }
 
     FS_MODE({
         // A real descriptor: the kernel runs it, and CAPIO tracks the copies and close-on-exec
         if (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC) {
-            *result =
-                capio_fcntl_dupfd(capio_tid(), fd, static_cast<int>(arg2), cmd == F_DUPFD_CLOEXEC);
-            return CAPIO_POSIX_SYSCALL_SUCCESS;
+            return capio_fcntl_dupfd(capio_tid(), fd, static_cast<int>(arg2),
+                                     cmd == F_DUPFD_CLOEXEC);
         }
         if (cmd == F_SETFD) {
-            *result = syscall_no_intercept(SYS_fcntl, fd, cmd, arg2);
-            if (*result == 0) {
+            const long res = syscall_no_intercept(SYS_fcntl, fd, cmd, arg2);
+            if (res == 0) {
                 fd_table->setCloexec(fd, (arg2 & FD_CLOEXEC) == FD_CLOEXEC);
             }
-            return CAPIO_POSIX_SYSCALL_SUCCESS;
+            return res;
         }
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     })
 
     switch (cmd) {
     case F_DUPFD:
-        *result = capio_fcntl_dupfd(capio_tid(), fd, static_cast<int>(arg2), false);
-        break;
+        return capio_fcntl_dupfd(capio_tid(), fd, static_cast<int>(arg2), false);
 
     case F_DUPFD_CLOEXEC:
-        *result = capio_fcntl_dupfd(capio_tid(), fd, static_cast<int>(arg2), true);
-        break;
+        return capio_fcntl_dupfd(capio_tid(), fd, static_cast<int>(arg2), true);
 
     case F_GETFD:
-        *result = fd_table->cloexec(fd) ? FD_CLOEXEC : 0;
-        break;
+        return fd_table->cloexec(fd) ? FD_CLOEXEC : 0;
 
     case F_SETFD:
         fd_table->setCloexec(fd, (arg2 & FD_CLOEXEC) == FD_CLOEXEC);
-        *result = 0;
-        break;
+        return 0;
 
     case F_GETFL:
-        *result = fd_table->flags(fd);
-        break;
+        return fd_table->flags(fd);
 
     case F_SETFL:
         fd_table->setFlags(fd, (fd_table->flags(fd) & ~CAPIO_FCNTL_SETFL_MASK) |
                                    (static_cast<int>(arg2) & CAPIO_FCNTL_SETFL_MASK));
-        *result = 0;
-        break;
+        return 0;
 
     case F_GETLK:
     case F_SETLK:
@@ -149,8 +142,7 @@ int fcntl_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long ar
     case F_OFD_SETLK:
     case F_OFD_SETLKW:
 #endif
-        *result = capio_fcntl_lock(fd, cmd, reinterpret_cast<struct flock *>(arg2));
-        break;
+        return capio_fcntl_lock(fd, cmd, reinterpret_cast<struct flock *>(arg2));
 
     // Signal-driven I/O: the owner and the signal are kept on the descriptor of /dev/null, which
     // stores them as for any file. No signal is ever sent for a CAPIO file.
@@ -162,34 +154,26 @@ int fcntl_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long ar
     case F_GETOWN_EX:
     case F_SETOWN_EX:
 #endif
-        *result = syscall_no_intercept(SYS_fcntl, fd, cmd, arg2);
-        break;
+        return syscall_no_intercept(SYS_fcntl, fd, cmd, arg2);
 
     // A lease needs the kernel to tell its holder when another process opens the file, which
     // CAPIO cannot do: no lease is held, and asking for one fails as if the file were open
     // elsewhere.
     case F_GETLEASE:
-        *result = F_UNLCK;
-        break;
+        return F_UNLCK;
 
     case F_SETLEASE:
         if (arg2 == F_UNLCK) {
-            *result = 0;
-        } else if (arg2 == F_RDLCK || arg2 == F_WRLCK) {
-            *result = -EAGAIN;
-        } else {
-            *result = -EINVAL;
+            return 0;
         }
-        break;
+        return arg2 == F_RDLCK || arg2 == F_WRLCK ? -EAGAIN : -EINVAL;
 
     // Directory notifications: CAPIO sends none, so only removing them succeeds.
     case F_NOTIFY:
         if ((fd_table->flags(fd) & O_DIRECTORY) != O_DIRECTORY) {
-            *result = -ENOTDIR;
-        } else {
-            *result = arg2 == 0 ? 0 : -EINVAL;
+            return -ENOTDIR;
         }
-        break;
+        return arg2 == 0 ? 0 : -EINVAL;
 
 #ifdef F_DUPFD_QUERY
     // Whether @arg2 refers to the same open file description: dup'd CAPIO descriptors share their
@@ -197,28 +181,22 @@ int fcntl_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long ar
     case F_DUPFD_QUERY: {
         const auto other = static_cast<int>(arg2);
         if (fd_table->contains(other)) {
-            *result = fd_table->sharesOffset(fd, other) ? 1 : 0;
-        } else if (syscall_no_intercept(SYS_fcntl, other, F_GETFD) < 0) {
-            *result = -EBADF;
-        } else {
-            *result = 0;
+            return fd_table->sharesOffset(fd, other) ? 1 : 0;
         }
-        break;
+        return syscall_no_intercept(SYS_fcntl, other, F_GETFD) < 0 ? -EBADF : 0;
     }
 #endif
 
     // A CAPIO file is not a pipe: the kernel answers EBADF for a regular file.
     case F_GETPIPE_SZ:
     case F_SETPIPE_SZ:
-        *result = -EBADF;
-        break;
+        return -EBADF;
 
 #ifdef F_ADD_SEALS
     // Seals exist only on memfd and shmem files.
     case F_ADD_SEALS:
     case F_GET_SEALS:
-        *result = -EINVAL;
-        break;
+        return -EINVAL;
 #endif
 
 #ifdef F_GET_RW_HINT
@@ -226,30 +204,26 @@ int fcntl_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long ar
     case F_SET_RW_HINT: {
         auto *hint = reinterpret_cast<uint64_t *>(arg2);
         if (hint == nullptr) {
-            *result = -EFAULT;
-            break;
+            return -EFAULT;
         }
         const std::string &path = fd_table->path(fd);
         if (cmd == F_GET_RW_HINT) {
             const auto it = capio_rw_hints().find(path);
             *hint         = it == capio_rw_hints().end() ? RWH_WRITE_LIFE_NOT_SET : it->second;
-            *result       = 0;
         } else if (*hint > RWH_WRITE_LIFE_EXTREME) {
-            *result = -EINVAL;
+            return -EINVAL;
         } else {
             capio_rw_hints()[path] = *hint;
-            *result                = 0;
         }
-        break;
+        return 0;
     }
 #endif
 
     // Anything else, F_CREATED_QUERY among them, is answered as a kernel that does not know it.
     default:
         LOG("fcntl with cmd %d is not supported on CAPIO files", cmd);
-        *result = -EINVAL;
+        return -EINVAL;
     }
-    return CAPIO_POSIX_SYSCALL_SUCCESS;
 }
 
 #endif // SYS_fcntl

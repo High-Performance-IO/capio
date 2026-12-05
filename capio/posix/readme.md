@@ -9,8 +9,13 @@ behaviour is the same of a previously added systemcall, a new file should be add
 the following signature:
 
 ```
-int(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result)
+CPResult_t(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5)
 ```
+
+The arguments are those of the system call. A handler, like each function it is made of, returns the
+result as the kernel gives it, the value of the call or the negated error (as `syscall_no_intercept`
+does), or `CAPIO_TO_KERNEL` for a call that CAPIO does not handle and the kernel must run. See
+`CPResult_t` in `utils/types.hpp`. `errno` is not used to return errors.
 
 ## Register a new capio posix handler
 
