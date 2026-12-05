@@ -12,24 +12,29 @@
 extern capiocl::engine::Engine *capio_cl_engine;
 extern ClientManager *client_manager;
 
-/// Closes and producers of the file system variant, on the server's side
-class FsStreamingStateTest : public testing::Test {
-  protected:
-    static constexpr pid_t PRODUCER = 4242;
+namespace {
 
-    capiocl::engine::Engine *previous_engine = nullptr;
+constexpr pid_t PRODUCER = 4242;
+
+/// What the tests share: the state of a server, with a client of app "producer", in place of the
+/// global one
+struct FsState {
+    capiocl::engine::Engine *previous_engine = capio_cl_engine;
     std::vector<pid_t> clients;
     std::unique_ptr<FsStorageManager> manager;
 
-    void SetUp() override {
-        previous_engine = capio_cl_engine;
+    FsState() {
         capio_cl_engine = new capiocl::engine::Engine(capiocl::configuration::CapioClConfiguration(
             {{"capiocl.monitor.mcast.enabled", "true"}, {"capiocl.monitor.mcast.delay_ms", "1"}}));
         addClient(PRODUCER, "producer");
         manager = std::make_unique<FsStorageManager>();
     }
 
-    void TearDown() override {
+    FsState(const FsState &)            = delete;
+    FsState &operator=(const FsState &) = delete;
+
+    ~FsState() {
+        manager.reset();
         for (const auto tid : clients) {
             client_manager->removeClient(tid);
         }
@@ -42,89 +47,103 @@ class FsStreamingStateTest : public testing::Test {
         clients.push_back(tid);
     }
 
-    void create(const std::string &path, const std::string &rule) {
+    static void create(const std::string &path, const std::string &rule) {
         capio_cl_engine->newFile(path);
         capio_cl_engine->setCommitRule(path, rule);
         client_manager->registerProducedFile(PRODUCER, path);
     }
 };
 
-TEST_F(FsStreamingStateTest, SuccessfulCloseCommits) {
-    create("/fs_state/ok", capiocl::commitRules::ON_CLOSE);
-    manager->closed(PRODUCER, "/fs_state/ok");
+} // namespace
+
+/* Closes and producers of the file system variant, on the server's side */
+
+TEST(FsStreamingStateTest, TestSuccessfulCloseCommits) {
+    FsState state;
+    FsState::create("/fs_state/ok", capiocl::commitRules::ON_CLOSE);
+    state.manager->closed(PRODUCER, "/fs_state/ok");
     EXPECT_TRUE(capio_cl_engine->isCommitted("/fs_state/ok"));
 }
 
-TEST_F(FsStreamingStateTest, FailedCloseNeverCommits) {
+TEST(FsStreamingStateTest, TestFailedCloseNeverCommits) {
+    FsState state;
     const std::string path = "/fs_state/failed";
-    create(path, capiocl::commitRules::ON_CLOSE);
-    manager->closeFailed(PRODUCER, path, ENOSPC);
-    manager->closed(PRODUCER, path); // a later close that succeeds
-    manager->commit(path);           // and the end of the producer
+    FsState::create(path, capiocl::commitRules::ON_CLOSE);
+    state.manager->closeFailed(PRODUCER, path, ENOSPC);
+    state.manager->closed(PRODUCER, path); // a later close that succeeds
+    state.manager->commit(path);           // and the end of the producer
     EXPECT_FALSE(capio_cl_engine->isCommitted(path));
 }
 
-TEST_F(FsStreamingStateTest, AnAppProducesUntilItsLastClientExits) {
-    addClient(30, "app");
-    addClient(31, "app");
+TEST(FsStreamingStateTest, TestAnAppProducesUntilItsLastClientExits) {
+    FsState state;
+    state.addClient(30, "app");
+    state.addClient(31, "app");
     client_manager->registerProducedFile(30, "/fs_state/app_output");
     client_manager->removeClient(30);
     EXPECT_TRUE(client_manager->isProducer(31, "/fs_state/app_output"));
 }
 
-TEST_F(FsStreamingStateTest, CloseOfADescriptorClosesItsFile) {
+TEST(FsStreamingStateTest, TestCloseOfADescriptorClosesItsFile) {
+    FsState state;
     const std::string path = "/fs_state/by_descriptor";
-    create(path, capiocl::commitRules::ON_CLOSE);
-    manager->addFileToPid(PRODUCER, 3, path);
-    manager->closed(PRODUCER, PRODUCER, 3, 0);
+    FsState::create(path, capiocl::commitRules::ON_CLOSE);
+    state.manager->addFileToPid(PRODUCER, 3, path);
+    state.manager->closed(PRODUCER, PRODUCER, 3, 0);
     EXPECT_TRUE(capio_cl_engine->isCommitted(path));
-    EXPECT_EQ(manager->getPath(PRODUCER, 3), "");
+    EXPECT_EQ(state.manager->getPath(PRODUCER, 3), "");
 }
 
-TEST_F(FsStreamingStateTest, AnotherThreadClosesADescriptorOfItsProcess) {
+TEST(FsStreamingStateTest, TestAnotherThreadClosesADescriptorOfItsProcess) {
+    FsState state;
     constexpr pid_t THREAD = PRODUCER + 1;
     const std::string path = "/fs_state/other_thread";
-    addClient(THREAD, "producer");
-    create(path, capiocl::commitRules::ON_CLOSE);
-    manager->addFileToPid(PRODUCER, 3, path);
-    manager->closed(THREAD, PRODUCER, 3, 0);
+    state.addClient(THREAD, "producer");
+    FsState::create(path, capiocl::commitRules::ON_CLOSE);
+    state.manager->addFileToPid(PRODUCER, 3, path);
+    state.manager->closed(THREAD, PRODUCER, 3, 0);
     EXPECT_TRUE(capio_cl_engine->isCommitted(path));
 }
 
-TEST_F(FsStreamingStateTest, CopyOfADescriptorOutlivesTheOriginal) {
+TEST(FsStreamingStateTest, TestCopyOfADescriptorOutlivesTheOriginal) {
+    FsState state;
     const std::string path = "/fs_state/copy";
-    manager->addFileToPid(PRODUCER, 3, path);
-    manager->dup(PRODUCER, 3, 4);
-    manager->closed(PRODUCER, PRODUCER, 3, 0);
-    EXPECT_EQ(manager->getPath(PRODUCER, 4), path);
+    state.manager->addFileToPid(PRODUCER, 3, path);
+    state.manager->dup(PRODUCER, 3, 4);
+    state.manager->closed(PRODUCER, PRODUCER, 3, 0);
+    EXPECT_EQ(state.manager->getPath(PRODUCER, 4), path);
 }
 
-TEST_F(FsStreamingStateTest, ReusedNumberNamesTheNewFile) {
-    manager->addFileToPid(PRODUCER, 3, "/fs_state/first");
-    manager->closed(PRODUCER, PRODUCER, 3, 0);
-    manager->addFileToPid(PRODUCER, 3, "/fs_state/second");
-    EXPECT_EQ(manager->getPath(PRODUCER, 3), "/fs_state/second");
+TEST(FsStreamingStateTest, TestReusedNumberNamesTheNewFile) {
+    FsState state;
+    state.manager->addFileToPid(PRODUCER, 3, "/fs_state/first");
+    state.manager->closed(PRODUCER, PRODUCER, 3, 0);
+    state.manager->addFileToPid(PRODUCER, 3, "/fs_state/second");
+    EXPECT_EQ(state.manager->getPath(PRODUCER, 3), "/fs_state/second");
 }
 
-TEST_F(FsStreamingStateTest, ProcessesHaveTheirOwnDescriptors) {
-    manager->addFileToPid(PRODUCER, 3, "/fs_state/parent");
-    manager->addFileToPid(PRODUCER + 1, 3, "/fs_state/child");
-    EXPECT_EQ(manager->getPath(PRODUCER, 3), "/fs_state/parent");
-    EXPECT_EQ(manager->getPath(PRODUCER + 1, 3), "/fs_state/child");
+TEST(FsStreamingStateTest, TestProcessesHaveTheirOwnDescriptors) {
+    FsState state;
+    state.manager->addFileToPid(PRODUCER, 3, "/fs_state/parent");
+    state.manager->addFileToPid(PRODUCER + 1, 3, "/fs_state/child");
+    EXPECT_EQ(state.manager->getPath(PRODUCER, 3), "/fs_state/parent");
+    EXPECT_EQ(state.manager->getPath(PRODUCER + 1, 3), "/fs_state/child");
 }
 
-TEST_F(FsStreamingStateTest, FailedCloseOfADescriptorNeverCommits) {
+TEST(FsStreamingStateTest, TestFailedCloseOfADescriptorNeverCommits) {
+    FsState state;
     const std::string path = "/fs_state/failed_descriptor";
-    create(path, capiocl::commitRules::ON_CLOSE);
-    manager->addFileToPid(PRODUCER, 3, path);
-    manager->closed(PRODUCER, PRODUCER, 3, EIO);
-    manager->commit(path);
+    FsState::create(path, capiocl::commitRules::ON_CLOSE);
+    state.manager->addFileToPid(PRODUCER, 3, path);
+    state.manager->closed(PRODUCER, PRODUCER, 3, EIO);
+    state.manager->commit(path);
     EXPECT_FALSE(capio_cl_engine->isCommitted(path));
 }
 
-TEST_F(FsStreamingStateTest, CloseOfAnUnknownDescriptorDoesNothing) {
+TEST(FsStreamingStateTest, TestCloseOfAnUnknownDescriptorDoesNothing) {
+    FsState state;
     const std::string path = "/fs_state/unknown";
-    create(path, capiocl::commitRules::ON_CLOSE);
-    manager->closed(PRODUCER, PRODUCER, 9, 0);
+    FsState::create(path, capiocl::commitRules::ON_CLOSE);
+    state.manager->closed(PRODUCER, PRODUCER, 9, 0);
     EXPECT_FALSE(capio_cl_engine->isCommitted(path));
 }
