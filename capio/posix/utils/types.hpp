@@ -2,6 +2,7 @@
 #define CAPIO_POSIX_UTILS_TYPES_HPP
 
 #include <fcntl.h>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -9,7 +10,18 @@
 
 typedef std::pair<off64_t, off64_t> CPStatResponse_t;
 
-typedef int (*CPHandler_t)(long, long, long, long, long, long, long *);
+/**
+ * What a system call handler, and each function it is made of, returns: the result of the call as
+ * the kernel gives it (its value, or the negated error), or CAPIO_TO_KERNEL if CAPIO does not
+ * handle the call and the kernel must run it. No result value doubles as a sentinel.
+ * syscall_no_intercept returns results in this form already.
+ */
+typedef std::optional<long> CPResult_t;
+
+/// The CPResult_t of a call that the kernel must run
+inline constexpr std::nullopt_t CAPIO_TO_KERNEL = std::nullopt;
+
+typedef CPResult_t (*CPHandler_t)(long, long, long, long, long, long);
 
 /**
  * One end of a copy_file_range: the descriptor, what the copy needs to know about it, and the

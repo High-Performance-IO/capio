@@ -5,8 +5,9 @@
 
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
+#include "utils/types.hpp"
 
-int execve_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t execve_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     START_LOG(capio_tid(), "call()");
 
     FS_MODE({
@@ -23,7 +24,7 @@ int execve_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long a
     })
     fd_table->createSnapshot(capio_tid());
 
-    return CAPIO_POSIX_SYSCALL_SKIP;
+    return CAPIO_TO_KERNEL;
 }
 
 #endif // SYS_execve

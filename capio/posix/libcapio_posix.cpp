@@ -26,9 +26,9 @@ template <typename T> std::string demangled_name(const T &obj) {
 /**
  * Handler for syscall not handled and interrupt syscall_intercept
  */
-static int not_handled_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5,
-                               long *result) {
-    return 1;
+static CPResult_t not_handled_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                      long arg5) {
+    return CAPIO_TO_KERNEL;
 }
 
 static constexpr long CAPIO_NR_SYSCALLS = 1 + std::max({
@@ -436,7 +436,16 @@ static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3,
     }
 
     try {
-        return syscallTable[syscall_number](arg0, arg1, arg2, arg3, arg4, arg5, result);
+        // What syscall_intercept expects: 0 and the result for a call that was handled, 1 for one
+        // that the kernel must run
+        const CPResult_t res = syscallTable[syscall_number](arg0, arg1, arg2, arg3, arg4, arg5);
+        if (!res) {
+            LOG("The kernel runs the call");
+            return 1;
+        }
+        LOG("Handled by CAPIO with result %ld", *res);
+        *result = *res;
+        return 0;
     } catch (const std::exception &exception) {
         syscall_no_intercept_flag = true;
 

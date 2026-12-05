@@ -119,7 +119,7 @@ void create_handler(const char *const str) {
     }
     const std::string path = request_text(tid, str, consumed);
     if (CapioCLEngine::get().isExcluded(path)) {
-        client_manager->replyToClient(tid, CAPIO_POSIX_SYSCALL_REQUEST_SKIP);
+        client_manager->replyToClient(tid, CAPIO_REPLY_EXCLUDED);
         return;
     }
     handle_create(tid, fd, path);
@@ -132,7 +132,7 @@ void create_exclusive_handler(const char *const str) {
     }
     const std::string path = request_text(tid, str, consumed);
     if (CapioCLEngine::get().isExcluded(path)) {
-        client_manager->replyToClient(tid, CAPIO_POSIX_SYSCALL_REQUEST_SKIP);
+        client_manager->replyToClient(tid, CAPIO_REPLY_EXCLUDED);
         return;
     }
     handle_create_exclusive(tid, fd, path);
@@ -145,7 +145,7 @@ void open_handler(const char *const str) {
     }
     const std::string path = request_text(tid, str, consumed);
     if (CapioCLEngine::get().isExcluded(path)) {
-        client_manager->replyToClient(tid, CAPIO_POSIX_SYSCALL_REQUEST_SKIP);
+        client_manager->replyToClient(tid, CAPIO_REPLY_EXCLUDED);
         return;
     }
     handle_open(tid, fd, path);
