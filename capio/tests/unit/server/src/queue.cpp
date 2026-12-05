@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <list>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -82,12 +83,15 @@ TEST(QueueTest, NothingIsLostWithSeveralProducers) {
     const std::string name = queue_name("producers");
     CircularBuffer<int> consumer(name, SLOTS, sizeof(int), "test");
 
+    // All the objects attach before any producer starts, and live until all have ended: destroying
+    // one removes the names of the queue, and one that attached after that would get a new queue
+    std::list<CircularBuffer<int>> queues;
     std::vector<std::thread> producers;
     for (int p = 0; p < PRODUCERS; ++p) {
-        producers.emplace_back([&] {
-            CircularBuffer<int> producer(name, SLOTS, sizeof(int), "test");
+        auto &queue = queues.emplace_back(name, SLOTS, sizeof(int), "test");
+        producers.emplace_back([&queue] {
             for (int i = 0; i < COUNT; ++i) {
-                producer.write(&i);
+                queue.write(&i);
             }
         });
     }
