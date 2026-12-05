@@ -46,7 +46,11 @@ void handle_exit_group(int tid) {
             } else {
                 LOG("Setting file %s to complete", path.c_str());
                 c_file.setCommitted();
-                c_file.dump();
+                if (home_node_service->isHeldElsewhere(path)) {
+                    home_node_service->forwardCommit(path);
+                } else {
+                    c_file.dump();
+                }
             }
             c_file.close();
         }

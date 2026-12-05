@@ -97,8 +97,9 @@ inline bool is_int(const std::string &s) {
  * Record that @p tid wrote the bytes [@p offset, @p end_of_write) of @p path, once they are in the
  * buffer of @p c_file: the bytes become readable and wake the readers waiting for them, @p tid
  * becomes a producer of the file, and the first write publishes the location of the file and adds
- * it to its directory. Every handler that puts data into a file calls it, as write_handler and
- * copy_file_range_handler do. It does not move the file offset of the writer.
+ * it to its directory. If another server is the home, the data is sent to it. Every handler that
+ * puts data into a file calls it, as write_handler and copy_file_range_handler do. It does not move
+ * the file offset of the writer.
  *
  * @param tid thread that wrote the data
  * @param path path of the file written
@@ -114,12 +115,12 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
 
     client_manager->registerProducedFile(tid, path);
     c_file.insertSector(offset, end_of_write);
-    if (c_file.isFirstWrite()) {
-        c_file.registerFirstWrite();
-        home_node_service->setHome(path);
-        // TODO: it works only if there is one prod per file
+    // A file has one home, which lists it in its directory. A producer on another server sends the
+    // home what it writes.
+    if (c_file.claimFirstWrite() && home_node_service->claimHome(path)) {
         storage_manager->updateDirectory(tid, path);
     }
+    home_node_service->forwardData(path, c_file, offset, end_of_write);
 }
 
 /**
@@ -142,7 +143,7 @@ inline void copy_file_range_data(const CSCopyFileRange_t &copy) {
     if (bytes_copied > 0) {
         CapioFile &c_file_out      = storage_manager->get(copy.path_out);
         const off64_t end_of_write = copy.offset_out + bytes_copied;
-        c_file_out.createBuffer(copy.path_out, true);
+        c_file_out.createBuffer(copy.path_out, !home_node_service->isHeldElsewhere(copy.path_out));
         if (end_of_write > c_file_out.getBufSize()) {
             c_file_out.expandBuffer(end_of_write);
         }

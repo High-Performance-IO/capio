@@ -1,56 +1,44 @@
 {
+  "version": "2.0",
   "name": "CAPIO",
-  "IO_Graph": [
+  "graph": [
     {
-      "name": "split",
-      "input_stream": [],
-      "output_stream": [
-        "infile_*.dat"
-      ],
-      "streaming": [
-        {
-          "name": [
-            "infile_*.dat"
-          ],
-          "committed": "on_close"
-        }
-      ]
+      "infile_*.dat": {
+        "type": "file",
+        "producers": ["split"],
+        "consumers": ["map"],
+        "streaming": {"commit": "on_close"}
+      }
     },
     {
-      "name": "map",
-      "input_stream": [
-        "infile_*.dat"
-      ],
-      "output_stream": [
-        "outfile_*.dat"
-      ],
-      "streaming": [
-        {
-          "name": [
-            "outfile_*.dat"
-          ],
-          "committed": "on_close"
-        }
-      ]
+      "outfile_*.dat": {
+        "type": "file",
+        "producers": ["map"],
+        "consumers": ["merge"],
+        "streaming": {"commit": "on_close"}
+      }
     },
     {
-      "name": "merge",
-      "input_stream": [
-        "outfile_*.dat"
-      ],
-      "output_stream": [
-        "result.dat",
-        "result_copy.dat"
-      ],
-      "streaming": [
-        {
-          "name": [
-            "result.dat",
-            "result_copy.dat"
-          ],
-          "committed": "on_close"
-        }
-      ]
+      "result.dat": {
+        "type": "file",
+        "producers": ["merge"],
+        "streaming": {"commit": "on_close"}
+      }
+    },
+    {
+      "result_copy.dat": {
+        "type": "file",
+        "producers": ["merge"],
+        "streaming": {"commit": "on_close"}
+      }
+    },
+    {
+      "pinned.dat": {
+        "type": "file",
+        "producers": ["merge"],
+        "streaming": {"commit": "on_close"},
+        "storage": {"home_node": "split"}
+      }
     }
   ]
 }

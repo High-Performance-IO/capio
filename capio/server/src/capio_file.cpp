@@ -326,6 +326,26 @@ bool CapioFile::isFirstWrite() const { return this->_first_write; }
 
 void CapioFile::registerFirstWrite() { this->_first_write = false; }
 
+bool CapioFile::claimFirstWrite() { return this->_first_write.exchange(false); }
+
+bool CapioFile::hasDirectoryEntry(const std::string &name) const {
+    START_LOG(gettid(), "call(name=%s)", name.c_str());
+    std::lock_guard lock(_mutex);
+    const shared_lock_guard sectors_lock(_mutex_sectors);
+    const auto end  = _sectors.empty() ? 0 : _sectors.rbegin()->second;
+    char *const buf = getBuffer();
+    if (buf == nullptr) {
+        return false;
+    }
+    constexpr off64_t record = sizeof(linux_dirent64);
+    for (off64_t offset = 0; offset + record <= end; offset += record) {
+        if (name == reinterpret_cast<const linux_dirent64 *>(buf + offset)->d_name) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void CapioFile::incrementDirectoryFileCount(const unsigned int count) {
     this->_n_files += count;
     this->_data_avail_cv.notify_all();

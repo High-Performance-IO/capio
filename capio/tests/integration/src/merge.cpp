@@ -3,6 +3,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <string>
+
 // Runs before Merge, while the input map produced on its node has not been read here yet: the
 // copy goes from the server of map to the server of merge, and never through this process.
 TEST(multinodeIntegration, CopyFileRangeOfARemoteFile) {
@@ -56,6 +58,52 @@ TEST(multinodeIntegration, Merge) {
     ASSERT_NE(result, nullptr);
     ASSERT_EQ(fwrite(data.data(), 1, data.size(), result), data.size());
     fclose(result);
+}
+
+// Runs after Merge. The outputs of map are held by its node: renaming and unlinking them from here
+// is done there.
+TEST(multinodeIntegration, RenameAndUnlinkOfRemoteFiles) {
+    const char *directory = getenv("CAPIO_DIR");
+    char first[4096], second[4096], renamed[4096];
+    snprintf(first, sizeof(first), "%s/outfile_%05d.dat", directory, 0);
+    snprintf(second, sizeof(second), "%s/outfile_%05d.dat", directory, 1);
+    snprintf(renamed, sizeof(renamed), "%s/renamed.dat", directory);
+
+    FILE *file = fopen(first, "r");
+    ASSERT_NE(file, nullptr);
+    const auto expected = read_data(file);
+    fclose(file);
+
+    ASSERT_EQ(rename(first, renamed), 0) << strerror(errno);
+    EXPECT_NE(access(first, F_OK), 0);
+    file = fopen(renamed, "r");
+    ASSERT_NE(file, nullptr);
+    EXPECT_EQ(read_data(file), expected);
+    fclose(file);
+
+    ASSERT_EQ(unlink(second), 0) << strerror(errno);
+    EXPECT_NE(access(second, F_OK), 0);
+}
+
+// result.dat is produced here and held by the node of split, as its manual home node says: it is
+// read back from there.
+TEST(multinodeIntegration, AFileWithAManualHomeNode) {
+    const char *directory = getenv("CAPIO_DIR");
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/pinned.dat", directory);
+    const char line[] = "written on merge, held by split\n";
+
+    FILE *file = fopen(path, "w");
+    ASSERT_NE(file, nullptr);
+    ASSERT_EQ(fwrite(line, 1, sizeof(line) - 1, file), sizeof(line) - 1);
+    ASSERT_EQ(fclose(file), 0);
+
+    file = fopen(path, "r");
+    ASSERT_NE(file, nullptr);
+    const auto data = read_data(file);
+    fclose(file);
+    EXPECT_EQ(std::string(data.begin(), data.end()), line);
+    EXPECT_EQ(unlink(path), 0) << strerror(errno); // forwarded to split
 }
 
 int main(int argc, char **argv) { return run_tests(argc, argv); }

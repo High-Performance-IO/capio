@@ -1,10 +1,17 @@
+#include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <unistd.h>
 #include <vector>
 
+#include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
+#include "client-manager/client_manager.hpp"
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
+#include "storage/manager.hpp"
+#include "utils/capiocl_adapter.hpp"
+#include "utils/filesystem.hpp"
 
 namespace {
 
@@ -19,8 +26,8 @@ std::vector<std::string> other_servers() {
     return servers;
 }
 
-/// @brief A request to another server: the code, the fields, and the path last, so that the path
-/// is the rest of the request and may hold spaces
+/// @brief A request to another server: the code, the fields, and the path (or the paths) last, so
+/// that it is the rest of the request and may hold spaces
 std::string location_request(const int code, const std::string &fields,
                              const std::filesystem::path &path) {
     char code_str[16];
@@ -30,6 +37,18 @@ std::string location_request(const int code, const std::string &fields,
     // a terminator of its own, so that both read only what the string holds.
     message.push_back('\0');
     return message;
+}
+
+/// @brief The fields and paths of a rename request: "<tid> [<result>] <old size> " and both paths
+std::string rename_fields(const std::string &fields, const std::filesystem::path &oldpath) {
+    return fields + std::to_string(oldpath.native().size()) + " ";
+}
+
+/// @brief A key no virtual path can name (they all start with "/"), for a file that lost its name
+/// but may still be open
+std::string nameless_file_key() {
+    static std::atomic<unsigned long> count = 0;
+    return "left:" + std::to_string(++count);
 }
 
 } // namespace
@@ -138,6 +157,165 @@ void HomeNodeService::setHome(const std::filesystem::path &path) {
     _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, "", path);
 }
 
+std::optional<std::string> HomeNodeService::_designatedHome(const std::filesystem::path &path) {
+    const auto policy = CapioCLEngine::get().getHomeNodePolicy(path);
+    if (policy.empty() || policy == "create") {
+        return {};
+    }
+    return policy;
+}
+
+bool HomeNodeService::_waitForServer(const std::string &node) const {
+    const auto deadline = std::chrono::steady_clock::now() + _query_timeout;
+    while (backend->get_nodes().count(node) == 0) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+}
+
+bool HomeNodeService::claimHome(const std::filesystem::path &path) {
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
+    if (const auto home = getHome(path)) {
+        return *home == backend->get_node_name();
+    }
+    std::string home = backend->get_node_name();
+    if (const auto designated = _designatedHome(path); designated && *designated != home) {
+        if (_waitForServer(*designated)) {
+            home = *designated;
+        } else {
+            CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
+                             "Home node %s of %s is not connected: the file stays on this node",
+                             designated->c_str(), path.c_str());
+        }
+    }
+    bool inserted;
+    {
+        const std::lock_guard lg(_mutex);
+        const auto [it, added] = _homes.emplace(path, home);
+        inserted               = added;
+        home                   = it->second;
+    }
+    const bool is_here = home == backend->get_node_name();
+    if (inserted) {
+        _changed.notify_all();
+        if (is_here) {
+            _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, "", path);
+        }
+    }
+    return is_here;
+}
+
+bool HomeNodeService::settleConflict(const std::filesystem::path &path, const std::string &other) {
+    START_LOG(gettid(), "call(path=%s, other=%s)", path.c_str(), other.c_str());
+    const auto designated = _designatedHome(path);
+    bool give_up;
+    {
+        const std::lock_guard lg(_mutex);
+        const auto it = _homes.find(path);
+        if (it == _homes.end() || it->second != backend->get_node_name()) {
+            return false;
+        }
+        give_up = designated && (*designated == other || *designated == it->second)
+                      ? *designated == other
+                      : other < it->second;
+        if (give_up) {
+            it->second = other;
+        }
+    }
+    if (give_up) {
+        _changed.notify_all();
+    } else {
+        _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, "", path);
+    }
+    return give_up;
+}
+
+bool HomeNodeService::isHeldElsewhere(const std::filesystem::path &path) const {
+    const auto home = getHome(path);
+    return home && *home != backend->get_node_name();
+}
+
+void HomeNodeService::forwardData(const std::filesystem::path &path, const CapioFile &c_file,
+                                  off64_t offset, const off64_t end) {
+    START_LOG(gettid(), "call(path=%s, offset=%ld, end=%ld)", path.c_str(), offset, end);
+    const auto home = getHome(path);
+    if (!home || *home == backend->get_node_name()) {
+        return;
+    }
+    if (offset >= end) {
+        _send(CAPIO_SERVER_REQUEST_WRITE, std::to_string(offset) + " 0 ", path, *home);
+        return;
+    }
+    while (offset < end) {
+        const off64_t nbytes = std::min<off64_t>(end - offset, backend->max_file_transfer_size());
+        const std::string message =
+            location_request(CAPIO_SERVER_REQUEST_WRITE,
+                             std::to_string(offset) + " " + std::to_string(nbytes) + " ", path);
+        backend->send_file(message.c_str(), static_cast<int>(message.size()),
+                           c_file.getBuffer() + offset, nbytes, *home);
+        offset += nbytes;
+    }
+}
+
+void HomeNodeService::forwardClose(const std::filesystem::path &path) {
+    if (const auto home = getHome(path); home && *home != backend->get_node_name()) {
+        _send(CAPIO_SERVER_REQUEST_CLOSE, "", path, *home);
+    }
+}
+
+void HomeNodeService::forwardCommit(const std::filesystem::path &path) {
+    if (const auto home = getHome(path); home && *home != backend->get_node_name()) {
+        _send(CAPIO_SERVER_REQUEST_COMMIT, "", path, *home);
+    }
+}
+
+void HomeNodeService::receiveData(const std::filesystem::path &path, const std::string &source,
+                                  const off64_t offset, const off64_t nbytes) {
+    START_LOG(gettid(), "call(path=%s, source=%s, offset=%ld, nbytes=%ld)", path.c_str(),
+              source.c_str(), offset, nbytes);
+    const auto existing = storage_manager->tryGet(path);
+    CapioFile &c_file   = existing ? existing->get() : storage_manager->addFile(path);
+    if (nbytes > 0) {
+        c_file.createBuffer(path, true);
+        if (offset + nbytes > c_file.getBufSize()) {
+            c_file.expandBuffer(offset + nbytes);
+        }
+        c_file.readFromNode(source, offset, nbytes);
+        c_file.insertSector(offset, offset + nbytes);
+    }
+    if (c_file.claimFirstWrite() && claimHome(path)) {
+        storage_manager->updateDirectory(-1, path);
+    }
+}
+
+void HomeNodeService::receiveClose(const std::filesystem::path &path) {
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
+    const auto existing = storage_manager->tryGet(path);
+    if (!existing) {
+        LOG("file was removed");
+        return;
+    }
+    CapioFile &c_file = existing->get();
+    c_file.open(); // the close of the other server: it leaves the descriptors open here alone
+    c_file.close();
+    if (CapioCLEngine::get().getCommitRule(path) == capiocl::commitRules::ON_CLOSE &&
+        c_file.closed()) {
+        c_file.setCommitted();
+        c_file.dump();
+    }
+}
+
+void HomeNodeService::receiveCommit(const std::filesystem::path &path) {
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
+    if (const auto c_file = storage_manager->tryGet(path)) {
+        c_file->get().setCommitted();
+        c_file->get().dump();
+    }
+}
+
 int HomeNodeService::remove(const std::filesystem::path &path) {
     START_LOG(gettid(), "call(path=%s)", path.c_str());
     bool was_home;
@@ -178,12 +356,14 @@ void HomeNodeService::learn(const std::filesystem::path &path, const std::string
     _changed.notify_all();
 }
 
-void HomeNodeService::forget(const std::filesystem::path &path, const std::string &home) {
+bool HomeNodeService::forget(const std::filesystem::path &path, const std::string &home) {
     START_LOG(gettid(), "call(path=%s, home=%s)", path.c_str(), home.c_str());
     const std::lock_guard lg(_mutex);
     if (const auto it = _homes.find(path); it != _homes.end() && it->second == home) {
         _homes.erase(it);
+        return true;
     }
+    return false;
 }
 
 void HomeNodeService::answerQuery(const long query_id, const std::filesystem::path &path,
@@ -219,4 +399,188 @@ void HomeNodeService::receiveAnswer(const long query_id, const bool holds,
         }
     }
     _changed.notify_all();
+}
+
+std::optional<std::string> HomeNodeService::_remoteHome(const std::filesystem::path &path) {
+    auto home = getHome(path);
+    if (!home && !storage_manager->tryGet(path)) {
+        home = lookup(path);
+    }
+    if (home && *home != backend->get_node_name()) {
+        return home;
+    }
+    return {};
+}
+
+long HomeNodeService::_unlinkHere(const std::filesystem::path &path) {
+    const auto c_file = storage_manager->tryGet(path);
+    if (!c_file) {
+        return -1;
+    }
+    if (c_file->get().deletable()) {
+        storage_manager->remove(path);
+        storage_manager->removeFromDirectory(path);
+        remove(path);
+    }
+    return 0;
+}
+
+void HomeNodeService::_dropReplaced(const std::filesystem::path &path) {
+    const auto home = getHome(path);
+    if (home && *home != backend->get_node_name()) {
+        _send(CAPIO_SERVER_REQUEST_UNLINK, "-1 ", path, *home);
+        forget(path, *home);
+    } else if (home) {
+        remove(path);
+    }
+    if (const auto c_file = storage_manager->tryGet(path)) {
+        if (c_file->get().deletable()) {
+            storage_manager->remove(path);
+        } else {
+            storage_manager->rename(path, nameless_file_key());
+        }
+    }
+    storage_manager->removeFromDirectory(path);
+}
+
+long HomeNodeService::_renameHere(const int tid, const std::filesystem::path &oldpath,
+                                  const std::filesystem::path &newpath) {
+    if (!storage_manager->tryGet(oldpath)) {
+        return 1;
+    }
+    if (oldpath == newpath) {
+        return 0; // it must not be dropped as the file it replaces
+    }
+    _dropReplaced(newpath);
+    storage_manager->rename(oldpath, newpath);
+    // The files produced under the old name are committed under the new one
+    if (tid < 0) {
+        client_manager->renameProducedFiles(oldpath, newpath);
+    } else if (const auto &produced = client_manager->getProducedFiles(tid);
+               produced.find(oldpath) != produced.end()) {
+        client_manager->removeProducedFile(tid, oldpath);
+        client_manager->registerProducedFile(tid, newpath);
+    }
+    storage_manager->removeFromDirectory(oldpath);
+    if (storage_manager->tryGet(get_parent_dir_path(newpath))) {
+        storage_manager->updateDirectory(tid, newpath);
+    }
+    rename(oldpath, newpath);
+    return 0;
+}
+
+long HomeNodeService::_leaveHere(const int tid, const std::filesystem::path &oldpath) {
+    if (!storage_manager->tryGet(oldpath)) {
+        return 1;
+    }
+    storage_manager->rename(oldpath, nameless_file_key());
+    if (tid < 0) {
+        client_manager->forgetProducedFiles(oldpath);
+    } else {
+        client_manager->removeProducedFile(tid, oldpath);
+    }
+    storage_manager->removeFromDirectory(oldpath);
+    remove(oldpath);
+    return 0;
+}
+
+void HomeNodeService::unlinkFile(const int tid, const std::filesystem::path &path) {
+    START_LOG(gettid(), "call(tid=%d, path=%s)", tid, path.c_str());
+    if (const auto home = _remoteHome(path)) {
+        _send(CAPIO_SERVER_REQUEST_UNLINK, std::to_string(tid) + " ", path, *home);
+        return;
+    }
+    client_manager->replyToClient(tid, _unlinkHere(path));
+}
+
+void HomeNodeService::renameFile(const int tid, const std::filesystem::path &oldpath,
+                                 const std::filesystem::path &newpath) {
+    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, oldpath.c_str(),
+              newpath.c_str());
+    if (const auto home = _remoteHome(oldpath)) {
+        _send(CAPIO_SERVER_REQUEST_RENAME, rename_fields(std::to_string(tid) + " ", oldpath),
+              oldpath.native() + newpath.native(), *home);
+        return;
+    }
+    client_manager->replyToClient(tid, newpath.empty() ? _leaveHere(tid, oldpath)
+                                                       : _renameHere(tid, oldpath, newpath));
+}
+
+void HomeNodeService::serveUnlink(const int tid, const std::filesystem::path &path,
+                                  const std::string &source) {
+    START_LOG(gettid(), "call(tid=%d, path=%s, source=%s)", tid, path.c_str(), source.c_str());
+    const bool is_home = getHome(path) == backend->get_node_name();
+    if (tid < 0) {
+        if (is_home) {
+            _dropReplaced(path);
+        }
+        return;
+    }
+    const long result = is_home ? _unlinkHere(path) : -1;
+    _send(CAPIO_SERVER_REQUEST_UNLINK_REPLY,
+          std::to_string(tid) + " " + std::to_string(result) + " ", path, source);
+}
+
+void HomeNodeService::serveRename(const int tid, const std::filesystem::path &oldpath,
+                                  const std::filesystem::path &newpath, const std::string &source) {
+    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s, source=%s)", tid, oldpath.c_str(),
+              newpath.c_str(), source.c_str());
+    long result = 1;
+    if (getHome(oldpath) == backend->get_node_name()) {
+        result = newpath.empty() ? _leaveHere(-1, oldpath) : _renameHere(-1, oldpath, newpath);
+    }
+    _send(CAPIO_SERVER_REQUEST_RENAME_REPLY,
+          rename_fields(std::to_string(tid) + " " + std::to_string(result) + " ", oldpath),
+          oldpath.native() + newpath.native(), source);
+}
+
+void HomeNodeService::completeRename(const int tid, const long result,
+                                     const std::filesystem::path &oldpath,
+                                     const std::filesystem::path &newpath) {
+    START_LOG(gettid(), "call(tid=%d, result=%ld, oldpath=%s, newpath=%s)", tid, result,
+              oldpath.c_str(), newpath.c_str());
+    if (result == 0 && !newpath.empty()) {
+        client_manager->renameProducedFiles(oldpath, newpath);
+        // Descriptors open here on the old name follow the file
+        if (storage_manager->tryGet(oldpath) && !storage_manager->tryGet(newpath)) {
+            storage_manager->rename(oldpath, newpath);
+        }
+    }
+    client_manager->replyToClient(tid, result);
+}
+
+void HomeNodeService::announced(const std::filesystem::path &path, const std::string &source) {
+    START_LOG(gettid(), "call(path=%s, source=%s)", path.c_str(), source.c_str());
+    const auto c_file = storage_manager->tryGet(path);
+    if (!c_file || c_file->get().isDirectory() || getHome(path) != backend->get_node_name()) {
+        learn(path, source);
+        return;
+    }
+    // Both servers created the file before hearing from each other: only one keeps it, and gets
+    // what the other one wrote
+    if (settleConflict(path, source)) {
+        storage_manager->removeFromDirectory(path);
+        const auto sectors = c_file->get().getSectors();
+        forwardData(path, c_file->get(), 0, 0);
+        for (const auto &[start, end] : sectors) {
+            forwardData(path, c_file->get(), start, end);
+        }
+        if (c_file->get().isCommitted()) {
+            forwardCommit(path);
+        }
+    }
+}
+
+void HomeNodeService::removed(const std::filesystem::path &path, const std::string &source) {
+    START_LOG(gettid(), "call(path=%s, source=%s)", path.c_str(), source.c_str());
+    if (!forget(path, source)) {
+        return;
+    }
+    // Drop what this server kept of the file, such as data read from it, so that a new file of the
+    // same name does not find it. A file still open here keeps it, as an unlinked file does.
+    if (const auto c_file = storage_manager->tryGet(path);
+        c_file && !c_file->get().isDirectory() && c_file->get().deletable()) {
+        storage_manager->remove(path);
+        storage_manager->removeFromDirectory(path);
+    }
 }

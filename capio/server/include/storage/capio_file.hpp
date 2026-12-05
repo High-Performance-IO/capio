@@ -216,6 +216,13 @@ class CapioFile {
     void registerFirstWrite();
 
     /**
+     * @brief Mark the first write, if it has not happened yet, in one step: among the threads that
+     * write a file at the same time, only one gets true.
+     * @return true if the caller made the first write
+     */
+    [[nodiscard]] bool claimFirstWrite();
+
+    /**
      * @brief Increases the count of files contained in this directory.
      * @param count the number to increase the internal counter
      */
@@ -226,6 +233,9 @@ class CapioFile {
      * @return true if the directory listed it.
      */
     bool removeDirectoryEntry(const std::string &name);
+
+    /** @return true if this directory lists an entry called @p name. */
+    [[nodiscard]] bool hasDirectoryEntry(const std::string &name) const;
 
     /** @return Pointer to the raw memory buffer. */
     char *getBuffer() const;
