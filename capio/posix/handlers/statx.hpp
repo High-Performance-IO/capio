@@ -35,14 +35,14 @@ inline void fill_statxbuf(struct statx *statxbuf, off_t file_size, bool is_dir, 
     statxbuf->stx_mtime           = time;
 }
 
-inline int capio_statx(int dirfd, const std::string_view &pathname, int flags, int mask,
-                       struct statx *statxbuf, long tid) {
+inline CPResult_t capio_statx(int dirfd, const std::string_view &pathname, int flags, int mask,
+                              struct statx *statxbuf, long tid) {
     START_LOG(tid, "call(dirfd=%d, pathname=%s, flags=%d, mask=%d, statxbuf=0x%08x)", dirfd,
               pathname.data(), flags, mask, statxbuf);
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
-        return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        return CAPIO_TO_KERNEL;
     }
 
     std::filesystem::path path(pathname);
@@ -55,8 +55,8 @@ inline int capio_statx(int dirfd, const std::string_view &pathname, int flags, i
             if (fd_table->contains(dirfd)) {
                 path = fd_table->path(dirfd);
             } else {
-                LOG("returning -2 due to !fd_table->contains");
-                return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+                LOG("dirfd is not a CAPIO descriptor");
+                return CAPIO_TO_KERNEL;
             }
         }
     } else {
@@ -65,27 +65,25 @@ inline int capio_statx(int dirfd, const std::string_view &pathname, int flags, i
                 LOG("dirfd is AT_FDCWD");
                 path = capio_posix_realpath(path);
                 if (path.empty()) {
-                    LOG("returning -1 due to pathname empty");
-                    errno = ENOENT;
-                    return CAPIO_POSIX_SYSCALL_ERRNO;
+                    LOG("pathname does not resolve");
+                    return -ENOENT;
                 }
             } else {
                 if (!is_directory(dirfd)) {
-                    LOG("returning -2 due to !is_directory");
-                    errno = ENOTDIR;
-                    return CAPIO_POSIX_SYSCALL_ERRNO;
+                    LOG("dirfd is not a directory");
+                    return -ENOTDIR;
                 }
                 const std::filesystem::path dir_path = get_dir_path(dirfd);
                 if (dir_path.empty()) {
-                    LOG("returning -2 due to dir path empty");
-                    return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+                    LOG("the path of dirfd is not known");
+                    return CAPIO_TO_KERNEL;
                 }
                 path = (dir_path / path).lexically_normal();
             }
         }
         if (!is_capio_path(path)) {
-            LOG("returning -2 due to not being a capio path");
-            return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+            LOG("not a CAPIO path");
+            return CAPIO_TO_KERNEL;
         }
     }
 
@@ -93,23 +91,22 @@ inline int capio_statx(int dirfd, const std::string_view &pathname, int flags, i
         write_cache->flush();
         auto [file_size, is_dir] = stat_request(path, tid);
         if (file_size == -1) {
-            errno = ENOENT;
-            return CAPIO_POSIX_SYSCALL_ERRNO;
+            return -ENOENT;
         }
-        if (file_size == CAPIO_POSIX_SYSCALL_REQUEST_SKIP) {
-            return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        if (file_size == CAPIO_REPLY_EXCLUDED) {
+            return CAPIO_TO_KERNEL;
         }
         fill_statxbuf(statxbuf, file_size, is_dir, std::hash<std::string>{}(path), mask);
-        return CAPIO_POSIX_SYSCALL_SUCCESS;
+        return 0;
     })
     FS_MODE({
         // The kernel runs it, once the file is there
         consent_request_cache->consent_request(path, tid, __FUNCTION__);
-        return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        return CAPIO_TO_KERNEL;
     })
 }
 
-int statx_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t statx_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     // statx(dirfd, pathname, flags, mask, statxbuf)
     const auto dirfd = static_cast<int>(arg0);
     const auto *path = reinterpret_cast<const char *>(arg1);
@@ -122,10 +119,9 @@ int statx_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long ar
     // A null path or buffer fails with EFAULT, from the kernel. With AT_EMPTY_PATH a null path is
     // the empty one (Linux 6.11): the file of dirfd.
     if ((path == nullptr && (flags & AT_EMPTY_PATH) == 0) || buf == nullptr) {
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     }
-    return posix_return_value(
-        capio_statx(dirfd, path != nullptr ? path : "", flags, mask, buf, capio_tid()), result);
+    return capio_statx(dirfd, path != nullptr ? path : "", flags, mask, buf, capio_tid());
 }
 
 #endif // SYS_statx

@@ -79,12 +79,6 @@ constexpr int THEORETICAL_SIZE_DIRENT64 = sizeof(ino64_t) + sizeof(off64_t) +
                                           sizeof(unsigned short) + sizeof(unsigned char) +
                                           sizeof(char) * NAME_MAX;
 
-// CAPIO POSIX return codes
-constexpr int CAPIO_POSIX_SYSCALL_ERRNO        = -1;
-constexpr int CAPIO_POSIX_SYSCALL_REQUEST_SKIP = -2;
-constexpr int CAPIO_POSIX_SYSCALL_SKIP         = 1;
-constexpr int CAPIO_POSIX_SYSCALL_SUCCESS      = 0;
-
 // Sector end returned when no sector holds data at the requested offset
 constexpr off64_t CAPIO_SECTOR_NOT_FOUND = -1;
 

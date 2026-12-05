@@ -15,11 +15,11 @@ inline off64_t capio_seek_target(const off64_t base, const off64_t offset) {
     return __builtin_add_overflow(base, offset, &target) ? -1 : target;
 }
 
-inline off64_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
+inline CPResult_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
     START_LOG(tid, "call(fd=%d, offset=%ld, whence=%d)", fd, offset, whence);
 
     if (!fd_table->contains(fd)) {
-        return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        return CAPIO_TO_KERNEL;
     }
 
     MEMORY_MODE({
@@ -33,8 +33,7 @@ inline off64_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
                 LOG("the new offset of file %d is %ld", fd, offset);
                 return offset;
             } else {
-                errno = EINVAL;
-                return CAPIO_POSIX_SYSCALL_ERRNO;
+                return -EINVAL;
             }
         } else if (whence == SEEK_CUR) {
             LOG("whence %d is SEEK_CUR", whence);
@@ -44,15 +43,13 @@ inline off64_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
                 LOG("the new offset of file %d is %ld", fd, new_offset);
                 return new_offset;
             } else {
-                errno = EINVAL;
-                return CAPIO_POSIX_SYSCALL_ERRNO;
+                return -EINVAL;
             }
         } else if (whence == SEEK_END) {
             LOG("whence %d is SEEK_END", whence);
             off64_t new_offset = capio_seek_target(seek_end_request(fd, tid), offset);
             if (new_offset < 0) {
-                errno = EINVAL;
-                return CAPIO_POSIX_SYSCALL_ERRNO;
+                return -EINVAL;
             }
             capio_set_fd_offset(fd, new_offset, tid);
             LOG("the new offset of file %d is %ld", fd, new_offset);
@@ -61,8 +58,7 @@ inline off64_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
             LOG("whence %d is SEEK_DATA", whence);
             const off64_t new_offset = seek_data_request(fd, offset, tid);
             if (new_offset < 0) { // no data at or after offset
-                errno = ENXIO;
-                return CAPIO_POSIX_SYSCALL_ERRNO;
+                return -ENXIO;
             }
             fd_table->setOffset(fd, new_offset);
             LOG("the new offset of file %d is %ld", fd, new_offset);
@@ -71,16 +67,14 @@ inline off64_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
             LOG("whence %d is SEEK_HOLE", whence);
             const off64_t new_offset = seek_hole_request(fd, offset, tid);
             if (new_offset < 0) { // at or past the end of the file
-                errno = ENXIO;
-                return CAPIO_POSIX_SYSCALL_ERRNO;
+                return -ENXIO;
             }
             fd_table->setOffset(fd, new_offset);
             LOG("the new offset of file %d is %ld", fd, new_offset);
             return new_offset;
         } else {
             LOG("whence %d is invalid", whence);
-            errno = EINVAL;
-            return CAPIO_POSIX_SYSCALL_ERRNO;
+            return -EINVAL;
         }
     })
     FS_MODE({
@@ -92,8 +86,7 @@ inline off64_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
                                            ? capio_seek_target(fd_table->offset(fd), offset)
                                            : -1;
             if (new_offset < 0) {
-                errno = EINVAL;
-                return CAPIO_POSIX_SYSCALL_ERRNO;
+                return -EINVAL;
             }
             fd_table->setOffset(fd, new_offset);
             return new_offset;
@@ -107,7 +100,7 @@ inline off64_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
             capio_wait_for_data_fs(fd, offset, 1, tid);
         }
         if (!looks_for_data) {
-            return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+            return CAPIO_TO_KERNEL;
         }
         long res = syscall_no_intercept(SYS_lseek, fd, offset, whence);
         if (res == -ENXIO) {
@@ -115,16 +108,16 @@ inline off64_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
             capio_wait_for_data_fs(fd, 0, CAPIO_UNTIL_COMMIT_FS, tid);
             res = syscall_no_intercept(SYS_lseek, fd, offset, whence);
         }
-        return capio_kernel_result(res);
+        return res;
     })
 }
 
-int lseek_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t lseek_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     int fd      = static_cast<int>(arg0);
     auto offset = static_cast<off64_t>(arg1);
     int whence  = static_cast<int>(arg2);
 
-    return posix_return_value(capio_lseek(fd, offset, whence, capio_tid()), result);
+    return capio_lseek(fd, offset, whence, capio_tid());
 }
 
 #endif // SYS_lseek

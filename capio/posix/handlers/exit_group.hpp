@@ -5,6 +5,7 @@
 
 #include "utils/requests.hpp"
 #include "utils/tid.hpp"
+#include "utils/types.hpp"
 
 /*
  * At an exit, the server removes the shared memory of the thread (its response and data queues).
@@ -49,15 +50,14 @@ inline void capio_exit(const long tid, const bool whole_process) {
     exit_group_request(tid);
 }
 
-int exit_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t exit_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     capio_exit(capio_tid(), false);
-    return CAPIO_POSIX_SYSCALL_SKIP;
+    return CAPIO_TO_KERNEL;
 }
 
-int exit_group_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5,
-                       long *result) {
+CPResult_t exit_group_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     capio_exit(capio_tid(), true);
-    return CAPIO_POSIX_SYSCALL_SKIP;
+    return CAPIO_TO_KERNEL;
 }
 
 #endif // SYS_exit || SYS_exit_group

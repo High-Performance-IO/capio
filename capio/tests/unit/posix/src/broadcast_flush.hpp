@@ -55,9 +55,8 @@ class ReadCacheCloseTest : public testing::Test {
 // flushed during close, so nothing survives to point at the removed descriptor.
 TEST_F(ReadCacheCloseTest, CloseFlushesPendingReadDataBeforeDeletingFd) {
     const int fd = PreparePendingReadCache(/*tid*/ 1);
-    long result  = 0;
 
-    EXPECT_NO_THROW(close_handler(fd, 0, 0, 0, 0, 0, &result));
+    EXPECT_NO_THROW(close_handler(fd, 0, 0, 0, 0, 0));
     EXPECT_FALSE(fd_table->contains(fd));
     EXPECT_FALSE(ReadCacheHasPendingData(*read_cache));
 
