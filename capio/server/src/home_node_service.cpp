@@ -1,10 +1,14 @@
+#include <atomic>
 #include <cstdio>
 #include <unistd.h>
 #include <vector>
 
 #include "calf/StlLogger.h"
+#include "client-manager/client_manager.hpp"
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
+#include "storage/manager.hpp"
+#include "utils/filesystem.hpp"
 
 namespace {
 
@@ -19,8 +23,8 @@ std::vector<std::string> other_servers() {
     return servers;
 }
 
-/// @brief A request to another server: the code, the fields, and the path last, so that the path
-/// is the rest of the request and may hold spaces
+/// @brief A request to another server: the code, the fields, and the path (or the paths) last, so
+/// that it is the rest of the request and may hold spaces
 std::string location_request(const int code, const std::string &fields,
                              const std::filesystem::path &path) {
     char code_str[16];
@@ -30,6 +34,18 @@ std::string location_request(const int code, const std::string &fields,
     // a terminator of its own, so that both read only what the string holds.
     message.push_back('\0');
     return message;
+}
+
+/// @brief The fields and paths of a rename request: "<tid> [<result>] <old size> " and both paths
+std::string rename_fields(const std::string &fields, const std::filesystem::path &oldpath) {
+    return fields + std::to_string(oldpath.native().size()) + " ";
+}
+
+/// @brief A key no virtual path can name (they all start with "/"), for a file that lost its name
+/// but may still be open
+std::string nameless_file_key() {
+    static std::atomic<unsigned long> count = 0;
+    return "left:" + std::to_string(++count);
 }
 
 } // namespace
@@ -257,4 +273,179 @@ void HomeNodeService::receiveAnswer(const long query_id, const bool holds,
         }
     }
     _changed.notify_all();
+}
+
+std::optional<std::string> HomeNodeService::_remoteHome(const std::filesystem::path &path) {
+    auto home = getHome(path);
+    if (!home && !storage_manager->tryGet(path)) {
+        home = lookup(path);
+    }
+    if (home && *home != backend->get_node_name()) {
+        return home;
+    }
+    return {};
+}
+
+long HomeNodeService::_unlinkHere(const std::filesystem::path &path) {
+    const auto c_file = storage_manager->tryGet(path);
+    if (!c_file) {
+        return -1;
+    }
+    if (c_file->get().deletable()) {
+        storage_manager->remove(path);
+        storage_manager->removeFromDirectory(path);
+        remove(path);
+    }
+    return 0;
+}
+
+void HomeNodeService::_dropReplaced(const std::filesystem::path &path) {
+    const auto home = getHome(path);
+    if (home && *home != backend->get_node_name()) {
+        _send(CAPIO_SERVER_REQUEST_UNLINK, "-1 ", path, *home);
+        forget(path, *home);
+    } else if (home) {
+        remove(path);
+    }
+    if (const auto c_file = storage_manager->tryGet(path)) {
+        if (c_file->get().deletable()) {
+            storage_manager->remove(path);
+        } else {
+            storage_manager->rename(path, nameless_file_key());
+        }
+    }
+    storage_manager->removeFromDirectory(path);
+}
+
+long HomeNodeService::_renameHere(const int tid, const std::filesystem::path &oldpath,
+                                  const std::filesystem::path &newpath) {
+    if (!storage_manager->tryGet(oldpath)) {
+        return 1;
+    }
+    if (oldpath == newpath) {
+        return 0; // it must not be dropped as the file it replaces
+    }
+    _dropReplaced(newpath);
+    storage_manager->rename(oldpath, newpath);
+    // The files produced under the old name are committed under the new one
+    if (tid < 0) {
+        client_manager->renameProducedFiles(oldpath, newpath);
+    } else if (const auto &produced = client_manager->getProducedFiles(tid);
+               produced.find(oldpath) != produced.end()) {
+        client_manager->removeProducedFile(tid, oldpath);
+        client_manager->registerProducedFile(tid, newpath);
+    }
+    storage_manager->removeFromDirectory(oldpath);
+    if (storage_manager->tryGet(get_parent_dir_path(newpath))) {
+        storage_manager->updateDirectory(tid, newpath);
+    }
+    rename(oldpath, newpath);
+    return 0;
+}
+
+long HomeNodeService::_leaveHere(const int tid, const std::filesystem::path &oldpath) {
+    if (!storage_manager->tryGet(oldpath)) {
+        return 1;
+    }
+    storage_manager->rename(oldpath, nameless_file_key());
+    if (tid < 0) {
+        client_manager->forgetProducedFiles(oldpath);
+    } else {
+        client_manager->removeProducedFile(tid, oldpath);
+    }
+    storage_manager->removeFromDirectory(oldpath);
+    remove(oldpath);
+    return 0;
+}
+
+void HomeNodeService::unlinkFile(const int tid, const std::filesystem::path &path) {
+    START_LOG(gettid(), "call(tid=%d, path=%s)", tid, path.c_str());
+    if (const auto home = _remoteHome(path)) {
+        _send(CAPIO_SERVER_REQUEST_UNLINK, std::to_string(tid) + " ", path, *home);
+        return;
+    }
+    client_manager->replyToClient(tid, _unlinkHere(path));
+}
+
+void HomeNodeService::renameFile(const int tid, const std::filesystem::path &oldpath,
+                                 const std::filesystem::path &newpath) {
+    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, oldpath.c_str(),
+              newpath.c_str());
+    if (const auto home = _remoteHome(oldpath)) {
+        _send(CAPIO_SERVER_REQUEST_RENAME, rename_fields(std::to_string(tid) + " ", oldpath),
+              oldpath.native() + newpath.native(), *home);
+        return;
+    }
+    client_manager->replyToClient(tid, newpath.empty() ? _leaveHere(tid, oldpath)
+                                                       : _renameHere(tid, oldpath, newpath));
+}
+
+void HomeNodeService::serveUnlink(const int tid, const std::filesystem::path &path,
+                                  const std::string &source) {
+    START_LOG(gettid(), "call(tid=%d, path=%s, source=%s)", tid, path.c_str(), source.c_str());
+    const bool is_home = getHome(path) == backend->get_node_name();
+    if (tid < 0) {
+        if (is_home) {
+            _dropReplaced(path);
+        }
+        return;
+    }
+    const long result = is_home ? _unlinkHere(path) : -1;
+    _send(CAPIO_SERVER_REQUEST_UNLINK_REPLY,
+          std::to_string(tid) + " " + std::to_string(result) + " ", path, source);
+}
+
+void HomeNodeService::serveRename(const int tid, const std::filesystem::path &oldpath,
+                                  const std::filesystem::path &newpath, const std::string &source) {
+    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s, source=%s)", tid, oldpath.c_str(),
+              newpath.c_str(), source.c_str());
+    long result = 1;
+    if (getHome(oldpath) == backend->get_node_name()) {
+        result = newpath.empty() ? _leaveHere(-1, oldpath) : _renameHere(-1, oldpath, newpath);
+    }
+    _send(CAPIO_SERVER_REQUEST_RENAME_REPLY,
+          rename_fields(std::to_string(tid) + " " + std::to_string(result) + " ", oldpath),
+          oldpath.native() + newpath.native(), source);
+}
+
+void HomeNodeService::completeRename(const int tid, const long result,
+                                     const std::filesystem::path &oldpath,
+                                     const std::filesystem::path &newpath) {
+    START_LOG(gettid(), "call(tid=%d, result=%ld, oldpath=%s, newpath=%s)", tid, result,
+              oldpath.c_str(), newpath.c_str());
+    if (result == 0 && !newpath.empty()) {
+        client_manager->renameProducedFiles(oldpath, newpath);
+        // Descriptors open here on the old name follow the file
+        if (storage_manager->tryGet(oldpath) && !storage_manager->tryGet(newpath)) {
+            storage_manager->rename(oldpath, newpath);
+        }
+    }
+    client_manager->replyToClient(tid, result);
+}
+
+void HomeNodeService::announced(const std::filesystem::path &path, const std::string &source) {
+    START_LOG(gettid(), "call(path=%s, source=%s)", path.c_str(), source.c_str());
+    const auto c_file = storage_manager->tryGet(path);
+    if (c_file && !c_file->get().isDirectory() && getHome(path) == backend->get_node_name()) {
+        // Both servers created the file before hearing from each other: only one keeps it
+        if (settleConflict(path, source)) {
+            storage_manager->removeFromDirectory(path);
+        }
+        return;
+    }
+    learn(path, source);
+}
+
+void HomeNodeService::removed(const std::filesystem::path &path, const std::string &source) {
+    START_LOG(gettid(), "call(path=%s, source=%s)", path.c_str(), source.c_str());
+    if (!forget(path, source)) {
+        return;
+    }
+    // Drop what this server kept of the file, such as data read from it, so that a new file of the
+    // same name does not find it. A file still open here keeps it, as an unlinked file does.
+    if (const auto c_file = storage_manager->tryGet(path);
+        c_file && !c_file->get().isDirectory() && c_file->get().deletable()) {
+        storage_manager->remove(path);
+        storage_manager->removeFromDirectory(path);
+    }
 }

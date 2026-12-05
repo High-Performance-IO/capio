@@ -31,6 +31,11 @@
  *   that it holds the file; every other server answers that it does not, so a lookup of a file
  *   that no server holds ends as soon as every server has answered, without a timeout.
  * - A server that waits for a file to be created (waitForHome()) is woken by the announcement.
+ * - Only the home of a file unlinks or renames it. unlinkFile() and renameFile() do it here if
+ *   this server is the home, and otherwise send the request to the home (serveUnlink() and
+ *   serveRename() on that side), whose reply answers the client.
+ *
+ * Thread id -1 stands for no client of this server: the operation was asked by another one.
  *
  * Only running servers are asked. A file whose producer and server ended before its readers
  * started is assumed to have been written to the file system, where the readers find it.
@@ -83,6 +88,27 @@ class HomeNodeService {
      */
     static void _send(int code, const std::string &fields, const std::filesystem::path &path,
                       const std::string &target);
+
+    /// @brief The server that has to unlink or rename @p path, if it is not this one. May ask
+    /// every other server
+    std::optional<std::string> _remoteHome(const std::filesystem::path &path);
+
+    /// @brief Unlink a file this server holds, unless it is still open. Returns the reply to the
+    /// client: 0, or -1 if this server does not have the file
+    long _unlinkHere(const std::filesystem::path &path);
+
+    /// @brief Rename a file this server holds. Returns the reply to the client: 0, or 1 if this
+    /// server does not have the file
+    long _renameHere(int tid, const std::filesystem::path &oldpath,
+                     const std::filesystem::path &newpath);
+
+    /// @brief A file this server holds leaves CAPIO_DIR: its name goes, the file stays for the
+    /// descriptors open on it. Returns as _renameHere()
+    long _leaveHere(int tid, const std::filesystem::path &oldpath);
+
+    /// @brief Remove the file a rename replaces, wherever it is. Its name is free afterwards, and
+    /// the servers that kept data of it drop it
+    void _dropReplaced(const std::filesystem::path &path);
 
   public:
     /**
@@ -179,6 +205,70 @@ class HomeNodeService {
      * @return true if the path was recorded as held by @p home
      */
     bool forget(const std::filesystem::path &path, const std::string &home);
+
+    /**
+     * @brief Unlink a file for a client: on this server if it is the home, replying at once, and
+     * otherwise on the home, whose reply answers the client. Never call it from the remote
+     * listener thread.
+     * @param tid the client
+     * @param path the file
+     */
+    void unlinkFile(int tid, const std::filesystem::path &path);
+
+    /**
+     * @brief Rename a file for a client, as unlinkFile() unlinks it.
+     * @param tid the client
+     * @param oldpath the file
+     * @param newpath its new path, or empty if it leaves CAPIO_DIR
+     */
+    void renameFile(int tid, const std::filesystem::path &oldpath,
+                    const std::filesystem::path &newpath);
+
+    /**
+     * @brief Another server asks this one, as the home, to unlink a file.
+     * @param tid the client of @p source to answer, or -1 if @p source renamed another file onto
+     * this name and expects no reply
+     * @param path the file
+     * @param source the server that asked
+     */
+    void serveUnlink(int tid, const std::filesystem::path &path, const std::string &source);
+
+    /**
+     * @brief Another server asks this one, as the home, to rename a file.
+     * @param tid the client of @p source to answer
+     * @param oldpath the file
+     * @param newpath its new path, or empty if it leaves CAPIO_DIR
+     * @param source the server that asked
+     */
+    void serveRename(int tid, const std::filesystem::path &oldpath,
+                     const std::filesystem::path &newpath, const std::string &source);
+
+    /**
+     * @brief The home answered a rename this server asked for: let the descriptors open here
+     * follow the file, and answer the client.
+     * @param tid the client
+     * @param result the home's reply, 0 if it renamed the file
+     * @param oldpath the file's path before the rename
+     * @param newpath the file's path after it, empty if it left CAPIO_DIR
+     */
+    static void completeRename(int tid, long result, const std::filesystem::path &oldpath,
+                               const std::filesystem::path &newpath);
+
+    /**
+     * @brief Another server announced that it holds a file: learn() it, or, if this server created
+     * the same file, settleConflict().
+     * @param path the file
+     * @param source the server that announced it
+     */
+    void announced(const std::filesystem::path &path, const std::string &source);
+
+    /**
+     * @brief Another server removed a file it was home of: forget() it, and drop what this server
+     * kept of it, unless it is still open here.
+     * @param path the file
+     * @param source the server that removed it
+     */
+    void removed(const std::filesystem::path &path, const std::string &source);
 
     /**
      * @brief Answer another server's lookup: whether this server is the home of a file.

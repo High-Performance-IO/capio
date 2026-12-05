@@ -6,7 +6,7 @@
 #include <unistd.h>
 
 #include "client-manager/client_manager.hpp"
-#include "remote/handlers/namespace.hpp"
+#include "remote/home_node_service.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -17,21 +17,12 @@ void handle_rename(int tid, const std::filesystem::path &oldpath,
                    const std::filesystem::path &newpath) {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, oldpath.c_str(),
               newpath.c_str());
-
-    if (const auto home = remote_home(oldpath)) {
-        request_remote_rename(tid, oldpath, newpath, *home); // its reply answers the client
-        return;
-    }
-    client_manager->replyToClient(tid, rename_local_file(tid, oldpath, newpath));
+    home_node_service->renameFile(tid, oldpath, newpath);
 }
 
 void handle_leave(int tid, const std::filesystem::path &oldpath) {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s)", tid, oldpath.c_str());
-    if (const auto home = remote_home(oldpath)) {
-        request_remote_rename(tid, oldpath, {}, *home);
-        return;
-    }
-    client_manager->replyToClient(tid, leave_local_file(tid, oldpath));
+    home_node_service->renameFile(tid, oldpath, {});
 }
 
 void rename_handler(const char *const str) {

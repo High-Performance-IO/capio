@@ -9,7 +9,6 @@
 #include "remote/backend/include.hpp"
 #include "remote/handlers/copy_file_range.hpp"
 #include "remote/handlers/location.hpp"
-#include "remote/handlers/namespace.hpp"
 #include "remote/handlers/read.hpp"
 #include "remote/handlers/stat.hpp"
 #include "utils/runtime_configuration.hpp"

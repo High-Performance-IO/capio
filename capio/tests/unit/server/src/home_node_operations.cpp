@@ -7,7 +7,6 @@
 
 #include "common/dirent.hpp"
 #include "remote/handlers/location.hpp"
-#include "remote/handlers/namespace.hpp"
 #include "remote/home_node_service.hpp"
 #include "storage/manager.hpp"
 #include "test_backend.hpp"
@@ -36,7 +35,7 @@ class PeersRecordingBackend : public RecordingBackend {
  * Unlink and rename of files held by another server, and files with more than one producer. There
  * is one server here: the others are the recording backend.
  */
-class RemoteNamespaceTest : public testing::Test {
+class HomeNodeOperationsTest : public testing::Test {
   protected:
     static constexpr pid_t TID = 6262;
     static constexpr int FD    = 11;
@@ -50,7 +49,7 @@ class RemoteNamespaceTest : public testing::Test {
 
     void SetUp() override {
         static int run = 0;
-        dir            = "/namespace " + std::to_string(run++);
+        dir            = "/home operations " + std::to_string(run++);
         path           = dir + "/file";
         other          = dir + "/other";
         had_root       = storage_manager->tryGet("/").has_value();
@@ -113,7 +112,7 @@ class RemoteNamespaceTest : public testing::Test {
     std::string tid() const { return std::to_string(TID); }
 };
 
-TEST_F(RemoteNamespaceTest, AnUnlinkOfARemoteFileIsSentToItsHome) {
+TEST_F(HomeNodeOperationsTest, AnUnlinkOfARemoteFileIsSentToItsHome) {
     home_node_service->learn(path, LATER);
     unlink_handler((tid() + " " + path).c_str());
 
@@ -127,7 +126,7 @@ TEST_F(RemoteNamespaceTest, AnUnlinkOfARemoteFileIsSentToItsHome) {
     EXPECT_EQ(client.reply(), 0);
 }
 
-TEST_F(RemoteNamespaceTest, TheHomeUnlinksTheFileAndAnswers) {
+TEST_F(HomeNodeOperationsTest, TheHomeUnlinksTheFileAndAnswers) {
     produce(path, "data");
     ASSERT_EQ(entries("file"), 1);
 
@@ -143,14 +142,14 @@ TEST_F(RemoteNamespaceTest, TheHomeUnlinksTheFileAndAnswers) {
     EXPECT_EQ(reply->second, LATER);
 }
 
-TEST_F(RemoteNamespaceTest, AServerThatIsNotTheHomeRefusesToUnlink) {
+TEST_F(HomeNodeOperationsTest, AServerThatIsNotTheHomeRefusesToUnlink) {
     remote_unlink_handler(from(LATER, "0010 77 " + path));
     const auto reply = sent("0011 ");
     ASSERT_TRUE(reply.has_value());
     EXPECT_EQ(reply->first, "0011 77 -1 " + path);
 }
 
-TEST_F(RemoteNamespaceTest, ARenameOfARemoteFileIsSentToItsHome) {
+TEST_F(HomeNodeOperationsTest, ARenameOfARemoteFileIsSentToItsHome) {
     home_node_service->learn(path, LATER);
     handle_rename(TID, path, other);
 
@@ -164,7 +163,7 @@ TEST_F(RemoteNamespaceTest, ARenameOfARemoteFileIsSentToItsHome) {
     EXPECT_EQ(client.reply(), 0);
 }
 
-TEST_F(RemoteNamespaceTest, TheHomeRenamesTheFileListsItAndAnnouncesIt) {
+TEST_F(HomeNodeOperationsTest, TheHomeRenamesTheFileListsItAndAnnouncesIt) {
     produce(path, "data");
     const std::string names = std::to_string(path.size()) + " " + path + other;
 
@@ -182,7 +181,7 @@ TEST_F(RemoteNamespaceTest, TheHomeRenamesTheFileListsItAndAnnouncesIt) {
     EXPECT_EQ(reply->first, "0013 77 0 " + names);
 }
 
-TEST_F(RemoteNamespaceTest, ARenameOntoAFileReplacesIt) {
+TEST_F(HomeNodeOperationsTest, ARenameOntoAFileReplacesIt) {
     produce(path, "new");
     produce(other, "replaced data");
 
@@ -194,7 +193,7 @@ TEST_F(RemoteNamespaceTest, ARenameOntoAFileReplacesIt) {
     EXPECT_EQ(entries("other"), 1);
 }
 
-TEST_F(RemoteNamespaceTest, ARenameOntoARemoteFileUnlinksItThere) {
+TEST_F(HomeNodeOperationsTest, ARenameOntoARemoteFileUnlinksItThere) {
     produce(path, "new");
     home_node_service->learn(other, LATER);
 
@@ -208,7 +207,7 @@ TEST_F(RemoteNamespaceTest, ARenameOntoARemoteFileUnlinksItThere) {
     EXPECT_EQ(request->second, LATER);
 }
 
-TEST_F(RemoteNamespaceTest, ARemovalByTheHomeDropsWhatThisServerKeptOfTheFile) {
+TEST_F(HomeNodeOperationsTest, ARemovalByTheHomeDropsWhatThisServerKeptOfTheFile) {
     home_node_service->learn(path, LATER);
     storage_manager->addFile(path, 0);
 
@@ -217,14 +216,14 @@ TEST_F(RemoteNamespaceTest, ARemovalByTheHomeDropsWhatThisServerKeptOfTheFile) {
     EXPECT_FALSE(storage_manager->tryGet(path).has_value());
 }
 
-TEST_F(RemoteNamespaceTest, SeveralProducersOfAFileListItOnce) {
+TEST_F(HomeNodeOperationsTest, SeveralProducersOfAFileListItOnce) {
     CapioFile &c_file = produce(path, "data");
     register_written_data(TID, path, c_file, 4, 4);
     storage_manager->updateDirectory(TID, path);
     EXPECT_EQ(entries("file"), 1);
 }
 
-TEST_F(RemoteNamespaceTest, AProducerOnAnotherServerThanTheHomeDoesNotTakeTheFile) {
+TEST_F(HomeNodeOperationsTest, AProducerOnAnotherServerThanTheHomeDoesNotTakeTheFile) {
     home_node_service->learn(path, LATER);
 
     produce(path, "data");
@@ -234,7 +233,7 @@ TEST_F(RemoteNamespaceTest, AProducerOnAnotherServerThanTheHomeDoesNotTakeTheFil
     EXPECT_FALSE(sent("0006 " + path).has_value());
 }
 
-TEST_F(RemoteNamespaceTest, OfTwoServersThatCreatedAFileTheFirstByNameKeepsIt) {
+TEST_F(HomeNodeOperationsTest, OfTwoServersThatCreatedAFileTheFirstByNameKeepsIt) {
     produce(path, "data");
 
     remote_location_announce_handler(from(LATER, "0006 " + path));
