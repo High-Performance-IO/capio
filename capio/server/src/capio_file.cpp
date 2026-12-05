@@ -211,8 +211,9 @@ void CapioFile::insertSector(off64_t new_start, off64_t new_end) {
             }
         }
 
-        // First sector whose start > new_end (adjacent sectors included via +1)
-        const auto it_end = _sectors.upper_bound({new_end + 1, LLONG_MIN});
+        // First sector whose start > new_end. Sectors do not include their end, so one that starts
+        // at new_end is adjacent, and merged; the comparator only looks at the start
+        const auto it_end = _sectors.upper_bound({new_end, LLONG_MIN});
 
         // Absorb the right edge of the last overlapping sector if needed
         if (it_end != _sectors.begin()) {
