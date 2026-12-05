@@ -8,114 +8,20 @@ on:
       - master
 concurrency:
   group: build-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A run of master is left to finish: it may be publishing a release
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+# The stages run one after the other, and a failure stops the ones that follow:
+#   1. unit-tests, docker-check, multinode-tests
+#   2. coverage
+#   3. format-check, codespell-check
+#   4. doxygen, sanitizers, memory-allocator-benchmark
+#   5. release (pushes to master only)
 jobs:
-  codespell-check:
-    name: "Check codespell conformance"
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: "Run codespell"
-        uses: codespell-project/actions-codespell@v2
-  docker-check:
-    name: "Check Docker image"
-    runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        cmake-build-type:
-          - "Debug"
-          - "Release"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-      - name: "Build Docker image"
-        uses: docker/build-push-action@v7
-        with:
-          build-args: |
-            CAPIO_BUILD_TESTS=ON
-            CAPIO_LOG=${{ matrix.cmake-build-type == 'Debug' && 'ON' || 'OFF' }}
-            CMAKE_BUILD_TYPE=${{ matrix.cmake-build-type }}
-          load: true
-          tags: alphaunito/capio:latest
-      - name: "Run unit tests with Docker"
-        run: |
-          echo "Run CAPIO POSIX Unit tests"
-          docker run --rm                         \
-              --env CAPIO_DIR=/tmp                \
-              --env CAPIO_LOG_LEVEL=-1            \
-              --name capio-docker                 \
-              alphaunito/capio:latest             \
-            capio_posix_unit_tests                \
-              --gtest_break_on_failure            \
-              --gtest_print_time=1
-          
-          echo "Run CAPIO server Unit tests"
-          docker run --rm                         \
-              --env CAPIO_DIR=/tmp                \
-              --env CAPIO_LOG_LEVEL=-1            \
-              --name capio-docker                 \
-              alphaunito/capio:latest             \
-            capio_server_unit_tests               \
-              --gtest_break_on_failure            \
-              --gtest_print_time=1
-          
-          echo "Run CAPIO syscall Unit tests"
-          docker run --rm                         \
-              --env CAPIO_DIR=/tmp/capio          \
-              --env CAPIO_LOG_LEVEL=-1            \
-              --workdir /tmp/capio                \
-              --name capio-docker                 \
-              alphaunito/capio:latest             \
-            sh -c 'jq -n --arg pwd "$PWD" "$1" > test_config.json && \
-               { capio_server -o capiocl.config_path=test_config.json & sleep 5; } && \
-               LD_PRELOAD=libcapio_posix.so capio_syscall_unit_tests \
-                 --gtest_break_on_failure \
-                 --gtest_print_time=1' sh \
-              '{name: "CAPIO", IO_Graph: [], exclude: ["/aNonExistingFile", "/"]}'
-
-          echo "Run CAPIO syscall Unit tests, FS variant"
-          docker run --rm                         \
-              --env CAPIO_DIR=/tmp/capio          \
-              --env CAPIO_LOG_LEVEL=-1            \
-              --workdir /tmp/capio                \
-              --name capio-docker                 \
-              alphaunito/capio:latest             \
-            sh -c 'jq -n --arg pwd "$PWD" "$1" > test_config.json && \
-               { capio_server -o capiocl.config_path=test_config.json & sleep 5; } && \
-               LD_PRELOAD=libcapio_posix_fs.so capio_syscall_unit_tests \
-                 --gtest_filter="-*tat*OnDirectory*:*FcntlLease*:*FcntlSeals*:*FromAPosixFileIntoACapioFile:*FromACapioFileIntoAPosixFile:*SpliceFromACapioFile*:*SpliceIntoACapioFile*:*SendfileFromACapioFile*:*TestChmodAndChownByPath*" \
-                 --gtest_break_on_failure \
-                 --gtest_print_time=1' sh \
-              '{name: "CAPIO", IO_Graph: [], exclude: ["/aNonExistingFile", "/"]}'
-
-          echo "Run CAPIO FS streaming tests"
-          docker run --rm                         \
-              --env CAPIO_LOG_LEVEL=-1            \
-              --name capio-docker                 \
-              alphaunito/capio:latest             \
-            capio_fs_streaming_tests              \
-              --gtest_print_time=1
-          
-  format-check:
-    name: "Check ${{ matrix.path }} clang-format conformance"
-    runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        path:
-          - "capio/common"
-          - "capio/posix"
-          - "capio/server"
-          - "capio/tests"
-    steps:
-      - uses: actions/checkout@v7
-      # The same release CLion's bundled clang-format agrees with, so code formatted in the IDE passes.
-      - name: "Install clang-format"
-        run: pipx install clang-format==23.1.5
-      - name: "Run clang-format style check"
-        run: |
-          find "${{ matrix.path }}" -type f \( -name '*.h' -o -name '*.c' -o -name '*.hpp' -o -name '*.cpp' \) -print0 |
-            xargs -0 clang-format --dry-run --Werror
+  # ----------------------------------------------------------------------------
+  # Stage 1: build and test
+  # ----------------------------------------------------------------------------
   unit-tests:
     name: "Build ${{ matrix.build_type }} with ${{ matrix.compiler }} on ${{ matrix.os }}"
     runs-on: ${{ matrix.os }}
@@ -317,8 +223,221 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  docker-check:
+    name: "Check Docker image"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        # The architectures the release publishes an image for
+        os:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+        cmake-build-type:
+          - "Debug"
+          - "Release"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: "Build Docker image"
+        uses: docker/build-push-action@v7
+        with:
+          build-args: |
+            CAPIO_BUILD_TESTS=ON
+            CAPIO_LOG=${{ matrix.cmake-build-type == 'Debug' && 'ON' || 'OFF' }}
+            CMAKE_BUILD_TYPE=${{ matrix.cmake-build-type }}
+          load: true
+          tags: alphaunito/capio:latest
+      - name: "Run unit tests with Docker"
+        run: |
+          echo "Run CAPIO POSIX Unit tests"
+          docker run --rm                         \
+              --env CAPIO_DIR=/tmp                \
+              --env CAPIO_LOG_LEVEL=-1            \
+              --name capio-docker                 \
+              alphaunito/capio:latest             \
+            capio_posix_unit_tests                \
+              --gtest_break_on_failure            \
+              --gtest_print_time=1
+
+          echo "Run CAPIO server Unit tests"
+          docker run --rm                         \
+              --env CAPIO_DIR=/tmp                \
+              --env CAPIO_LOG_LEVEL=-1            \
+              --name capio-docker                 \
+              alphaunito/capio:latest             \
+            capio_server_unit_tests               \
+              --gtest_break_on_failure            \
+              --gtest_print_time=1
+
+          echo "Run CAPIO syscall Unit tests"
+          docker run --rm                         \
+              --env CAPIO_DIR=/tmp/capio          \
+              --env CAPIO_LOG_LEVEL=-1            \
+              --workdir /tmp/capio                \
+              --name capio-docker                 \
+              alphaunito/capio:latest             \
+            sh -c 'jq -n --arg pwd "$PWD" "$1" > test_config.json && \
+               { capio_server -o capiocl.config_path=test_config.json & sleep 5; } && \
+               LD_PRELOAD=libcapio_posix.so capio_syscall_unit_tests \
+                 --gtest_break_on_failure \
+                 --gtest_print_time=1' sh \
+              '{name: "CAPIO", IO_Graph: [], exclude: ["/aNonExistingFile", "/"]}'
+
+          echo "Run CAPIO syscall Unit tests, FS variant"
+          docker run --rm                         \
+              --env CAPIO_DIR=/tmp/capio          \
+              --env CAPIO_LOG_LEVEL=-1            \
+              --workdir /tmp/capio                \
+              --name capio-docker                 \
+              alphaunito/capio:latest             \
+            sh -c 'jq -n --arg pwd "$PWD" "$1" > test_config.json && \
+               { capio_server -o capiocl.config_path=test_config.json & sleep 5; } && \
+               LD_PRELOAD=libcapio_posix_fs.so capio_syscall_unit_tests \
+                 --gtest_filter="-*tat*OnDirectory*:*FcntlLease*:*FcntlSeals*:*FromAPosixFileIntoACapioFile:*FromACapioFileIntoAPosixFile:*SpliceFromACapioFile*:*SpliceIntoACapioFile*:*SendfileFromACapioFile*:*TestChmodAndChownByPath*" \
+                 --gtest_break_on_failure \
+                 --gtest_print_time=1' sh \
+              '{name: "CAPIO", IO_Graph: [], exclude: ["/aNonExistingFile", "/"]}'
+
+          echo "Run CAPIO FS streaming tests"
+          docker run --rm                         \
+              --env CAPIO_LOG_LEVEL=-1            \
+              --name capio-docker                 \
+              alphaunito/capio:latest             \
+            capio_fs_streaming_tests              \
+              --gtest_print_time=1
+
+  multinode-tests:
+    name: "Backend multinode test with MTCL"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: "Build test image"
+        run: |
+          docker build \
+            --build-arg CAPIO_BUILD_TESTS=ON \
+            --build-arg CMAKE_BUILD_TYPE=Debug \
+            --build-arg ENABLE_COVERAGE=ON \
+            --target coverage \
+            --tag alphaunito/capio:multinode .
+      - name: "Run MTCL multinode test"
+        working-directory: capio/tests/integration
+        run: |
+          trap 'docker compose down -v' EXIT
+          status=0
+          docker compose up --abort-on-container-failure || status=$?
+          mkdir -p coverage
+          copy_status=0
+          for node in split map merge; do
+            docker compose cp "${node}:/coverage/${node}.xml" "coverage/${node}.xml" || copy_status=1
+          done
+          test -s coverage/split.xml || copy_status=1
+          test -s coverage/map.xml || copy_status=1
+          test -s coverage/merge.xml || copy_status=1
+          [ "$status" -eq 0 ] || exit "$status"
+          exit "$copy_status"
+      - name: "Upload multinode coverage report"
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: multinode-tests
+          path: capio/tests/integration/coverage/*.xml
+          retention-days: 1
+          if-no-files-found: error
+
+  # ----------------------------------------------------------------------------
+  # Stage 2: coverage
+  # ----------------------------------------------------------------------------
+  coverage:
+    name: "Upload coverage to Codecov"
+    needs: [ unit-tests, docker-check, multinode-tests ]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # The reports of the Debug builds of unit-tests, and of multinode-tests
+      - name: "Download coverage reports"
+        uses: actions/download-artifact@v8
+        with:
+          pattern: "*-tests"
+          path: coverage-reports
+      - name: "Upload coverage to Codecov"
+        uses: codecov/codecov-action@v7
+        with:
+          directory: coverage-reports
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  # ----------------------------------------------------------------------------
+  # Stage 3: conformance
+  # ----------------------------------------------------------------------------
+  format-check:
+    name: "Check clang-format conformance"
+    needs: coverage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # The same release CLion's bundled clang-format agrees with, so code formatted in the IDE passes.
+      - name: "Install clang-format"
+        run: pipx install clang-format==23.1.5
+      - name: "Run clang-format style check"
+        run: |
+          find capio -type f \( -name '*.h' -o -name '*.c' -o -name '*.hpp' -o -name '*.cpp' \) -print0 |
+            xargs -0 clang-format --dry-run --Werror
+
+  codespell-check:
+    name: "Check codespell conformance"
+    needs: coverage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: "Run codespell"
+        uses: codespell-project/actions-codespell@v2
+
+  # ----------------------------------------------------------------------------
+  # Stage 4: further checks
+  # ----------------------------------------------------------------------------
+  doxygen:
+    name: "Build Doxygen documentation"
+    needs: [ format-check, codespell-check ]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: "Fetch the theme"
+        uses: actions/checkout@v7
+        with:
+          repository: jothepro/doxygen-awesome-css
+          ref: v2.5.0
+          path: doxy/theme
+      - name: "Install Doxygen"
+        uses: nick-fields/retry@v4
+        with:
+          command: |
+            sudo apt-get update
+            sudo apt-get install -y doxygen
+          max_attempts: 3
+          retry_wait_seconds: 10
+          timeout_minutes: 10
+      # Any warning fails the check, after all of them are printed: a reference that does not
+      # resolve, or a comment that does not match the code it documents
+      - name: "Build the documentation"
+        working-directory: doxy
+        run: |
+          VERSION=$(grep "        VERSION" ../CMakeLists.txt | awk '{print $2}')
+          SUFFIX=$(sed -n 's/^set(CAPIO_VERSION_SUFFIX "\(.*\)")$/\1/p' ../CMakeLists.txt)
+          export CAPIO_VERSION="${VERSION}${SUFFIX}"
+          (cat Doxyfile; echo "WARN_AS_ERROR=FAIL_ON_WARNINGS") | doxygen -
+          test -s html/index.html
+      - name: "Upload the documentation"
+        uses: actions/upload-artifact@v7
+        with:
+          name: documentation
+          path: doxy/html
+          retention-days: 7
+          if-no-files-found: error
+
   sanitizers:
     name: "Sanitizers (${{ matrix.sanitizers }})"
+    needs: [ format-check, codespell-check ]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -435,6 +554,7 @@ jobs:
 
   memory-allocator-benchmark:
     name: "Benchmark memory allocator"
+    needs: [ format-check, codespell-check ]
     runs-on: ubuntu-24.04
     container:
       image: gcc:14
@@ -485,57 +605,15 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           "$BENCH" >> "$GITHUB_STEP_SUMMARY"
 
-  multinode-tests:
-    name: "Backend multinode test with MTCL"
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: "Build test image"
-        run: |
-          docker build \
-            --build-arg CAPIO_BUILD_TESTS=ON \
-            --build-arg CMAKE_BUILD_TYPE=Debug \
-            --build-arg ENABLE_COVERAGE=ON \
-            --target coverage \
-            --tag alphaunito/capio:multinode .
-      - name: "Run MTCL multinode test"
-        working-directory: capio/tests/integration
-        run: |
-          trap 'docker compose down -v' EXIT
-          status=0
-          docker compose up --abort-on-container-failure || status=$?
-          mkdir -p coverage
-          copy_status=0
-          for node in split map merge; do
-            docker compose cp "${node}:/coverage/${node}.xml" "coverage/${node}.xml" || copy_status=1
-          done
-          test -s coverage/split.xml || copy_status=1
-          test -s coverage/map.xml || copy_status=1
-          test -s coverage/merge.xml || copy_status=1
-          [ "$status" -eq 0 ] || exit "$status"
-          exit "$copy_status"
-      - name: "Upload multinode coverage report"
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: multinode-tests
-          path: capio/tests/integration/coverage/*.xml
-          retention-days: 1
-          if-no-files-found: error
-
-  upload-to-codecov:
-    name: "Codecov report upload"
-    needs: [ "unit-tests" , "multinode-tests" , "codespell-check" , "format-check" ]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: "Download artifacts"
-        uses: actions/download-artifact@v8
-        with:
-          pattern: "*-tests"
-      - name: "Upload coverage to Codecov"
-        uses: codecov/codecov-action@v7
-        with:
-          files: ./multinode-tests/split.xml,./multinode-tests/map.xml,./multinode-tests/merge.xml
-          fail_ci_if_error: true
-          token: ${{ secrets.CODECOV_TOKEN }}
+  # ----------------------------------------------------------------------------
+  # Stage 5: release
+  # ----------------------------------------------------------------------------
+  release:
+    name: "Release"
+    needs: [ doxygen, sanitizers, memory-allocator-benchmark ]
+    # Only what passed every check on master: not a pull request
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: write
+    secrets: inherit
