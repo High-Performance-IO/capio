@@ -13,7 +13,7 @@
 #include "utils/tid.hpp"
 
 /// getdents reads a CAPIO directory as read reads a file, through capio_cached_read
-inline int getdents_handler_impl(long arg0, long arg1, long arg2, long *result, bool is64bit) {
+inline CPResult_t getdents_handler_impl(long arg0, long arg1, long arg2, bool is64bit) {
     auto fd      = static_cast<int>(arg0);
     auto *buffer = reinterpret_cast<struct linux_dirent64 *>(arg1);
     auto count   = static_cast<off64_t>(arg2);
@@ -26,17 +26,17 @@ inline int getdents_handler_impl(long arg0, long arg1, long arg2, long *result, 
         // returns the entries itself: for a consumer of an on_n_files directory in no_update mode
         FS_MODE({
             if (read_request_cache->isListedByKernel(fd)) {
-                return CAPIO_POSIX_SYSCALL_SKIP;
+                return CAPIO_TO_KERNEL;
             }
         })
 
-        *result = capio_cached_read(fd, buffer, count, true, is64bit);
+        const off64_t bytes = capio_cached_read(fd, buffer, count, true, is64bit);
         FS_MODE({
-            if (*result == sizeof(linux_dirent64) &&
+            if (bytes == sizeof(linux_dirent64) &&
                 memcmp(buffer, KERNEL_LISTS_MARKER.data(), KERNEL_LISTS_MARKER.size()) == 0) {
-                fd_table->setOffset(fd, fd_table->offset(fd) - *result);
+                fd_table->setOffset(fd, fd_table->offset(fd) - bytes);
                 read_request_cache->setListedByKernel(fd);
-                return CAPIO_POSIX_SYSCALL_SKIP;
+                return CAPIO_TO_KERNEL;
             }
         })
 
@@ -58,23 +58,23 @@ inline int getdents_handler_impl(long arg0, long arg1, long arg2, long *result, 
                     d->d_reclen, d->d_off, d->d_name);
                 bpos += d->d_reclen;
             }
-        }(reinterpret_cast<char *>(buffer), *result));
+        }(reinterpret_cast<char *>(buffer), bytes));
 
-        return CAPIO_POSIX_SYSCALL_SUCCESS;
+        return bytes;
     } else {
         LOG("fd=%d, is not a capio file descriptor", fd);
     }
-    return CAPIO_POSIX_SYSCALL_SKIP;
+    return CAPIO_TO_KERNEL;
 }
 
-inline int getdents_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5,
-                            long *result) {
-    return getdents_handler_impl(arg0, arg1, arg2, result, false);
+inline CPResult_t getdents_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                   long arg5) {
+    return getdents_handler_impl(arg0, arg1, arg2, false);
 }
 
-inline int getdents64_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5,
-                              long *result) {
-    return getdents_handler_impl(arg0, arg1, arg2, result, true);
+inline CPResult_t getdents64_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                     long arg5) {
+    return getdents_handler_impl(arg0, arg1, arg2, true);
 }
 
 #endif // SYS_getdents || SYS_getdents64

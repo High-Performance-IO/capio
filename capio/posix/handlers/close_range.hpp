@@ -12,8 +12,7 @@
 #include "utils/requests.hpp"
 #include "utils/tid.hpp"
 
-int close_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5,
-                        long *result) {
+CPResult_t close_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     const auto first                  = static_cast<unsigned>(arg0);
     const auto last                   = static_cast<unsigned>(arg1);
     [[maybe_unused]] const auto flags = static_cast<unsigned>(arg2); // FS variant, and the log
@@ -26,7 +25,7 @@ int close_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4, l
         }
     }
     if (affected.empty()) { // e.g. before an exec, on descriptors of the program: not CAPIO files
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     }
     MEMORY_MODE({ throw CapioUnimplementedException("close_range"); })
     FS_MODE({
@@ -38,11 +37,10 @@ int close_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4, l
                 errors.emplace(fd, flush_capio_fd(fd));
             }
         }
-        *result = fd_table->closeRange(first, last, flags, [&errors](const int fd) {
+        return fd_table->closeRange(first, last, flags, [&errors](const int fd) {
             const auto error = errors.find(fd);
             close_request(fd, capio_tid(), error == errors.end() ? 0 : error->second);
         });
-        return CAPIO_POSIX_SYSCALL_SUCCESS;
     })
 }
 

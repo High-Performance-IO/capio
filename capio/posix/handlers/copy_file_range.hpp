@@ -307,57 +307,50 @@ inline off64_t capio_copy_file_range_through_buffer(CPCopyFileRangeEnd_t &in,
     return copied;
 }
 
-inline off64_t capio_copy_file_range(const int fd_in, loff_t *off_in, const int fd_out,
-                                     loff_t *off_out, const size_t len, const unsigned int flags,
-                                     const long tid) {
+inline CPResult_t capio_copy_file_range(const int fd_in, loff_t *off_in, const int fd_out,
+                                        loff_t *off_out, const size_t len, const unsigned int flags,
+                                        const long tid) {
     START_LOG(tid, "call(fd_in=%d, off_in=0x%08x, fd_out=%d, off_out=0x%08x, len=%ld, flags=%u)",
               fd_in, off_in, fd_out, off_out, len, flags);
 
     if (!fd_table->contains(fd_in) && !fd_table->contains(fd_out)) {
         LOG("neither fd_in nor fd_out is a capio fd. skipping");
-        return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        return CAPIO_TO_KERNEL;
     }
 
     if (flags != 0) {
         LOG("flags must be 0");
-        errno = EINVAL;
-        return CAPIO_POSIX_SYSCALL_ERRNO;
+        return -EINVAL;
     }
 
     CPCopyFileRangeEnd_t in = capio_copy_file_range_end(fd_in, off_in, tid);
     if (!in.is_open) {
-        errno = EBADF;
-        return CAPIO_POSIX_SYSCALL_ERRNO;
+        return -EBADF;
     }
 
     CPCopyFileRangeEnd_t out = capio_copy_file_range_end(fd_out, off_out, tid);
     if (!out.is_open) {
-        errno = EBADF;
-        return CAPIO_POSIX_SYSCALL_ERRNO;
+        return -EBADF;
     }
 
     if (in.is_dir || out.is_dir) {
         LOG("fd_in or fd_out is a directory");
-        errno = EISDIR;
-        return CAPIO_POSIX_SYSCALL_ERRNO;
+        return -EISDIR;
     }
 
     if (!in.is_regular || !out.is_regular) {
         LOG("fd_in or fd_out is not a regular file");
-        errno = EINVAL;
-        return CAPIO_POSIX_SYSCALL_ERRNO;
+        return -EINVAL;
     }
 
     if (!in.isReadable()) {
         LOG("fd_in is not open for reading");
-        errno = EBADF;
-        return CAPIO_POSIX_SYSCALL_ERRNO;
+        return -EBADF;
     }
 
     if (!out.isWritable() || (out.flags & O_APPEND) != 0) {
         LOG("fd_out is not open for writing, or is open in append mode");
-        errno = EBADF;
-        return CAPIO_POSIX_SYSCALL_ERRNO;
+        return -EBADF;
     }
 
     // fail with EOVERFLOW if a range [position, position + len) wraps past the largest 64-bit
@@ -366,16 +359,14 @@ inline off64_t capio_copy_file_range(const int fd_in, loff_t *off_in, const int 
     if (const auto out_start = static_cast<uint64_t>(out.position);
         in_start + len < in_start || out_start + len < out_start) {
         LOG("the range of fd_in at %ld or of fd_out at %ld overflows", in.position, out.position);
-        errno = EOVERFLOW;
-        return CAPIO_POSIX_SYSCALL_ERRNO;
+        return -EOVERFLOW;
     }
 
     // the kernel checks for negative offsets after the overlap below, but both fail with EINVAL:
     // the cheaper check goes first
     if (in.position < 0 || out.position < 0) {
         LOG("the offset of fd_in (%ld) or of fd_out (%ld) is negative", in.position, out.position);
-        errno = EINVAL;
-        return CAPIO_POSIX_SYSCALL_ERRNO;
+        return -EINVAL;
     }
 
     // an empty copy still fails on everything checked above, as in the kernel, but the overlap
@@ -398,8 +389,7 @@ inline off64_t capio_copy_file_range(const int fd_in, loff_t *off_in, const int 
         if (out.position + overlap_count > in.position &&
             out.position < in.position + overlap_count) {
             LOG("source and destination ranges of the same file overlap");
-            errno = EINVAL;
-            return CAPIO_POSIX_SYSCALL_ERRNO;
+            return -EINVAL;
         }
     }
 
@@ -424,14 +414,13 @@ inline off64_t capio_copy_file_range(const int fd_in, loff_t *off_in, const int 
 
     // as in the kernel, an error is reported only when no byte was copied
     if (copied == 0 && error < 0) {
-        errno = static_cast<int>(-error);
-        return CAPIO_POSIX_SYSCALL_ERRNO;
+        return error;
     }
     return copied;
 }
 
-inline int copy_file_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5,
-                                   long *result) {
+inline CPResult_t copy_file_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                          long arg5) {
     const auto fd_in  = static_cast<int>(arg0);
     auto *off_in      = reinterpret_cast<loff_t *>(arg1);
     const auto fd_out = static_cast<int>(arg2);
@@ -446,10 +435,9 @@ inline int copy_file_range_handler(long arg0, long arg1, long arg2, long arg3, l
         if (len != 0) {
             capio_wait_for_data_fs(fd_in, off_in != nullptr ? *off_in : -1, 1, capio_tid());
         }
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     })
-    return posix_return_value(
-        capio_copy_file_range(fd_in, off_in, fd_out, off_out, len, flags, capio_tid()), result);
+    return capio_copy_file_range(fd_in, off_in, fd_out, off_out, len, flags, capio_tid());
 }
 
 #endif // SYS_copy_file_range

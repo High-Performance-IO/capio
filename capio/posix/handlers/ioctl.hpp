@@ -7,8 +7,9 @@
 
 #include "handlers/read.hpp"
 #include "utils/tid.hpp"
+#include "utils/types.hpp"
 
-int ioctl_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t ioctl_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     [[maybe_unused]] const auto fd = static_cast<int>(arg0); // memory variant, and the log
     [[maybe_unused]] const auto request =
         static_cast<unsigned long>(arg1); // FS variant, and the log
@@ -27,17 +28,15 @@ int ioctl_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long ar
         if (source >= 0) {
             capio_wait_for_data_fs(source, 0, CAPIO_UNTIL_COMMIT_FS, capio_tid());
         }
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     })
 
     MEMORY_MODE({
         // TODO: support ioctl on CAPIO files properly (e.g. FIONREAD, FICLONE) instead of ENOTTY
         if (fd_table->contains(fd)) {
-            errno   = ENOTTY;
-            *result = -errno;
-            return CAPIO_POSIX_SYSCALL_SUCCESS;
+            return -ENOTTY;
         }
-        return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        return CAPIO_TO_KERNEL;
     })
 }
 

@@ -271,8 +271,7 @@ inline off64_t open_request(const int fd, const std::filesystem::path &path, con
  * @param offset_out
  * @param count
  * @param tid
- * @return the number of bytes copied, 0 at the end of the input, or
- * CAPIO_POSIX_SYSCALL_REQUEST_SKIP if the server cannot do the copy and the client must do it
+ * @return the number of bytes copied, 0 at the end of the input
  */
 inline off64_t copy_file_range_request(const int fd_in, const int fd_out, const off64_t offset_in,
                                        const off64_t offset_out, const off64_t count,
@@ -361,8 +360,8 @@ inline CPStatResponse_t stat_request(const std::filesystem::path &path, const lo
     path_request(CAPIO_REQUEST_STAT, tid, "", capio_virtual_path(path));
     off64_t file_size;
     buff_response->read(&file_size);
-    if (file_size == CAPIO_POSIX_SYSCALL_REQUEST_SKIP) {
-        return {CAPIO_POSIX_SYSCALL_REQUEST_SKIP, -1};
+    if (file_size == CAPIO_REPLY_EXCLUDED) {
+        return {CAPIO_REPLY_EXCLUDED, -1};
     }
     off64_t is_dir;
     LOG("Received file size = %d", file_size);

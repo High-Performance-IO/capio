@@ -9,41 +9,33 @@
 #include "utils/data.hpp"
 #include "utils/tid.hpp"
 
-inline off64_t capio_read(int fd, void *buffer, off64_t count, long tid) {
+inline CPResult_t capio_read(int fd, void *buffer, off64_t count, long tid) {
     START_LOG(tid, "call(fd=%d, buf=0x%08x, count=%ld)", fd, buffer, count);
 
     if (fd_table->contains(fd)) {
         return capio_cached_read(fd, buffer, count);
     } else {
-        return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        return CAPIO_TO_KERNEL;
     }
 }
 
-inline ssize_t capio_readv(int fd, const struct iovec *iov, int iovcnt, long tid) {
+inline CPResult_t capio_readv(int fd, const struct iovec *iov, int iovcnt, long tid) {
     START_LOG(tid, "call(fd=%d, iov.iov_base=0x%08x, iov.iov_len=%ld, iovcnt=%d)", fd,
               iov->iov_base, iov->iov_len, iovcnt);
 
     if (fd_table->contains(fd)) {
         LOG("fd %d exists and is a capio fd", fd);
         ssize_t tot_bytes = 0;
-        ssize_t res       = 0;
-        int i             = 0;
         LOG("iov setup completed. starting read request loop");
-        while (i < iovcnt && res >= 0) {
-            size_t iov_len = iov[i].iov_len;
-            if (iov_len != 0) {
-                res = capio_read(fd, iov[i].iov_base, iov[i].iov_len, tid);
-                if (res == -1) {
-                    return CAPIO_POSIX_SYSCALL_ERRNO;
-                }
-                tot_bytes += res;
+        for (int i = 0; i < iovcnt; ++i) {
+            if (iov[i].iov_len != 0) {
+                tot_bytes += capio_cached_read(fd, iov[i].iov_base, iov[i].iov_len);
             }
-            ++i;
         }
         return tot_bytes;
     } else {
-        LOG("fd %d is not a capio fd. returning -2", fd);
-        return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+        LOG("fd %d is not a capio fd", fd);
+        return CAPIO_TO_KERNEL;
     }
 }
 
@@ -82,10 +74,10 @@ inline void capio_wait_for_data_fs(int fd, off64_t offset, off64_t count, long t
     read_request_cache->read(fd, count > LLONG_MAX - offset ? LLONG_MAX : offset + count, tid);
 }
 
-inline off64_t capio_read_fs(int fd, void *buffer, off64_t count, long tid) {
+inline CPResult_t capio_read_fs(int fd, void *buffer, off64_t count, long tid) {
     START_LOG(tid, "call(fd=%d, buf=0x%08x, count=%ld)", fd, buffer, count);
     capio_wait_for_data_fs(fd, -1, count, tid);
-    return CAPIO_POSIX_SYSCALL_REQUEST_SKIP;
+    return CAPIO_TO_KERNEL;
 }
 
 /// @brief The bytes of @p iovcnt buffers, LLONG_MAX if more
@@ -98,31 +90,31 @@ inline off64_t capio_iov_length(const struct iovec *iov, int iovcnt) {
     return count;
 }
 
-inline ssize_t capio_readv_fs(int fd, const struct iovec *iov, int iovcnt, long tid) {
+inline CPResult_t capio_readv_fs(int fd, const struct iovec *iov, int iovcnt, long tid) {
     START_LOG(tid, "call(fd=%d, iovcnt=%d)", fd, iovcnt);
     return capio_read_fs(fd, nullptr, capio_iov_length(iov, iovcnt), tid);
 }
 
-int read_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t read_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     int fd       = static_cast<int>(arg0);
     void *buffer = reinterpret_cast<void *>(arg1);
     auto count   = static_cast<off64_t>(arg2);
 
-    MEMORY_MODE({ return posix_return_value(capio_read(fd, buffer, count, capio_tid()), result); })
-    FS_MODE({ return posix_return_value(capio_read_fs(fd, buffer, count, capio_tid()), result); })
+    MEMORY_MODE({ return capio_read(fd, buffer, count, capio_tid()); })
+    FS_MODE({ return capio_read_fs(fd, buffer, count, capio_tid()); })
 }
 
-int readv_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t readv_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     auto fd         = static_cast<int>(arg0);
     const auto *iov = reinterpret_cast<const struct iovec *>(arg1);
     auto iovcnt     = static_cast<int>(arg2);
 
-    MEMORY_MODE({ return posix_return_value(capio_readv(fd, iov, iovcnt, capio_tid()), result); })
-    FS_MODE({ return posix_return_value(capio_readv_fs(fd, iov, iovcnt, capio_tid()), result); })
+    MEMORY_MODE({ return capio_readv(fd, iov, iovcnt, capio_tid()); })
+    FS_MODE({ return capio_readv_fs(fd, iov, iovcnt, capio_tid()); })
 }
 
 #ifdef SYS_pread64
-int pread_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t pread_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     // pread(fd, buffer, count, offset)
     const auto fd                      = static_cast<int>(arg0);
     [[maybe_unused]] const auto count  = static_cast<off64_t>(arg2); // FS variant, and the log
@@ -133,20 +125,20 @@ int pread_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long ar
         if (fd_table->contains(fd)) {
             throw CapioUnimplementedException("pread");
         }
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     })
     FS_MODE({
         // A negative offset is EINVAL, from the kernel
         if (offset >= 0) {
             capio_wait_for_data_fs(fd, offset, count, capio_tid());
         }
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     })
 }
 #endif
 
 #if defined(SYS_preadv) || defined(SYS_preadv2)
-int preadv_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t preadv_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     // preadv(fd, iov, iovcnt, offset), and preadv2, which takes -1 for the file offset
     const auto fd                      = static_cast<int>(arg0);
     [[maybe_unused]] const auto *iov   = reinterpret_cast<const struct iovec *>(arg1); // FS variant
@@ -158,13 +150,13 @@ int preadv_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long a
         if (fd_table->contains(fd)) {
             throw CapioUnimplementedException("preadv");
         }
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     })
     FS_MODE({
         if (offset >= -1) {
             capio_wait_for_data_fs(fd, offset, capio_iov_length(iov, iovcnt), capio_tid());
         }
-        return CAPIO_POSIX_SYSCALL_SKIP;
+        return CAPIO_TO_KERNEL;
     })
 }
 #endif

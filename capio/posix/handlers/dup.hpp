@@ -13,13 +13,13 @@
  * without a close(2) that CAPIO sees, and drops the error of that close. So a CAPIO descriptor
  * there is flushed first, as close does, and its close is told to the server once the call worked.
  */
-inline int capio_dup_onto(const long tid, const int fd, const int fd2, const int flags,
-                          const bool is_dup3, long *result) {
+inline CPResult_t capio_dup_onto(const long tid, const int fd, const int fd2, const int flags,
+                                 const bool is_dup3) {
     START_LOG(tid, "call(fd=%d, fd2=%d, flags=%X)", fd, fd2, flags);
     const bool fd_is_capio  = fd_table->contains(fd);
     const bool fd2_is_capio = fd_table->contains(fd2);
     if (fd == fd2 || (!fd_is_capio && !fd2_is_capio)) {
-        return CAPIO_POSIX_SYSCALL_SKIP; // fd == fd2: the kernel neither copies nor closes
+        return CAPIO_TO_KERNEL; // fd == fd2: the kernel neither copies nor closes
     }
     bool replaced = false;
     long error    = 0;
@@ -32,13 +32,13 @@ inline int capio_dup_onto(const long tid, const int fd, const int fd2, const int
         FS_MODE({ error = flush_capio_fd(fd2); })
     }
 #ifdef SYS_dup2
-    *result = is_dup3 ? syscall_no_intercept(SYS_dup3, fd, fd2, flags)
-                      : syscall_no_intercept(SYS_dup2, fd, fd2);
+    const long res = is_dup3 ? syscall_no_intercept(SYS_dup3, fd, fd2, flags)
+                             : syscall_no_intercept(SYS_dup2, fd, fd2);
 #else
-    *result = syscall_no_intercept(SYS_dup3, fd, fd2, flags);
+    const long res = syscall_no_intercept(SYS_dup3, fd, fd2, flags);
 #endif
-    if (*result < 0) {
-        return CAPIO_POSIX_SYSCALL_SUCCESS;
+    if (res < 0) {
+        return res;
     }
     if (fd2_is_capio) {
         fd_table->remove(fd2);
@@ -50,10 +50,10 @@ inline int capio_dup_onto(const long tid, const int fd, const int fd2, const int
         fd_table->dup(fd, fd2, (flags & O_CLOEXEC) == O_CLOEXEC);
         dup_request(fd, fd2, tid);
     }
-    return CAPIO_POSIX_SYSCALL_SUCCESS;
+    return res;
 }
 
-int dup_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t dup_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     int fd = static_cast<int>(arg0);
 
     START_LOG(capio_tid(), "call(fd=%d)", fd);
@@ -63,36 +63,32 @@ int dup_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5
         MEMORY_MODE({
             res = open("/dev/null", O_WRONLY);
             if (res == -1) {
-                *result = -errno;
-                return CAPIO_POSIX_SYSCALL_SUCCESS;
+                return -errno;
             }
         })
         FS_MODE({
             res = static_cast<int>(syscall_no_intercept(SYS_dup, fd));
             if (res < 0) {
-                *result = res;
-                return CAPIO_POSIX_SYSCALL_SUCCESS;
+                return res;
             }
         })
         fd_table->dup(fd, res, false);
         dup_request(fd, res, capio_tid());
 
-        *result = res;
-        return CAPIO_POSIX_SYSCALL_SUCCESS;
+        return res;
     }
-    return CAPIO_POSIX_SYSCALL_SKIP;
+    return CAPIO_TO_KERNEL;
 }
 
 #ifdef SYS_dup2
-int dup2_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
-    return capio_dup_onto(capio_tid(), static_cast<int>(arg0), static_cast<int>(arg1), 0, false,
-                          result);
+CPResult_t dup2_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
+    return capio_dup_onto(capio_tid(), static_cast<int>(arg0), static_cast<int>(arg1), 0, false);
 }
 #endif
 
-int dup3_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
+CPResult_t dup3_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     return capio_dup_onto(capio_tid(), static_cast<int>(arg0), static_cast<int>(arg1),
-                          static_cast<int>(arg2), true, result);
+                          static_cast<int>(arg2), true);
 }
 
 #endif // SYS_dup || SYS_dup2 || SYS_dup3
