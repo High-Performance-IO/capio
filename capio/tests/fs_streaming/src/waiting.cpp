@@ -1,66 +1,115 @@
 #include "harness.hpp"
 
+#include <sys/sendfile.h>
+
 /*
  * Every call that hands out data of a committed file gets all of it, whatever the fire rule.
  */
-class FsWaitingTest : public FsStreamingTest {
-  protected:
-    std::string copied() const { return slurp(root / "copy"); }
 
-    /// @brief Run @p check on f, committed with "AAAABBBB", in update mode and in no_update mode
-    template <typename Check> void inBothModes(const Check &check) {
-        for (const char *mode : {"update", "no_update"}) {
-            SCOPED_TRACE(mode);
-            stopServer();
-            // A fresh directory: CAPIO-CL's token files would tell the next server f is committed
-            std::filesystem::remove_all(work);
-            std::filesystem::create_directory(work);
-            std::filesystem::remove(root / "copy");
-            startServer({{"f", "on_close", mode}});
-            EXPECT_OUTPUT(run("prod", {"create:f", "write:AAAABBBB", "close"}), "");
-            check();
-        }
+/// @brief Run @p consumer on f, committed with "AAAABBBB", in update mode and in no_update mode.
+/// Then @p check what it left.
+template <typename Check> static void inBothModes(const AppBody consumer, const Check &check) {
+    for (const char *mode : {"update", "no_update"}) {
+        SCOPED_TRACE(mode);
+        // A fresh directory: CAPIO-CL's token files would tell the next server f is committed
+        CapioWorkflow workflow;
+        workflow.startServer({{"f", "on_close", mode}});
+        EXPECT_APP(workflow.run("prod", [] { EXPECT_TRUE(writeFile("f", "AAAABBBB")); }));
+        EXPECT_APP(workflow.run("cons", consumer));
+        check(workflow);
     }
-};
-
-TEST_F(FsWaitingTest, Read) {
-    inBothModes([this] { EXPECT_OUTPUT(run("cons", {"open:f", "read"}), "AAAABBBB"); });
 }
 
-TEST_F(FsWaitingTest, Pread) {
-    inBothModes([this] { EXPECT_OUTPUT(run("cons", {"open:f", "pread"}), "AAAABBBB"); });
+static void inBothModes(const AppBody consumer) {
+    inBothModes(consumer, [](const CapioWorkflow &) {});
 }
 
-TEST_F(FsWaitingTest, SeekEnd) {
-    inBothModes([this] { EXPECT_OUTPUT(run("cons", {"open:f", "seek:end"}), "8"); });
-}
-
-TEST_F(FsWaitingTest, SeekData) {
-    inBothModes([this] { EXPECT_OUTPUT(run("cons", {"open:f", "seek:data:4"}), "4"); });
-}
-
-TEST_F(FsWaitingTest, CopyFileRange) {
-    inBothModes([this] {
-        EXPECT_OUTPUT(run("cons", {"open:f", "copy:copy_file_range>../copy"}), "");
-        EXPECT_EQ(copied(), "AAAABBBB");
+/// @brief Run @p consumer, which copies f to ../copy, and compare the copy
+static void copiesAll(const AppBody consumer) {
+    inBothModes(consumer, [](const CapioWorkflow &workflow) {
+        EXPECT_EQ(slurp(workflow.root / "copy"), "AAAABBBB");
     });
 }
 
-TEST_F(FsWaitingTest, Sendfile) {
-    inBothModes([this] {
-        EXPECT_OUTPUT(run("cons", {"open:f", "copy:sendfile>../copy"}), "");
-        EXPECT_EQ(copied(), "AAAABBBB");
+/// @brief Open f and ../copy, outside CAPIO_DIR, and move f to the copy with @p move until it
+/// returns 0
+template <typename Move> static void copyF(const Move &move) {
+    const int in = open("f", O_RDONLY);
+    ASSERT_NE(in, -1) << strerror(errno);
+    const int out = open("../copy", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    ASSERT_NE(out, -1) << strerror(errno);
+    ssize_t count;
+    while ((count = move(in, out)) > 0) {
+    }
+    EXPECT_EQ(count, 0) << strerror(errno);
+    EXPECT_EQ(close(out), 0);
+    EXPECT_EQ(close(in), 0);
+}
+
+TEST(FsWaitingTest, TestRead) {
+    inBothModes([] { EXPECT_EQ(readFile("f"), "AAAABBBB"); });
+}
+
+TEST(FsWaitingTest, TestPread) {
+    inBothModes([] {
+        const int fd = open("f", O_RDONLY);
+        ASSERT_NE(fd, -1);
+        char buffer[8] = {};
+        ASSERT_EQ(pread(fd, buffer, sizeof(buffer), 0), 8);
+        EXPECT_EQ(std::string(buffer, sizeof(buffer)), "AAAABBBB");
+        EXPECT_EQ(close(fd), 0);
     });
 }
 
-TEST_F(FsWaitingTest, Splice) {
-    inBothModes([this] {
-        EXPECT_OUTPUT(run("cons", {"open:f", "copy:splice>../copy"}), "");
-        EXPECT_EQ(copied(), "AAAABBBB");
+TEST(FsWaitingTest, TestSeekEnd) {
+    inBothModes([] {
+        const int fd = open("f", O_RDONLY);
+        ASSERT_NE(fd, -1);
+        EXPECT_EQ(lseek(fd, 0, SEEK_END), 8);
+        EXPECT_EQ(close(fd), 0);
     });
 }
 
-TEST_F(FsWaitingTest, WriterSeeksToItsEnd) {
+TEST(FsWaitingTest, TestSeekData) {
+    inBothModes([] {
+        const int fd = open("f", O_RDONLY);
+        ASSERT_NE(fd, -1);
+        EXPECT_EQ(lseek(fd, 4, SEEK_DATA), 4);
+        EXPECT_EQ(close(fd), 0);
+    });
+}
+
+TEST(FsWaitingTest, TestCopyFileRange) {
+    copiesAll([] {
+        copyF([](const int in, const int out) {
+            return copy_file_range(in, nullptr, out, nullptr, 1 << 30, 0);
+        });
+    });
+}
+
+TEST(FsWaitingTest, TestSendfile) {
+    copiesAll([] {
+        copyF([](const int in, const int out) { return sendfile(out, in, nullptr, 1 << 30); });
+    });
+}
+
+TEST(FsWaitingTest, TestSplice) {
+    copiesAll([] {
+        static int channel[2];
+        ASSERT_EQ(pipe(channel), 0);
+        copyF([](const int in, const int out) {
+            const ssize_t count = splice(in, nullptr, channel[1], nullptr, 4096, 0);
+            return count > 0 ? splice(channel[0], nullptr, out, nullptr, count, 0) : count;
+        });
+    });
+}
+
+TEST(FsWaitingTest, TestWriterSeeksToItsEnd) {
     // fopen(..., "a") seeks to the end of a descriptor that is only for writing
-    inBothModes([this] { EXPECT_OUTPUT(run("cons", {"append:f", "seek:end"}), "8"); });
+    inBothModes([] {
+        const int fd = open("f", O_WRONLY | O_APPEND);
+        ASSERT_NE(fd, -1);
+        EXPECT_EQ(lseek(fd, 0, SEEK_END), 8);
+        EXPECT_EQ(close(fd), 0);
+    });
 }
