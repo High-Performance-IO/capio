@@ -3,6 +3,7 @@
 #include <cstring>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "common/dirent.hpp"
 #include "remote/handlers/location.hpp"
@@ -45,17 +46,23 @@ class RemoteNamespaceTest : public testing::Test {
     std::string dir;
     std::string path;
     std::string other;
+    bool had_root = false;
 
     void SetUp() override {
         static int run = 0;
         dir            = "/namespace " + std::to_string(run++);
         path           = dir + "/file";
         other          = dir + "/other";
+        had_root       = storage_manager->tryGet("/").has_value();
         storage_manager->createDirectory(TID, dir);
     }
 
     void TearDown() override {
-        for (const auto &file : {path, other, dir}) {
+        std::vector<std::string> files = {path, other, dir};
+        if (!had_root) {
+            files.emplace_back("/"); // created with dir: later tests expect the storage as it was
+        }
+        for (const auto &file : files) {
             if (storage_manager->tryGet(file)) {
                 storage_manager->remove(file);
             }
