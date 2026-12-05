@@ -96,6 +96,7 @@ class FileDescriptorTable final {
     /**
      * @brief Close the descriptor @p fd in the kernel and forget it. It is forgotten also if the
      * close fails: Linux frees the number anyway, except for a number that is not open (EBADF).
+     * @param fd
      * @param announce called with what close(2) returned, to tell the server, before another thread
      * can add the number again. It must not use the table.
      * @return what close(2) returned: 0, or -errno
@@ -105,6 +106,9 @@ class FileDescriptorTable final {
     /**
      * @brief close_range(2) in the kernel, and the same in the table: the descriptors from @p first
      * to @p last are forgotten, or, with CLOSE_RANGE_CLOEXEC in @p flags, made close-on-exec.
+     * @param first
+     * @param last
+     * @param flags
      * @param announce called with each descriptor forgotten, once the call worked, before another
      * thread can add it again. It must not use the table.
      * @return what close_range(2) returned: 0, or -errno

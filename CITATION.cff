@@ -18,10 +18,12 @@ authors:
   - family-names: "Aldinucci"
     given-names: "Marco"
 title: "Dynamic transparent streaming in file-based workflows with CAPIO"
-version: 1.0.0
+version: 2.0.0
 doi: "10.1016/j.future.2025.108159"
-date-released: 2026-03-01
-url: "https://www.sciencedirect.com/science/article/pii/S0167739X25004534"
+date-released: 2026-12-05
+url: "https://capio.hpc4ai.it/docs"
+repository-code: "https://github.com/High-Performance-IO/capio"
+license: MIT
 preferred-citation:
   type: article
   authors:
@@ -48,3 +50,43 @@ preferred-citation:
   title: "Dynamic transparent streaming in file-based workflows with CAPIO"
   volume: 176
   year: 2026
+references:
+  - type: conference-paper
+    authors:
+      - family-names: "Martinelli"
+        given-names: "Alberto Riccardo"
+      - family-names: "Torquati"
+        given-names: "Massimo"
+      - family-names: "Aldinucci"
+        given-names: "Marco"
+      - family-names: "Colonnelli"
+        given-names: "Iacopo"
+      - family-names: "Cantalupo"
+        given-names: "Barbara"
+    title: "CAPIO: a Middleware for Transparent I/O Streaming in Data-Intensive Workflows"
+    collection-title: "2023 IEEE 30th International Conference on High Performance Computing, Data, and Analytics (HiPC)"
+    doi: "10.1109/HiPC58850.2023.00031"
+    start: 153
+    end: 163
+    year: 2023
+  - type: article
+    authors:
+      - family-names: "Santimaria"
+        given-names: "Marco Edoardo"
+      - family-names: "Martinelli"
+        given-names: "Alberto Riccardo"
+      - family-names: "Colonnelli"
+        given-names: "Iacopo"
+      - family-names: "Cantalupo"
+        given-names: "Barbara"
+      - family-names: "Torquati"
+        given-names: "Massimo"
+      - family-names: "Aldinucci"
+        given-names: "Marco"
+    title: "CAPIO-CL: The CAPIO Coordination Language"
+    journal: "International Journal of Parallel Programming"
+    doi: "10.1007/s10766-025-00789-0"
+    volume: 53
+    issue: 2
+    start: 10
+    year: 2025

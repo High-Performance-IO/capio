@@ -4,9 +4,8 @@
 #include "cache.hpp"
 
 /**
- * Add a new response buffer for thread @param tid
+ * Create the data caches of thread @p tid
  * @param tid
- * @return
  */
 inline void initialize_data_queues(const long tid) {
     write_cache =
@@ -20,9 +19,9 @@ inline void initialize_data_queues(const long tid) {
 }
 
 /**
- * Read up to @count bytes of the CAPIO descriptor @fd, at its file offset, through the read cache:
- * the data of a file for read, or the entries of a directory for getdents. The data this thread
- * wrote must reach the server first, so the write cache is flushed.
+ * Read up to @p count bytes of the CAPIO descriptor @p fd, at its file offset, through the read
+ * cache: the data of a file for read, or the entries of a directory for getdents. The data this
+ * thread wrote must reach the server first, so the write cache is flushed.
  *
  * @param fd
  * @param buffer
@@ -43,7 +42,7 @@ inline off64_t capio_cached_read(const int fd, void *buffer, const off64_t count
 }
 
 /**
- * Write @count bytes to the CAPIO descriptor @fd, at its file offset, through the write cache.
+ * Write @p count bytes to the CAPIO descriptor @p fd, at its file offset, through the write cache.
  * The read cache is flushed if it holds data of the same file, which the write makes stale.
  *
  * @param fd
@@ -58,7 +57,7 @@ inline void capio_cached_write(const int fd, const void *buffer, const off64_t c
 }
 
 /**
- * Move the file offset of the CAPIO descriptor @fd to @offset, on the client and on the server,
+ * Move the file offset of the CAPIO descriptor @p fd to @p offset, on the client and on the server,
  * once the caches have given the server the data and offsets it does not know yet.
  *
  * @param fd

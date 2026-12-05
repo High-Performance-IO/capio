@@ -87,8 +87,9 @@ class ReadCache {
                 LOG("Reading exactly requested size");
                 off64_t end_of_read = is_getdents ? getdents_request(fd, read_size, is64bit, _tid)
                                                   : read_request(fd, read_size, _tid);
+                // The server sends what follows the bytes taken from the cache, already copied
                 bytes_read          = end_of_read - file_offset;
-                _queue.read(reinterpret_cast<char *>(buffer), bytes_read);
+                _queue.read(reinterpret_cast<char *>(buffer), bytes_read - remaining_bytes);
             } else {
                 LOG("count - remaining_bytes %ld <= _max_line_size %ld", read_size, _max_line_size);
                 LOG("Reading more to use pre fetching and caching");

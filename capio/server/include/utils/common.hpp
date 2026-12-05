@@ -183,6 +183,8 @@ inline void path_part_handler(const char *const str) {
 /**
  * @brief The path of a request, exactly as the client sent it.
  *
+ * @param tid the thread that sent the request
+ * @param str the request, without its code
  * @param consumed where the arguments of the request end in @p str (from sscanf's %n): the path is
  * what follows. If thread @p tid sent the beginning of the path in CAPIO_REQUEST_PATH_PART
  * requests, those parts are put in front of it, and forgotten.

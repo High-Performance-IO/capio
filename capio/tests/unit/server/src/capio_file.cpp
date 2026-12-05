@@ -10,6 +10,7 @@ extern Backend *backend;
 
 #include <gtest/gtest.h>
 #include <thread>
+#include <vector>
 
 TEST(ServerTest, TestInsertSingleSector) {
     CapioFile c_file;
@@ -75,6 +76,89 @@ TEST(ServerTest, TestInsertTwoOverlappingSectorsNested) {
     auto &sectors = c_file.getSectors();
     EXPECT_EQ(sectors.size(), 1);
     EXPECT_NE(sectors.find({1L, 4L}), sectors.end());
+}
+
+namespace {
+
+using Sectors = std::vector<std::pair<long, long>>;
+
+/// @brief The sectors of @p file, in order
+Sectors sectorsOf(CapioFile &file) {
+    Sectors result;
+    for (const auto &[start, end] : file.getSectors()) {
+        result.emplace_back(start, end);
+    }
+    return result;
+}
+
+} // namespace
+
+TEST(ServerTest, TestInsertManyDisjointSectors) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(9, 11);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 3}, {5, 7}, {9, 11}}));
+}
+
+TEST(ServerTest, TestInsertSectorCoveringOneSector) {
+    CapioFile file;
+    file.insertSector(2, 3);
+    file.insertSector(1, 4);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 4}}));
+}
+
+TEST(ServerTest, TestInsertSectorCoveringTwoSectors) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(0, 10);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{0, 10}}));
+}
+
+TEST(ServerTest, TestInsertSectorOverlappingTwoSectors) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(2, 6);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 7}}));
+}
+
+TEST(ServerTest, TestInsertSectorFillingTheGapBetweenTwoSectors) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(3, 5);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 7}}));
+}
+
+TEST(ServerTest, TestInsertSectorAdjacentToThePreviousOne) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(3, 4);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 4}, {5, 7}}));
+}
+
+TEST(ServerTest, TestInsertSectorAdjacentToTheNextOne) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(4, 5);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 3}, {4, 7}}));
+}
+
+TEST(ServerTest, TestGetSectorEndAroundTwoSectors) {
+    CapioFile file;
+    file.insertSector(2, 4);
+    EXPECT_EQ(file.getSectorEnd(1), CAPIO_SECTOR_NOT_FOUND);
+    EXPECT_EQ(file.getSectorEnd(2), 4);
+    EXPECT_EQ(file.getSectorEnd(5), CAPIO_SECTOR_NOT_FOUND);
+
+    file.insertSector(6, 8);
+    EXPECT_EQ(file.getSectorEnd(5), CAPIO_SECTOR_NOT_FOUND);
+    EXPECT_EQ(file.getSectorEnd(7), 8);
+    EXPECT_EQ(file.getSectorEnd(9), CAPIO_SECTOR_NOT_FOUND);
 }
 
 TEST(ServerTest, TestDestructionOfPermanentCapioFile) {

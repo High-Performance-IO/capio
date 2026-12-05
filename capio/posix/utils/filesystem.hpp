@@ -90,7 +90,7 @@ std::unique_ptr<std::filesystem::path> current_dir;
 inline const std::filesystem::path &get_current_dir() { return *current_dir; }
 
 /**
- * Compute the absolute path for @path.  The form in which CAPIO registers a path: "d/.", "d/" and
+ * Compute the absolute path for @p path.  The form in which CAPIO registers a path: "d/.", "d/" and
  * "d/x/.." all name the directory that mkdir registered as "d", as realpath would return for a path
  * on disk.
  * @param path
@@ -130,7 +130,7 @@ std::filesystem::path capio_posix_realpath(const std::filesystem::path &pathname
 }
 
 /**
- * Return the absolute path for the @path argument
+ * Return the absolute path for the @p path argument
  *
  * @param path
  * @return
@@ -169,7 +169,6 @@ inline long flush_capio_fd(const int fd) {
 
 /**
  * Destroy metadata structures
- * @return
  */
 inline void destroy_filesystem() {
     current_dir.reset();
@@ -210,7 +209,6 @@ std::filesystem::path get_dir_path(int dirfd) {
  * Initialize metadata structures
  * @param tid the thread that started the program: its table is the one it had before an exec, if
  * the program started with one. -1 for an empty table.
- * @return
  */
 inline void init_filesystem(const long tid = -1) {
     std::unique_ptr<char[]> buf(new char[PATH_MAX]);
@@ -221,7 +219,7 @@ inline void init_filesystem(const long tid = -1) {
 
 /**
  * Change the current directory
- * @return the current directory
+ * @param cwd the new current directory
  */
 inline void set_current_dir(const std::filesystem::path &cwd) {
     current_dir = std::make_unique<std::filesystem::path>(cwd);
