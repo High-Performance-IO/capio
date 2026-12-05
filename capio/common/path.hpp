@@ -17,7 +17,7 @@ constexpr std::array CAPIO_FORBIDDEN_PREFIXES = {std::string_view{"/proc/"},
                                                  std::string_view{"/sys/"}};
 
 /// @brief Suffixes of the token files that CAPIO-CL's file system monitor creates next to a file
-/// (.<name>.commit and .<name>.home_node). They are not files of the workflow.
+/// (`.<name>.commit` and `.<name>.home_node`). They are not files of the workflow.
 constexpr std::array CAPIO_CL_TOKEN_SUFFIXES = {std::string_view{".commit"},
                                                 std::string_view{".home_node"}};
 

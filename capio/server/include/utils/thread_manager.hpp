@@ -104,6 +104,8 @@ class ThreadManager {
      * @brief Run @p body(@p args...) on a thread that waits for something before it answers a
      * client.
      * @param name the name of the thread, only for the log of stop(): see thread_name()
+     * @param body what the thread runs
+     * @param args the arguments of @p body
      * @return false if the manager is stopped, and the thread is not started
      */
     template <typename Body, typename... Args>
@@ -116,6 +118,8 @@ class ThreadManager {
      * @brief Run @p body(@p args...) on a thread doing work that must be done before the server
      * exits: stop() waits for it.
      * @param name the name of the thread, only for the log of stop()
+     * @param body what the thread runs
+     * @param args the arguments of @p body
      * @return false if the manager is stopped, and the thread is not started
      */
     template <typename Body, typename... Args>

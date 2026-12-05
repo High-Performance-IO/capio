@@ -15,7 +15,7 @@ inline thread_local CircularBuffer<off_t> *buff_response;
 
 /**
  * Initialize request and response buffers
- * @return
+ * @param tid the thread the response buffer is for
  */
 inline void init_client(const long tid) {
     buff_response =
@@ -38,9 +38,11 @@ inline void init_client(const long tid) {
  * holds what is left of the 256 bytes after "<code> <tid> ", about 240 bytes. For example, a
  * 600-byte path for an open becomes three requests:
  *
+ * @code
  *   PATH_PART <tid> <first ~244 bytes of the path>
  *   PATH_PART <tid> <next ~244 bytes>
  *   OPEN      <tid> <fd> <the last ~112 bytes>
+ * @endcode
  *
  * Requests on an open file do not need this: they send the descriptor, and the server already
  * knows which path it belongs to.
@@ -88,6 +90,8 @@ inline void clone_request(const long parent_tid, const long child_tid) {
 
 /**
  * @brief Tell the server that @p tid closed @p fd
+ * @param fd
+ * @param tid
  * @param error FS variant: what the close failed with, 0 if it worked
  */
 inline void close_request(const int fd, const long tid, const long error = 0) {
@@ -141,8 +145,10 @@ inline off64_t create_request(const int fd, const std::filesystem::path &path, c
 
 /**
  * @brief Tell the server that @p tid got the descriptor @p fd of @p path, or created @p path
+ * @param path
  * @param fd -1 if none (mkdir)
  * @param produced whether that makes @p tid a producer of @p path: a CAPIO_FS_* value
+ * @param tid
  */
 inline void create_request_fs(const std::filesystem::path &path, const int fd, const int produced,
                               const long tid) {
@@ -255,9 +261,9 @@ inline off64_t open_request(const int fd, const std::filesystem::path &path, con
 }
 
 /**
- * Ask the server to copy up to @count bytes from @fd_in at @offset_in to @fd_out at @offset_out,
- * two CAPIO descriptors. The server copies at most up to the end of the data that follows
- * @offset_in, and does not move the file offsets of the descriptors.
+ * Ask the server to copy up to @p count bytes from @p fd_in at @p offset_in to @p fd_out at
+ * @p offset_out, two CAPIO descriptors. The server copies at most up to the end of the data that
+ * follows @p offset_in, and does not move the file offsets of the descriptors.
  *
  * @param fd_in
  * @param fd_out
