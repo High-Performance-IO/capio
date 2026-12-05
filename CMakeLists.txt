@@ -119,7 +119,7 @@ FetchContent_Declare(
         capio_cl
         GIT_REPOSITORY https://github.com/High-Performance-IO/CAPIO-CL.git
         # TODO: use the release tag once CAPIO-CL 2.0 of the language is released (CAPIO-CL#100)
-        GIT_TAG e653fbee82acc99d93e5426b1d01e16cbeebd5cd
+        GIT_TAG 8bab0e4a9b446a43c0434af038bbbab08259be94
 )
 
 FetchContent_Declare(
