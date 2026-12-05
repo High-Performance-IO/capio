@@ -58,4 +58,29 @@ TEST(multinodeIntegration, Merge) {
     fclose(result);
 }
 
+// Runs after Merge. The outputs of map are held by its node: renaming and unlinking them from here
+// is done there.
+TEST(multinodeIntegration, RenameAndUnlinkOfRemoteFiles) {
+    const char *directory = getenv("CAPIO_DIR");
+    char first[4096], second[4096], renamed[4096];
+    snprintf(first, sizeof(first), "%s/outfile_%05d.dat", directory, 0);
+    snprintf(second, sizeof(second), "%s/outfile_%05d.dat", directory, 1);
+    snprintf(renamed, sizeof(renamed), "%s/renamed.dat", directory);
+
+    FILE *file = fopen(first, "r");
+    ASSERT_NE(file, nullptr);
+    const auto expected = read_data(file);
+    fclose(file);
+
+    ASSERT_EQ(rename(first, renamed), 0) << strerror(errno);
+    EXPECT_NE(access(first, F_OK), 0);
+    file = fopen(renamed, "r");
+    ASSERT_NE(file, nullptr);
+    EXPECT_EQ(read_data(file), expected);
+    fclose(file);
+
+    ASSERT_EQ(unlink(second), 0) << strerror(errno);
+    EXPECT_NE(access(second, F_OK), 0);
+}
+
 int main(int argc, char **argv) { return run_tests(argc, argv); }

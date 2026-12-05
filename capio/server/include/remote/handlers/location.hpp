@@ -6,6 +6,8 @@
 #include "calf/StlLogger.h"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
+#include "storage/manager.hpp"
+#include "utils/server_state.hpp"
 
 // Requests of the HomeNodeService. The path is always the last field and the rest of the
 // request, so that it may hold spaces.
@@ -14,14 +16,34 @@
 inline void remote_location_announce_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
-    home_node_service->learn(request.get_content(), request.get_source());
+    const std::filesystem::path path(request.get_content());
+    const auto c_file = storage_manager->tryGet(path);
+    if (c_file && !c_file->get().isDirectory() &&
+        home_node_service->getHome(path) == backend->get_node_name()) {
+        // Both servers created the file before hearing from each other: only one keeps it
+        if (home_node_service->settleConflict(path, request.get_source())) {
+            storage_manager->removeFromDirectory(path);
+        }
+        return;
+    }
+    home_node_service->learn(path, request.get_source());
 }
 
 /// Another server removed a file it was home of: "<path>"
 inline void remote_location_forget_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
-    home_node_service->forget(request.get_content(), request.get_source());
+    const std::filesystem::path path(request.get_content());
+    if (!home_node_service->forget(path, request.get_source())) {
+        return;
+    }
+    // Drop what this server kept of the file, such as data read from it, so that a new file of the
+    // same name does not find it. A file still open here keeps it, as an unlinked file does.
+    if (const auto c_file = storage_manager->tryGet(path);
+        c_file && !c_file->get().isDirectory() && c_file->get().deletable()) {
+        storage_manager->remove(path);
+        storage_manager->removeFromDirectory(path);
+    }
 }
 
 /// Another server asks whether this one holds a file: "<query id> <path>"

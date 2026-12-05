@@ -6,12 +6,11 @@
 #include <unistd.h>
 
 #include "client-manager/client_manager.hpp"
-#include "remote/home_node_service.hpp"
+#include "remote/handlers/namespace.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
-#include "utils/filesystem.hpp"
 #include "utils/server_state.hpp"
 
 void handle_rename(int tid, const std::filesystem::path &oldpath,
@@ -19,41 +18,20 @@ void handle_rename(int tid, const std::filesystem::path &oldpath,
     START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, oldpath.c_str(),
               newpath.c_str());
 
-    // FIXME: this doesn't work if a node renames a file handled by another node
-    if (storage_manager->tryGet(oldpath)) {
-        storage_manager->rename(oldpath, newpath);
-        // The renaming process produced the file it renames: commit it under its new name.
-        if (const auto &produced = client_manager->getProducedFiles(tid);
-            produced.find(oldpath) != produced.end()) {
-            client_manager->removeProducedFile(tid, oldpath);
-            client_manager->registerProducedFile(tid, newpath);
-        }
-        // Drop the old name from its directory, and the entry of the file newpath replaces, if
-        // any: updateDirectory appends newpath's entry without checking for one already there.
-        storage_manager->removeFromDirectory(oldpath);
-        storage_manager->removeFromDirectory(newpath);
-        if (storage_manager->tryGet(get_parent_dir_path(newpath))) {
-            storage_manager->updateDirectory(tid, newpath);
-        }
-        home_node_service->rename(oldpath, newpath);
-        client_manager->replyToClient(tid, 0);
-    } else {
-        client_manager->replyToClient(tid, 1);
+    if (const auto home = remote_home(oldpath)) {
+        request_remote_rename(tid, oldpath, newpath, *home); // its reply answers the client
+        return;
     }
+    client_manager->replyToClient(tid, rename_local_file(tid, oldpath, newpath));
 }
 
 void handle_leave(int tid, const std::filesystem::path &oldpath) {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s)", tid, oldpath.c_str());
-    if (!storage_manager->tryGet(oldpath)) {
-        client_manager->replyToClient(tid, 1);
+    if (const auto home = remote_home(oldpath)) {
+        request_remote_rename(tid, oldpath, {}, *home);
         return;
     }
-    static unsigned long left = 0; // the main thread handles every rename
-    storage_manager->rename(oldpath, "left:" + std::to_string(++left));
-    client_manager->removeProducedFile(tid, oldpath);
-    storage_manager->removeFromDirectory(oldpath);
-    home_node_service->remove(oldpath);
-    client_manager->replyToClient(tid, 0);
+    client_manager->replyToClient(tid, leave_local_file(tid, oldpath));
 }
 
 void rename_handler(const char *const str) {

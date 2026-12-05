@@ -138,6 +138,42 @@ void HomeNodeService::setHome(const std::filesystem::path &path) {
     _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, "", path);
 }
 
+bool HomeNodeService::claimHome(const std::filesystem::path &path) {
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
+    {
+        const std::lock_guard lg(_mutex);
+        const auto [it, inserted] = _homes.emplace(path, backend->get_node_name());
+        if (!inserted) {
+            return it->second == backend->get_node_name();
+        }
+    }
+    _changed.notify_all();
+    _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, "", path);
+    return true;
+}
+
+bool HomeNodeService::settleConflict(const std::filesystem::path &path, const std::string &other) {
+    START_LOG(gettid(), "call(path=%s, other=%s)", path.c_str(), other.c_str());
+    bool give_up;
+    {
+        const std::lock_guard lg(_mutex);
+        const auto it = _homes.find(path);
+        if (it == _homes.end() || it->second != backend->get_node_name()) {
+            return false;
+        }
+        give_up = other < backend->get_node_name();
+        if (give_up) {
+            it->second = other;
+        }
+    }
+    if (give_up) {
+        _changed.notify_all();
+    } else {
+        _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, "", path);
+    }
+    return give_up;
+}
+
 int HomeNodeService::remove(const std::filesystem::path &path) {
     START_LOG(gettid(), "call(path=%s)", path.c_str());
     bool was_home;
@@ -178,12 +214,14 @@ void HomeNodeService::learn(const std::filesystem::path &path, const std::string
     _changed.notify_all();
 }
 
-void HomeNodeService::forget(const std::filesystem::path &path, const std::string &home) {
+bool HomeNodeService::forget(const std::filesystem::path &path, const std::string &home) {
     START_LOG(gettid(), "call(path=%s, home=%s)", path.c_str(), home.c_str());
     const std::lock_guard lg(_mutex);
     if (const auto it = _homes.find(path); it != _homes.end() && it->second == home) {
         _homes.erase(it);
+        return true;
     }
+    return false;
 }
 
 void HomeNodeService::answerQuery(const long query_id, const std::filesystem::path &path,

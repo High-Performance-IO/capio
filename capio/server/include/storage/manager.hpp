@@ -31,6 +31,12 @@ class StorageManager {
     mutable std::shared_mutex _mutex_opened_fd_map;
 
     /**
+     * @brief Mutex held while a directory listing is changed: both the client requests and the
+     * requests of other servers add and remove entries.
+     */
+    std::mutex _mutex_directories;
+
+    /**
      * @brief The core storage map. Stores CapioFile objects, indexed by their
      * absolute file path (as a string).
      */
@@ -63,8 +69,9 @@ class StorageManager {
      * @brief Adds a new directory entry (a file or a directory) to the directory's data buffer.
      *
      * This function manually constructs a `linux_dirent64` structure and appends it
-     * to the `CapioFile` object representing the directory. Handled types of entries are dictated
-     * accordingly to what the ManagerDirEntryType type allows.
+     * to the `CapioFile` object representing the directory, unless the directory already lists
+     * the name: a file has one entry, however many producers register it. Handled types of entries
+     * are dictated accordingly to what the ManagerDirEntryType type allows.
      *
      * @param tid The ID of the thread performing the operation.
      * @param file_path The path of the file/directory being added as an entry.
@@ -327,7 +334,7 @@ class StorageManager {
      * @brief Updates the parent directory to include an entry for a new file/directory.
      *
      * This is called when a new file or directory is created to ensure the parent
-     * directory's content reflects the new entry.
+     * directory's content reflects the new entry. Calling it again for the same file adds nothing.
      *
      * @param tid The thread ID.
      * @param file_path The path of the file/directory whose entry is being added to the parent.

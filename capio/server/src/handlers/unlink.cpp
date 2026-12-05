@@ -7,7 +7,7 @@
 #include <unistd.h>
 
 #include "client-manager/client_manager.hpp"
-#include "remote/home_node_service.hpp"
+#include "remote/handlers/namespace.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -24,16 +24,9 @@ void unlink_handler(const char *const str) {
         client_manager->replyToClient(tid, CAPIO_REPLY_EXCLUDED);
         return;
     }
-    const auto c_file_opt = storage_manager->tryGet(path);
-    if (c_file_opt) { // TODO: it works only in the local case
-        CapioFile &c_file = c_file_opt->get();
-        if (c_file.deletable()) {
-            storage_manager->remove(path);
-            storage_manager->removeFromDirectory(path);
-            home_node_service->remove(path);
-        }
-        client_manager->replyToClient(tid, 0);
-    } else {
-        client_manager->replyToClient(tid, -1);
+    if (const auto home = remote_home(path)) {
+        request_remote_unlink(tid, path, *home); // its reply answers the client
+        return;
     }
+    client_manager->replyToClient(tid, unlink_local_file(path));
 }

@@ -22,7 +22,9 @@
  * up to date over the communication backend, much like ARP keeps a table of addresses:
  *
  * - When a server creates a file, it becomes the file's home and announces it to every other
- *   server (setHome()).
+ *   server (claimHome()). A file has one home: a server that knows of one does not claim it. If two
+ *   servers create a file before hearing from each other, the one whose name sorts first keeps it
+ *   (settleConflict()). A directory is different: every server that creates it keeps its own.
  * - When it removes a file it is home of, it tells every other server to forget it (remove()).
  *   A migration, or a rename, is a removal followed by a creation.
  * - A server that does not know a file asks every other server (lookup()). The home answers
@@ -127,6 +129,24 @@ class HomeNodeService {
     void setHome(const std::filesystem::path &path);
 
     /**
+     * @brief Make this server the home of a file, as setHome() does, unless another server is.
+     * Announces it only if the file had no known home.
+     * @param path the file, just produced on this server
+     * @return true if this server is the home of @p path
+     */
+    [[nodiscard]] bool claimHome(const std::filesystem::path &path);
+
+    /**
+     * @brief Settle which server keeps a file that this server and another one both created. The
+     * one whose name sorts first keeps it: either this server records the other as the home, or it
+     * announces the file again, for the other server and those that heard from it last.
+     * @param path a file, not a directory
+     * @param other the server that announced it
+     * @return true if this server gave the file up
+     */
+    [[nodiscard]] bool settleConflict(const std::filesystem::path &path, const std::string &other);
+
+    /**
      * @brief Forget a file. If this server was its home, tell every other server to forget it.
      * @param path the file, just removed
      * @return 1 if this server knew @p path, 2 otherwise, as rmdir replies to its clients
@@ -156,8 +176,9 @@ class HomeNodeService {
      * @p home removed it.
      * @param path the file
      * @param home the server that removed it
+     * @return true if the path was recorded as held by @p home
      */
-    void forget(const std::filesystem::path &path, const std::string &home);
+    bool forget(const std::filesystem::path &path, const std::string &home);
 
     /**
      * @brief Answer another server's lookup: whether this server is the home of a file.

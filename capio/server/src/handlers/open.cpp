@@ -29,11 +29,11 @@ void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bo
     CapioFile &c_file = c_file_opt ? c_file_opt->get() : storage_manager->addFile(path);
     storage_manager->addFileToTid(tid, fd, path, offset);
 
-    if (c_file.isFirstWrite() && is_creat) {
+    if (is_creat && c_file.claimFirstWrite()) {
         client_manager->registerProducedFile(tid, path);
-        c_file.registerFirstWrite();
-        home_node_service->setHome(path);
-        storage_manager->updateDirectory(tid, path);
+        if (home_node_service->claimHome(path)) {
+            storage_manager->updateDirectory(tid, path);
+        }
     }
 }
 
@@ -61,7 +61,7 @@ void handle_create(int tid, int fd, const std::filesystem::path &path) {
 void handle_create_exclusive(int tid, int fd, const std::filesystem::path &path) {
     START_LOG(gettid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
 
-    if (storage_manager->tryGet(path)) {
+    if (storage_manager->tryGet(path) || home_node_service->getHome(path)) {
         client_manager->replyToClient(tid, 1);
     } else {
         client_manager->replyToClient(tid, 0);

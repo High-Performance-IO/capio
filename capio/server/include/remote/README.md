@@ -37,7 +37,11 @@ homes, through the communication backend, as ARP keeps a table of addresses:
 | `LOCATION_ANSWER <id> <0 or 1> <path>` | to the server that asked | whether the sender is the home of `path` |
 
 Every server answers a query, so a lookup of a file that no server holds ends as soon as all have
-answered. A server waiting for a file to be created is woken by its announcement, and asks again
+answered. A file has one home, the server of its first producer; if two servers announce a file they both created, the one
+whose name sorts first keeps it. Only the home unlinks or renames a file: the other servers send it the request
+(`UNLINK <tid> <path>`, `RENAME <tid> <old size> <old path><new path>`), and its reply answers the client.
+
+A server waiting for a file to be created is woken by its announcement, and asks again
 every 500 ms in case the announcement was sent before it could receive it, as with MTCL, whose
 servers connect as they discover each other. A rename or a migration is a removal followed by a
 creation; a `LOCATION_FORGET` removes a path only if the sender is still its recorded home, so it
