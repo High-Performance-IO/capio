@@ -18,17 +18,17 @@ std::uint64_t ThreadManager::enter(const Kind kind, std::string name) {
 }
 
 void ThreadManager::leave(const std::uint64_t id) {
-    {
-        const std::lock_guard lock(_mutex);
-        const auto it = _running.find(id);
-        if (it == _running.end()) {
-            return;
-        }
-        if (it->second.kind == Kind::TASK) {
-            --_tasks;
-        }
-        _running.erase(it);
+    const std::lock_guard lock(_mutex);
+    const auto it = _running.find(id);
+    if (it == _running.end()) {
+        return;
     }
+    if (it->second.kind == Kind::TASK) {
+        --_tasks;
+    }
+    _running.erase(it);
+    // Notified under the lock: once the thread is erased, running() is empty and the owner may
+    // destroy the manager, so after releasing the lock this thread must not touch it again
     _task_ended.notify_all();
 }
 
