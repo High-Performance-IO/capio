@@ -26,13 +26,10 @@ inline void remote_location_announce_handler(const RemoteRequest &request) {
         return;
     }
     // Both servers created the file before hearing from each other: only one keeps it, and gets
-    // what the other one wrote
+    // what this one wrote
     if (home_node_service->settleConflict(path, request.get_source())) {
         storage_manager->removeFromDirectory(path);
         const auto sectors = c_file->get().getSectors();
-        if (sectors.empty()) {
-            home_node_service->forwardData(path, c_file->get(), 0, 0); // only creates the file
-        }
         for (const auto &[start, end] : sectors) {
             home_node_service->forwardData(path, c_file->get(), start, end);
         }
