@@ -92,7 +92,7 @@ class HomeNodeService {
     /**
      * @brief Give a file just produced here its home, if it has none: this server with the create
      * policy, the designated node with the manual one. If that is another server, the caller sends
-     * it the file with forwardData(). A designated node that does not connect in time is ignored,
+     * it the file with forward_data(). A designated node that does not connect in time is ignored,
      * with a warning.
      * @return true if this server is the home
      */
