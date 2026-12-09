@@ -152,7 +152,10 @@ inline void remote_rename_handler(const RemoteRequest &request) {
     const std::filesystem::path newpath = paths.substr(old_size);
     long result                         = 1;
     if (home_node_service->isHomeNode(oldpath)) {
-        result = newpath.empty() ? local_leave(-1, oldpath) : local_rename(-1, oldpath, newpath);
+        if (const auto c_file = storage_manager->tryGet(oldpath)) {
+            c_file->get().renameLocal(-1, newpath);
+            result = 0;
+        }
     }
     const std::string message =
         server_request(CAPIO_SERVER_REQUEST_RENAME_REPLY, oldpath.native() + newpath.native(), tid,

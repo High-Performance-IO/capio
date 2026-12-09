@@ -154,14 +154,6 @@ void read_fs_handler(const char *const str);
 void handle_rename(int tid, const std::filesystem::path &oldpath,
                    const std::filesystem::path &newpath);
 
-/// @brief Rename a file this server holds, as its home: @p tid is -1 if another server asked.
-/// @return the reply to the client: 0, or 1 if the file is not here
-long local_rename(int tid, const std::filesystem::path &oldpath,
-                 const std::filesystem::path &newpath);
-
-/// @brief As local_rename(), for a file that leaves CAPIO_DIR: see handle_leave()
-long local_leave(int tid, const std::filesystem::path &oldpath);
-
 /// @brief The home answered a rename: let the descriptors open here follow the file, and answer
 /// the client. @p result is 0 if the home renamed it.
 void complete_rename(int tid, long result, const std::filesystem::path &oldpath,

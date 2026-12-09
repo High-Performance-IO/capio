@@ -152,6 +152,11 @@ class CapioFile {
     /// CAPIO_DIR: its name goes, the file stays for the descriptors open on it.
     void rename(int tid, const std::filesystem::path &newpath);
 
+    /// @brief Rename the file on this server, which is its home: @p tid is -1 if another server
+    /// asked. An empty @p newpath makes the file leave CAPIO_DIR, keeping its descriptors under a
+    /// name no virtual path has. A file already named @p newpath is replaced.
+    void renameLocal(int tid, const std::filesystem::path &newpath);
+
     /// @brief Drop the file because another one is renamed onto its name, wherever its home is.
     /// A file still open here keeps its data, under a nameless key. The file must not be used
     /// afterwards.

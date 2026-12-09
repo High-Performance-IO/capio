@@ -7,6 +7,7 @@
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
+#include "utils/filesystem.hpp"
 #include "utils/server_state.hpp"
 
 // The operations that answer a client with what the file holds. A producer sees the file it
@@ -80,9 +81,47 @@ void CapioFile::rename(const int tid, const std::filesystem::path &newpath) {
         CapioRemoteFile(_path, *home).rename(tid, newpath);
         return;
     }
-    const std::filesystem::path path = _path; // the rename changes the path of this file
-    client_manager->replyToClient(tid, newpath.empty() ? local_leave(tid, path)
-                                                       : local_rename(tid, path, newpath));
+    renameLocal(tid, newpath);
+    client_manager->replyToClient(tid, 0);
+}
+
+void CapioFile::renameLocal(const int tid, const std::filesystem::path &newpath) {
+    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
+              newpath.c_str());
+    const std::filesystem::path oldpath = _path; // the rename changes the path of this file
+    if (newpath.empty()) {
+        storage_manager->rename(oldpath, StorageManager::namelessKey());
+        if (tid < 0) {
+            client_manager->forgetProducedFiles(oldpath);
+        } else {
+            client_manager->removeProducedFile(tid, oldpath);
+        }
+        storage_manager->removeFromDirectory(oldpath);
+        home_node_service->remove(oldpath);
+        return;
+    }
+    if (oldpath == newpath) {
+        return; // it must not be dropped as the file it replaces
+    }
+    if (const auto replaced = storage_manager->resolve(newpath, false)) {
+        replaced->get().dropAsReplaced();
+    }
+    storage_manager->rename(oldpath, newpath);
+    // The renaming process produced the file it renames: commit it under its new name
+    if (tid < 0) {
+        client_manager->renameProducedFiles(oldpath, newpath);
+    } else if (const auto &produced = client_manager->getProducedFiles(tid);
+               produced.find(oldpath) != produced.end()) {
+        client_manager->removeProducedFile(tid, oldpath);
+        client_manager->registerProducedFile(tid, newpath);
+    }
+    // Drop the old name from its directory: updateDirectory appends newpath's entry without
+    // checking for one already there.
+    storage_manager->removeFromDirectory(oldpath);
+    if (storage_manager->tryGet(get_parent_dir_path(newpath))) {
+        storage_manager->updateDirectory(tid, newpath);
+    }
+    home_node_service->rename(oldpath, newpath);
 }
 
 void CapioFile::dropAsReplaced() {
