@@ -8,7 +8,6 @@
 
 #include "client-manager/client_manager.hpp"
 #include "remote/home_node_service.hpp"
-#include "remote/messages.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -50,7 +49,7 @@ void unlink_handler(const char *const str) {
         return;
     }
     if (const auto home = remote_home(path)) {
-        send_request(CAPIO_SERVER_REQUEST_UNLINK, std::to_string(tid) + " ", path, *home);
+        backend->send_message(CAPIO_SERVER_REQUEST_UNLINK, std::to_string(tid) + " ", path, *home);
         return;
     }
     client_manager->replyToClient(tid, unlink_here(path));

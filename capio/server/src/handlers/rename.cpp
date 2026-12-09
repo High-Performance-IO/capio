@@ -8,7 +8,6 @@
 
 #include "client-manager/client_manager.hpp"
 #include "remote/home_node_service.hpp"
-#include "remote/messages.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -23,7 +22,7 @@ std::string nameless_file_key() {
 void drop_replaced(const std::filesystem::path &path) {
     const auto home = home_node_service->getHome(path);
     if (home && *home != backend->get_node_name()) {
-        send_request(CAPIO_SERVER_REQUEST_UNLINK, "-1 ", path, *home);
+        backend->send_message(CAPIO_SERVER_REQUEST_UNLINK, "-1 ", path, *home);
         home_node_service->forget(path, *home);
     } else if (home) {
         home_node_service->remove(path);
@@ -100,7 +99,7 @@ namespace {
 void rename_or_ask_home(const int tid, const std::filesystem::path &oldpath,
                         const std::filesystem::path &newpath) {
     if (const auto home = remote_home(oldpath)) {
-        send_request(CAPIO_SERVER_REQUEST_RENAME,
+        backend->send_message(CAPIO_SERVER_REQUEST_RENAME,
                               rename_fields(std::to_string(tid) + " ", oldpath),
                               oldpath.native() + newpath.native(), *home);
         return;

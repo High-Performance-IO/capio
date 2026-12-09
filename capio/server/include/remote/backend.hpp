@@ -1,6 +1,8 @@
 #ifndef CAPIO_SERVER_REMOTE_BACKEND_HPP
 #define CAPIO_SERVER_REMOTE_BACKEND_HPP
 #include <charconv>
+#include <cstdio>
+#include <filesystem>
 #include <limits>
 #include <set>
 #include <string>
@@ -37,6 +39,18 @@ class Backend {
   protected:
     int n_servers;
     std::string node_name;
+
+    /// @brief A request as send_message() writes it, ended by a terminator of its own: the
+    /// backends send message_len bytes (MTCL) or message_len + 1 (MPI), so that both read only
+    /// what the string holds
+    static std::string _format(const int code, const std::string &fields,
+                               const std::filesystem::path &path) {
+        char code_str[16];
+        snprintf(code_str, sizeof(code_str), "%04d ", code);
+        std::string message = code_str + fields + path.native();
+        message.push_back('\0');
+        return message;
+    }
 
   public:
     explicit Backend(unsigned int node_name_max_length);
@@ -103,6 +117,28 @@ class Backend {
      * @param target
      */
     virtual void send_request(const char *message, int message_len, const std::string &target) = 0;
+
+    /**
+     * @brief Send a request written as "<code> <fields><path>": the path goes last, so that it may
+     * hold spaces, and each of the fields is followed by a space.
+     * @param code request code, one of CAPIO_SERVER_REQUEST_*
+     * @param fields the fields before the path, may be empty
+     * @param path the file, or the paths, the request is about
+     * @param target Destination server identifier
+     */
+    void send_message(int code, const std::string &fields, const std::filesystem::path &path,
+                      const std::string &target) {
+        const std::string message = _format(code, fields, path);
+        send_request(message.c_str(), static_cast<int>(message.size()), target);
+    }
+
+    /// @brief As send_message(), followed by the file payload [@p shm, @p shm + @p nbytes) as
+    /// send_file() does
+    void send_message(int code, const std::string &fields, const std::filesystem::path &path,
+                      char *shm, long int nbytes, const std::string &target) {
+        const std::string message = _format(code, fields, path);
+        send_file(message.c_str(), static_cast<int>(message.size()), shm, nbytes, target);
+    }
 
     /**
      * Connect this server instance to a remote server instance
