@@ -116,11 +116,13 @@ inline void remote_unlink_reply_handler(const RemoteRequest &request) {
               request.get_content());
     int tid;
     long result;
-    if (sscanf(request.get_content(), "%d %ld", &tid, &result) != 2) {
+    const int fields = sscanf(request.get_content(), "%d %ld", &tid, &result);
+    if (fields < 1) {
         LOG("malformed unlink reply");
-        return;
+        return; // no client to answer
     }
-    client_manager->replyToClient(tid, result);
+    // Nobody confirmed the unlink: the client is told the file does not exist
+    client_manager->replyToClient(tid, fields == 2 ? result : -1);
 }
 
 /// Another server asks this one, the home, to rename a file: "<tid> <old size> <old path><new

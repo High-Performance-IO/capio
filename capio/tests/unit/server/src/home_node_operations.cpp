@@ -130,6 +130,14 @@ TEST_F(HomeNodeOperationsTest, AnUnlinkOfARemoteFileIsSentToItsHome) {
     EXPECT_EQ(client.reply(), 0);
 }
 
+TEST_F(HomeNodeOperationsTest, AMalformedUnlinkReplyAnswersTheClientThatTheFileIsNotThere) {
+    home_node_service->learn(path, LATER);
+    unlink_handler((tid() + " " + path).c_str());
+
+    remote_unlink_reply_handler(from(LATER, "0011 " + tid() + " not-a-result"));
+    EXPECT_EQ(client.reply(), -1);
+}
+
 TEST_F(HomeNodeOperationsTest, TheHomeUnlinksTheFileAndAnswers) {
     produce(path, "data");
     ASSERT_EQ(entries("file"), 1);
