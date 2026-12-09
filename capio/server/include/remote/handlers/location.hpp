@@ -9,6 +9,7 @@
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/replication.hpp"
+#include "remote/requests.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/server_state.hpp"
@@ -104,8 +105,8 @@ inline void remote_unlink_handler(const RemoteRequest &request) {
         return;
     }
     const long result = is_home ? unlink_here(path) : -1;
-    backend->send_server_request(request.get_source(), CAPIO_SERVER_REQUEST_UNLINK_REPLY, path, tid,
-                                 result);
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_UNLINK_REPLY, path, tid, result);
+    backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
 
 /// The home answers an unlink: "<tid> <result> <path>"
@@ -146,9 +147,10 @@ inline void remote_rename_handler(const RemoteRequest &request) {
     if (home_node_service->getHome(oldpath) == backend->get_node_name()) {
         result = newpath.empty() ? leave_here(-1, oldpath) : rename_here(-1, oldpath, newpath);
     }
-    backend->send_server_request(request.get_source(), CAPIO_SERVER_REQUEST_RENAME_REPLY,
-                                 oldpath.native() + newpath.native(), tid, result,
-                                 oldpath.native().size());
+    const std::string message =
+        server_request(CAPIO_SERVER_REQUEST_RENAME_REPLY, oldpath.native() + newpath.native(), tid,
+                       result, oldpath.native().size());
+    backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
 
 /// The home answers a rename: "<tid> <result> <old size> <old path><new path>"

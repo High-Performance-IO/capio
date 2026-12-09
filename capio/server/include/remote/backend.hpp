@@ -1,11 +1,8 @@
 #ifndef CAPIO_SERVER_REMOTE_BACKEND_HPP
 #define CAPIO_SERVER_REMOTE_BACKEND_HPP
 #include <charconv>
-#include <cstdio>
-#include <filesystem>
 #include <limits>
 #include <set>
-#include <sstream>
 #include <string>
 
 class RemoteRequest {
@@ -40,27 +37,6 @@ class Backend {
   protected:
     int n_servers;
     std::string node_name;
-
-    /// @brief The one format of the requests between servers: "<code> <field> <field> ... <path>",
-    /// the fields and the path separated by one space. The path (or the paths) is the rest of the
-    /// request, so it may hold spaces, and is left out if empty. The request is ended by a
-    /// terminator of its own, since the backends send message_len bytes (MTCL) or message_len + 1
-    /// (MPI): both read only what the string holds.
-    template <typename... Fields>
-    static std::string _format(const int code, const std::filesystem::path &path,
-                               const Fields &...fields) {
-        char code_str[8];
-        snprintf(code_str, sizeof(code_str), "%04d", code);
-        std::ostringstream message;
-        message << code_str;
-        ((message << ' ' << fields), ...);
-        if (!path.empty()) {
-            message << ' ' << path.native();
-        }
-        std::string text = message.str();
-        text.push_back('\0');
-        return text;
-    }
 
   public:
     explicit Backend(unsigned int node_name_max_length);
@@ -127,30 +103,6 @@ class Backend {
      * @param target
      */
     virtual void send_request(const char *message, int message_len, const std::string &target) = 0;
-
-    /**
-     * @brief Send a request to a server, in the format of _format().
-     * @param target Destination server identifier
-     * @param code request code, one of CAPIO_SERVER_REQUEST_*
-     * @param path the file, or the paths, the request is about: empty if none
-     * @param fields the values that come before the path
-     */
-    template <typename... Fields>
-    void send_server_request(const std::string &target, const int code,
-                             const std::filesystem::path &path, const Fields &...fields) {
-        const std::string message = _format(code, path, fields...);
-        send_request(message.c_str(), static_cast<int>(message.size()), target);
-    }
-
-    /// @brief As send_server_request(), followed by the file payload [@p shm, @p shm + @p nbytes)
-    /// as send_file() does
-    template <typename... Fields>
-    void send_server_file(const std::string &target, char *shm, const long int nbytes,
-                          const int code, const std::filesystem::path &path,
-                          const Fields &...fields) {
-        const std::string message = _format(code, path, fields...);
-        send_file(message.c_str(), static_cast<int>(message.size()), shm, nbytes, target);
-    }
 
     /**
      * Connect this server instance to a remote server instance

@@ -6,6 +6,7 @@
 #include "common/requests.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/requests.hpp"
 #include "remote/replication.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -27,13 +28,16 @@ void forward_data(const std::filesystem::path &path, const CapioFile &c_file, of
         return;
     }
     if (offset >= end) {
-        backend->send_server_request(*home, CAPIO_SERVER_REQUEST_WRITE, path, offset, 0);
+        const std::string message = server_request(CAPIO_SERVER_REQUEST_WRITE, path, offset, 0);
+        backend->send_request(message.c_str(), static_cast<int>(message.size()), *home);
         return;
     }
     while (offset < end) {
         const off64_t nbytes = std::min<off64_t>(end - offset, backend->max_file_transfer_size());
-        backend->send_server_file(*home, c_file.getBuffer() + offset, nbytes,
-                                  CAPIO_SERVER_REQUEST_WRITE, path, offset, nbytes);
+        const std::string message =
+            server_request(CAPIO_SERVER_REQUEST_WRITE, path, offset, nbytes);
+        backend->send_file(message.c_str(), static_cast<int>(message.size()),
+                           c_file.getBuffer() + offset, nbytes, *home);
         offset += nbytes;
     }
 }
@@ -41,7 +45,8 @@ void forward_data(const std::filesystem::path &path, const CapioFile &c_file, of
 void forward_close(const std::filesystem::path &path) {
     if (const auto home = home_node_service->getHome(path);
         home && *home != backend->get_node_name()) {
-        backend->send_server_request(*home, CAPIO_SERVER_REQUEST_CLOSE, path);
+        const std::string message = server_request(CAPIO_SERVER_REQUEST_CLOSE, path);
+        backend->send_request(message.c_str(), static_cast<int>(message.size()), *home);
     }
 }
 

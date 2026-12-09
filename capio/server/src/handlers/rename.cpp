@@ -22,7 +22,8 @@ std::string nameless_file_key() {
 void drop_replaced(const std::filesystem::path &path) {
     const auto home = home_node_service->getHome(path);
     if (home && *home != backend->get_node_name()) {
-        backend->send_server_request(*home, CAPIO_SERVER_REQUEST_UNLINK, path, -1);
+        const std::string message = server_request(CAPIO_SERVER_REQUEST_UNLINK, path, -1);
+        backend->send_request(message.c_str(), static_cast<int>(message.size()), *home);
         home_node_service->forget(path, *home);
     } else if (home) {
         home_node_service->remove(path);
@@ -99,9 +100,10 @@ namespace {
 void rename_or_ask_home(const int tid, const std::filesystem::path &oldpath,
                         const std::filesystem::path &newpath) {
     if (const auto home = remote_home(oldpath)) {
-        backend->send_server_request(*home, CAPIO_SERVER_REQUEST_RENAME,
-                                     oldpath.native() + newpath.native(), tid,
-                                     oldpath.native().size());
+        const std::string message =
+            server_request(CAPIO_SERVER_REQUEST_RENAME, oldpath.native() + newpath.native(), tid,
+                           oldpath.native().size());
+        backend->send_request(message.c_str(), static_cast<int>(message.size()), *home);
         return;
     }
     client_manager->replyToClient(tid, newpath.empty() ? leave_here(tid, oldpath)
