@@ -49,15 +49,6 @@ void handle_local_copy_file_range(const CSCopyFileRange_t &copy, const bool is_p
                                  });
 }
 
-void handle_copy_file_range(const CSCopyFileRange_t &copy, const bool is_prod,
-                            const std::optional<std::string> &home) {
-    if (is_prod || home == backend->get_node_name()) {
-        handle_local_copy_file_range(copy, is_prod);
-    } else {
-        handle_remote_copy_file_range(copy, *home);
-    }
-}
-
 void copy_file_range_handler(const char *const str) {
     CSCopyFileRange_t copy{};
     sscanf(str, "%d %d %d %ld %ld %ld", &copy.tid, &copy.fd_in, &copy.fd_out, &copy.offset_in,
@@ -76,9 +67,10 @@ void copy_file_range_handler(const char *const str) {
         LOG("Waiting on a separate thread for the input to be created");
         thread_manager().startWaiter(
             thread_name("copy_file_range", copy.path_in, copy.tid, "its creation"), [copy] {
-                handle_copy_file_range(copy, false, home_node_service->waitForHome(copy.path_in));
+                home_node_service->waitForHome(copy.path_in);
+                storage_manager->get(copy.path_in).copyFileRange(copy, false);
             });
         return;
     }
-    handle_copy_file_range(copy, is_prod, home_node_service->getHome(copy.path_in));
+    storage_manager->get(copy.path_in).copyFileRange(copy, is_prod);
 }

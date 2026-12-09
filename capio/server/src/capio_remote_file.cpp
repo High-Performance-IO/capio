@@ -2,6 +2,8 @@
 
 #include "calf/StlLogger.h"
 #include "common/requests.hpp"
+#include "handlers.hpp"
+#include "remote/handlers/copy_file_range.hpp"
 #include "remote/backend.hpp"
 #include "remote/requests.hpp"
 #include "storage/capio_file.hpp"
@@ -51,3 +53,54 @@ void CapioRemoteFile::rename(const int tid, const std::filesystem::path &newpath
 }
 
 void CapioRemoteFile::publishCommit() const { CapioCLEngine::get().setCommitted(_path); }
+
+void CapioRemoteFile::read(CapioFile &file, const int tid, const int fd,
+                           const off64_t count) const {
+    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld, home=%s)", tid, fd, count, _home.c_str());
+    const off64_t offset        = storage_manager->getFileOffset(tid, fd);
+    const off64_t end_of_read   = offset + count;
+    const off64_t end_of_sector = file.getSectorEnd(offset);
+
+    if (file.isCommitted() && (end_of_read <= end_of_sector ||
+                               (end_of_sector == CAPIO_SECTOR_NOT_FOUND ? 0 : end_of_sector) ==
+                                   file.getRealFileSize())) {
+        LOG("Handling local read");
+        handle_local_read(tid, fd, count, true);
+    } else if (end_of_read <= end_of_sector) {
+        LOG("Data is present locally and can be served to client");
+        file.createBuffer(_path, false);
+        client_manager->replyToClient(tid, offset, file.getBuffer(), count);
+        storage_manager->setFileOffset(tid, fd, offset + count);
+    } else {
+        LOG("Delegating to backend remote read");
+        handle_remote_read_request(tid, fd, count, false, _home);
+    }
+}
+
+void CapioRemoteFile::getdents(CapioFile &file, const int tid, const int fd,
+                               const off64_t count) const {
+    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld, home=%s)", tid, fd, count, _home.c_str());
+    const off64_t offset        = storage_manager->getFileOffset(tid, fd);
+    const off64_t end_of_read   = offset + count;
+    const off64_t end_of_sector = file.getSectorEnd(offset);
+
+    if (file.isCommitted() && (end_of_read <= end_of_sector ||
+                               (end_of_sector == CAPIO_SECTOR_NOT_FOUND ? 0 : end_of_sector) ==
+                                   file.getRealFileSize())) {
+        LOG("Handling local read");
+        send_dirent_to_client(tid, fd, file, offset, count);
+    } else if (end_of_read <= end_of_sector) {
+        file.createBuffer(_path, false);
+        client_manager->replyToClient(tid, offset, file.getBuffer(), count);
+        storage_manager->setFileOffset(tid, fd, offset + count);
+    } else {
+        LOG("Delegating to backend remote read");
+        handle_remote_read_request(tid, fd, count, true, _home);
+    }
+}
+
+void CapioRemoteFile::stat(const int tid) const { handle_remote_stat_request(tid, _path, _home); }
+
+void CapioRemoteFile::copyFileRange(const CSCopyFileRange_t &copy) const {
+    handle_remote_copy_file_range(copy, _home);
+}

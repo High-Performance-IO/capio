@@ -114,43 +114,6 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
     storage_manager->setFileOffset(tid, fd, process_offset + read_size);
 }
 
-void request_remote_read(int tid, int fd, off64_t count, const std::string &home) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld, home=%s)", tid, fd, count, home.c_str());
-
-    const std::filesystem::path &path = storage_manager->getPath(tid, fd);
-    CapioFile &c_file                 = storage_manager->get(path);
-    off64_t offset                    = storage_manager->getFileOffset(tid, fd);
-    off64_t end_of_read               = offset + count;
-    off64_t end_of_sector             = c_file.getSectorEnd(offset);
-
-    if (c_file.isCommitted() && (end_of_read <= end_of_sector ||
-                                 (end_of_sector == CAPIO_SECTOR_NOT_FOUND ? 0 : end_of_sector) ==
-                                     c_file.getRealFileSize())) {
-        LOG("Handling local read");
-        handle_local_read(tid, fd, count, true);
-    } else if (end_of_read <= end_of_sector) {
-        LOG("Data is present locally and can be served to client");
-        c_file.createBuffer(path, false);
-
-        client_manager->replyToClient(tid, offset, c_file.getBuffer(), count);
-        storage_manager->setFileOffset(tid, fd, offset + count);
-    } else {
-        LOG("Delegating to backend remote read");
-        handle_remote_read_request(tid, fd, count, false, home);
-    }
-}
-
-void wait_for_file(const std::filesystem::path &path, int tid, int fd, off64_t count) {
-    START_LOG(gettid(), "call(path=%s, tid=%d, fd=%d, count=%ld)", path.c_str(), tid, fd, count);
-
-    // check if the file is local or remote
-    if (const auto home = home_node_service->waitForHome(path); home == backend->get_node_name()) {
-        handle_local_read(tid, fd, count, false);
-    } else {
-        request_remote_read(tid, fd, count, home);
-    }
-}
-
 void handle_read(int tid, int fd, off64_t count) {
     START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
 
@@ -158,22 +121,20 @@ void handle_read(int tid, int fd, off64_t count) {
     const std::string &app_name       = client_manager->getAppName(tid);
     bool is_prod =
         CapioCLEngine::get().isProducer(path, app_name) || client_manager->isProducer(tid, path);
-    auto file_location_opt = home_node_service->getHome(path);
 
     LOG("Is producer= %s", is_prod ? "TRUE" : "FALSE");
 
-    if (!file_location_opt && !is_prod) {
+    if (!is_prod && !home_node_service->getHome(path)) {
         LOG("Starting thread to wait for file creation");
         // launch a thread that checks when the file is created
-        thread_manager().startWaiter(thread_name("read", path, tid, "its creation"), wait_for_file,
-                                     path, tid, fd, count);
-    } else if (is_prod || *file_location_opt == backend->get_node_name()) {
-        LOG("File is local. handling local read");
-        handle_local_read(tid, fd, count, is_prod);
-    } else {
-        LOG("File is remote. Delegating to backend remote read");
-        request_remote_read(tid, fd, count, *file_location_opt);
+        thread_manager().startWaiter(thread_name("read", path, tid, "its creation"),
+                                     [path, tid, fd, count] {
+                                         home_node_service->waitForHome(path);
+                                         storage_manager->get(path).read(tid, fd, count, false);
+                                     });
+        return;
     }
+    storage_manager->get(path).read(tid, fd, count, is_prod);
 }
 
 void read_handler(const char *const str) {

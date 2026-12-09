@@ -17,6 +17,7 @@
 #include "common/constants.hpp"
 #include "common/queue.hpp"
 #include "file_buffer.hpp"
+#include "utils/types.hpp"
 
 /**
  * @class CapioFile
@@ -123,6 +124,21 @@ class CapioFile {
 
     /// @brief Tell the home that a producer here closed the file, if it is another server
     void forwardClose() const;
+
+    /// @brief Read @p count bytes for client @p tid from descriptor @p fd, and answer it. A
+    /// producer reads the copy it has, wherever the home is; otherwise a file held elsewhere is
+    /// served from the copy kept here if it holds the data, and the home is asked if not.
+    void read(int tid, int fd, off64_t count, bool is_prod);
+
+    /// @brief As read(), for the entries of a directory
+    void getdents(int tid, int fd, off64_t count, bool is_prod);
+
+    /// @brief Answer client @p tid with the size and kind of the file: from the copy kept here
+    /// if the file is committed or held here, and from the home otherwise
+    void stat(int tid);
+
+    /// @brief Copy from this file, the input of @p copy: as read()
+    void copyFileRange(const CSCopyFileRange_t &copy, bool is_prod);
 
     /// @brief Unlink the file for client @p tid: here if this server is the home, otherwise on the
     /// home, whose answer completes the request. The file must not be used afterwards.
