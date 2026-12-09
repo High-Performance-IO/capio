@@ -109,7 +109,7 @@ inline void remote_unlink_handler(const RemoteRequest &request) {
     }
     const auto c_file = is_home ? storage_manager->tryGet(path) : std::nullopt;
     if (c_file) {
-        c_file->get().unlinkLocal();
+        c_file->get().unlink(-1); // the home: nobody to answer here
     }
     const long result = c_file ? 0 : -1;
     const std::string message = server_request(CAPIO_SERVER_REQUEST_UNLINK_REPLY, path, tid, result);
@@ -153,7 +153,7 @@ inline void remote_rename_handler(const RemoteRequest &request) {
     long result                         = 1;
     if (home_node_service->isHomeNode(oldpath)) {
         if (const auto c_file = storage_manager->tryGet(oldpath)) {
-            c_file->get().renameLocal(-1, newpath);
+            c_file->get().rename(-1, newpath);
             result = 0;
         }
     }
@@ -187,7 +187,7 @@ inline void remote_rename_reply_handler(const RemoteRequest &request) {
     const std::filesystem::path oldpath = paths.substr(0, old_size);
     const std::filesystem::path newpath = paths.substr(old_size);
     if (const auto c_file = storage_manager->tryGet(oldpath)) {
-        c_file->get().renamed(tid, result, newpath);
+        c_file->get().finishRename(tid, result, newpath);
     } else {
         client_manager->replyToClient(tid, result); // dropped here meanwhile
     }

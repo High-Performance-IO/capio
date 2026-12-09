@@ -140,27 +140,20 @@ class CapioFile {
     /// @brief Copy from this file, the input of @p copy: as read()
     void copyFileRange(const CSCopyFileRange_t &copy, bool is_prod);
 
-    /// @brief Unlink the file for client @p tid: here if this server is the home, otherwise on the
-    /// home, whose answer completes the request. The file must not be used afterwards.
+    /// @brief Unlink the file: here if this server is the home, otherwise on the home, whose answer
+    /// completes the request. @p tid is the client to answer, or -1 if another server asked. A
+    /// file still open is kept. The file must not be used afterwards.
     void unlink(int tid);
 
-    /// @brief Remove the file from this server (its data, its directory entry and its home),
-    /// unless it is still open. It is destroyed: it must not be used afterwards.
-    void unlinkLocal();
-
-    /// @brief Rename the file for client @p tid, as unlink(). An empty @p newpath makes it leave
-    /// CAPIO_DIR: its name goes, the file stays for the descriptors open on it.
+    /// @brief Rename the file, as unlink(). An empty @p newpath makes it leave CAPIO_DIR: its name
+    /// goes, the file stays for the descriptors open on it. A file already named @p newpath is
+    /// replaced.
     void rename(int tid, const std::filesystem::path &newpath);
 
-    /// @brief Rename the file on this server, which is its home: @p tid is -1 if another server
-    /// asked. An empty @p newpath makes the file leave CAPIO_DIR, keeping its descriptors under a
-    /// name no virtual path has. A file already named @p newpath is replaced.
-    void renameLocal(int tid, const std::filesystem::path &newpath);
-
-    /// @brief The home answered a rename requested by client @p tid: @p result is 0 if it renamed
+    /// @brief The home answered the rename requested by client @p tid: @p result is 0 if it renamed
     /// the file to @p newpath. The copy kept here follows it, with the files produced and the
     /// descriptors open, and the client is answered.
-    void renamed(int tid, long result, const std::filesystem::path &newpath);
+    void finishRename(int tid, long result, const std::filesystem::path &newpath);
 
     /// @brief Drop the file because another one is renamed onto its name, wherever its home is.
     /// A file still open here keeps its data, under a nameless key. The file must not be used

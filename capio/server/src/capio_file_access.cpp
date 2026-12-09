@@ -74,32 +74,24 @@ void CapioFile::unlink(const int tid) {
         CapioRemoteFile(_path, *home).unlink(tid);
         return;
     }
-    unlinkLocal();
-    client_manager->replyToClient(tid, 0);
-}
-
-void CapioFile::unlinkLocal() {
-    if (!deletable()) {
-        return;
+    if (deletable()) {
+        const std::filesystem::path path = _path; // the removal destroys this file
+        storage_manager->remove(path);
+        storage_manager->removeFromDirectory(path);
+        home_node_service->remove(path);
     }
-    const std::filesystem::path path = _path; // the removal destroys this file
-    storage_manager->remove(path);
-    storage_manager->removeFromDirectory(path);
-    home_node_service->remove(path);
+    if (tid >= 0) {
+        client_manager->replyToClient(tid, 0);
+    }
 }
 
 void CapioFile::rename(const int tid, const std::filesystem::path &newpath) {
+    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
+              newpath.c_str());
     if (const auto home = remoteHome()) {
         CapioRemoteFile(_path, *home).rename(tid, newpath);
         return;
     }
-    renameLocal(tid, newpath);
-    client_manager->replyToClient(tid, 0);
-}
-
-void CapioFile::renameLocal(const int tid, const std::filesystem::path &newpath) {
-    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
-              newpath.c_str());
     const std::filesystem::path oldpath = _path; // the rename changes the path of this file
     if (newpath.empty()) {
         storage_manager->rename(oldpath, StorageManager::namelessKey());
@@ -110,33 +102,33 @@ void CapioFile::renameLocal(const int tid, const std::filesystem::path &newpath)
         }
         storage_manager->removeFromDirectory(oldpath);
         home_node_service->remove(oldpath);
-        return;
+    } else if (oldpath != newpath) { // else it must not be dropped as the file it replaces
+        if (const auto replaced = storage_manager->resolve(newpath, false)) {
+            replaced->get().dropAsReplaced();
+        }
+        storage_manager->rename(oldpath, newpath);
+        // The renaming process produced the file it renames: commit it under its new name
+        if (tid < 0) {
+            client_manager->renameProducedFiles(oldpath, newpath);
+        } else if (const auto &produced = client_manager->getProducedFiles(tid);
+                   produced.find(oldpath) != produced.end()) {
+            client_manager->removeProducedFile(tid, oldpath);
+            client_manager->registerProducedFile(tid, newpath);
+        }
+        // Drop the old name from its directory: updateDirectory appends newpath's entry without
+        // checking for one already there.
+        storage_manager->removeFromDirectory(oldpath);
+        if (storage_manager->tryGet(get_parent_dir_path(newpath))) {
+            storage_manager->updateDirectory(tid, newpath);
+        }
+        home_node_service->rename(oldpath, newpath);
     }
-    if (oldpath == newpath) {
-        return; // it must not be dropped as the file it replaces
+    if (tid >= 0) {
+        client_manager->replyToClient(tid, 0);
     }
-    if (const auto replaced = storage_manager->resolve(newpath, false)) {
-        replaced->get().dropAsReplaced();
-    }
-    storage_manager->rename(oldpath, newpath);
-    // The renaming process produced the file it renames: commit it under its new name
-    if (tid < 0) {
-        client_manager->renameProducedFiles(oldpath, newpath);
-    } else if (const auto &produced = client_manager->getProducedFiles(tid);
-               produced.find(oldpath) != produced.end()) {
-        client_manager->removeProducedFile(tid, oldpath);
-        client_manager->registerProducedFile(tid, newpath);
-    }
-    // Drop the old name from its directory: updateDirectory appends newpath's entry without
-    // checking for one already there.
-    storage_manager->removeFromDirectory(oldpath);
-    if (storage_manager->tryGet(get_parent_dir_path(newpath))) {
-        storage_manager->updateDirectory(tid, newpath);
-    }
-    home_node_service->rename(oldpath, newpath);
 }
 
-void CapioFile::renamed(const int tid, const long result, const std::filesystem::path &newpath) {
+void CapioFile::finishRename(const int tid, const long result, const std::filesystem::path &newpath) {
     const std::filesystem::path oldpath = _path; // the rename changes the path of this file
     if (result == 0 && !newpath.empty()) {
         client_manager->renameProducedFiles(oldpath, newpath);
