@@ -12,6 +12,7 @@
 #include "client-manager/client_manager.hpp"
 #include "common/dirent.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/replication.hpp"
 #include "storage/capio_file.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
@@ -120,7 +121,7 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
     if (c_file.claimFirstWrite() && home_node_service->claimHome(path)) {
         storage_manager->updateDirectory(tid, path);
     }
-    home_node_service->forwardData(path, c_file, offset, end_of_write);
+    forward_data(path, c_file, offset, end_of_write);
 }
 
 /**

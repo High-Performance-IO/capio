@@ -8,11 +8,23 @@
 
 #include "client-manager/client_manager.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/messages.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
 #include "utils/server_state.hpp"
+
+std::optional<std::string> remote_home(const std::filesystem::path &path) {
+    auto home = home_node_service->getHome(path);
+    if (!home && !storage_manager->tryGet(path)) {
+        home = home_node_service->lookup(path);
+    }
+    if (home && *home != backend->get_node_name()) {
+        return home;
+    }
+    return {};
+}
 
 long unlink_here(const std::filesystem::path &path) {
     const auto c_file = storage_manager->tryGet(path);
@@ -37,8 +49,8 @@ void unlink_handler(const char *const str) {
         client_manager->replyToClient(tid, CAPIO_REPLY_EXCLUDED);
         return;
     }
-    if (const auto home = home_node_service->remoteHome(path)) {
-        HomeNodeService::send(CAPIO_SERVER_REQUEST_UNLINK, std::to_string(tid) + " ", path, *home);
+    if (const auto home = remote_home(path)) {
+        send_request(CAPIO_SERVER_REQUEST_UNLINK, std::to_string(tid) + " ", path, *home);
         return;
     }
     client_manager->replyToClient(tid, unlink_here(path));

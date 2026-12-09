@@ -8,18 +8,14 @@
 
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
-#include "client-manager/client_manager.hpp"
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/messages.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/thread_manager.hpp"
 
 namespace {
-
-/// @brief How often the home asks CAPIO-CL whether a file it holds was committed
-constexpr std::chrono::milliseconds COMMIT_POLL_INTERVAL{100};
 
 /// @brief The other servers this one knows of
 std::vector<std::string> other_servers() {
@@ -32,39 +28,18 @@ std::vector<std::string> other_servers() {
     return servers;
 }
 
-/// @brief A request to another server: the code, the fields, and the path (or the paths) last, so
-/// that it is the rest of the request and may hold spaces
-std::string location_request(const int code, const std::string &fields,
-                             const std::filesystem::path &path) {
-    char code_str[16];
-    snprintf(code_str, sizeof(code_str), "%04d ", code);
-    std::string message = code_str + fields + path.native();
-    // The backends send message_len bytes (MTCL) or message_len + 1 (MPI): end the message with
-    // a terminator of its own, so that both read only what the string holds.
-    message.push_back('\0');
-    return message;
-}
-
 } // namespace
 
 HomeNodeService::HomeNodeService(const std::chrono::milliseconds query_timeout,
                                  const std::chrono::milliseconds requery_interval)
     : _query_timeout(query_timeout), _requery_interval(requery_interval) {}
 
-void HomeNodeService::send(const int code, const std::string &fields,
-                            const std::filesystem::path &path, const std::string &target) {
-    START_LOG(gettid(), "call(code=%d, fields=%s, path=%s, target=%s)", code, fields.c_str(),
-              path.c_str(), target.c_str());
-    const std::string message = location_request(code, fields, path);
-    backend->send_request(message.c_str(), static_cast<int>(message.size()), target);
-}
-
 std::size_t HomeNodeService::_broadcast(const int code, const std::string &fields,
                                         const std::filesystem::path &path) {
     START_LOG(gettid(), "call(code=%d, fields=%s, path=%s)", code, fields.c_str(), path.c_str());
     const auto servers = other_servers();
     for (const auto &server : servers) {
-        send(code, fields, path, server);
+        send_request(code, fields, path, server);
     }
     return servers.size();
 }
@@ -100,7 +75,7 @@ std::optional<std::string> HomeNodeService::lookup(const std::filesystem::path &
 
     const std::string fields = std::to_string(query_id) + " ";
     for (const auto &server : servers) {
-        send(CAPIO_SERVER_REQUEST_LOCATION_QUERY, fields, path, server);
+        send_request(CAPIO_SERVER_REQUEST_LOCATION_QUERY, fields, path, server);
     }
 
     std::unique_lock lock(_mutex);
@@ -232,96 +207,6 @@ bool HomeNodeService::isHeldElsewhere(const std::filesystem::path &path) const {
     return home && *home != backend->get_node_name();
 }
 
-void HomeNodeService::forwardData(const std::filesystem::path &path, const CapioFile &c_file,
-                                  off64_t offset, const off64_t end) {
-    START_LOG(gettid(), "call(path=%s, offset=%ld, end=%ld)", path.c_str(), offset, end);
-    const auto home = getHome(path);
-    if (!home || *home == backend->get_node_name()) {
-        return;
-    }
-    if (offset >= end) {
-        send(CAPIO_SERVER_REQUEST_WRITE, std::to_string(offset) + " 0 ", path, *home);
-        return;
-    }
-    while (offset < end) {
-        const off64_t nbytes = std::min<off64_t>(end - offset, backend->max_file_transfer_size());
-        const std::string message =
-            location_request(CAPIO_SERVER_REQUEST_WRITE,
-                             std::to_string(offset) + " " + std::to_string(nbytes) + " ", path);
-        backend->send_file(message.c_str(), static_cast<int>(message.size()),
-                           c_file.getBuffer() + offset, nbytes, *home);
-        offset += nbytes;
-    }
-}
-
-void HomeNodeService::forwardClose(const std::filesystem::path &path) {
-    if (const auto home = getHome(path); home && *home != backend->get_node_name()) {
-        send(CAPIO_SERVER_REQUEST_CLOSE, "", path, *home);
-    }
-}
-
-void HomeNodeService::watchCommit(const std::filesystem::path &path) {
-    thread_manager().startWaiter(
-        thread_name("commit", path, backend->get_node_name(), "CAPIO-CL"), [path] {
-            // CAPIO-CL tells nothing when a file is committed: it is asked, until the file is
-            // committed, removed, or the server stops
-            while (!thread_manager().stopped()) {
-                const auto c_file = storage_manager->tryGet(path);
-                if (!c_file) {
-                    return;
-                }
-                if (c_file->get().isCommitted()) {
-                    return; // by its close
-                }
-                if (CapioCLEngine::get().isCommitted(path)) {
-                    c_file->get().setCommitted();
-                    c_file->get().dump();
-                    return;
-                }
-                std::this_thread::sleep_for(COMMIT_POLL_INTERVAL);
-            }
-        });
-}
-
-void HomeNodeService::receiveData(const std::filesystem::path &path, const std::string &source,
-                                  const off64_t offset, const off64_t nbytes) {
-    START_LOG(gettid(), "call(path=%s, source=%s, offset=%ld, nbytes=%ld)", path.c_str(),
-              source.c_str(), offset, nbytes);
-    const auto existing = storage_manager->tryGet(path);
-    CapioFile &c_file   = existing ? existing->get() : storage_manager->addFile(path);
-    if (nbytes > 0) {
-        c_file.createBuffer(path, true);
-        if (offset + nbytes > c_file.getBufSize()) {
-            c_file.expandBuffer(offset + nbytes);
-        }
-        c_file.readFromNode(source, offset, nbytes);
-        c_file.insertSector(offset, offset + nbytes);
-    }
-    if (c_file.claimFirstWrite()) {
-        if (claimHome(path)) {
-            storage_manager->updateDirectory(-1, path);
-        }
-        watchCommit(path);
-    }
-}
-
-void HomeNodeService::receiveClose(const std::filesystem::path &path) {
-    START_LOG(gettid(), "call(path=%s)", path.c_str());
-    const auto existing = storage_manager->tryGet(path);
-    if (!existing) {
-        LOG("file was removed");
-        return;
-    }
-    CapioFile &c_file = existing->get();
-    c_file.open(); // the close of the other server: it leaves the descriptors open here alone
-    c_file.close();
-    if (CapioCLEngine::get().getCommitRule(path) == capiocl::commitRules::ON_CLOSE &&
-        c_file.closed()) {
-        c_file.setCommitted();
-        c_file.dump();
-    }
-}
-
 int HomeNodeService::remove(const std::filesystem::path &path) {
     START_LOG(gettid(), "call(path=%s)", path.c_str());
     bool was_home;
@@ -382,7 +267,7 @@ void HomeNodeService::answerQuery(const long query_id, const std::filesystem::pa
         const auto it = _homes.find(path);
         holds         = it != _homes.end() && it->second == backend->get_node_name();
     }
-    send(CAPIO_SERVER_REQUEST_LOCATION_ANSWER,
+    send_request(CAPIO_SERVER_REQUEST_LOCATION_ANSWER,
           std::to_string(query_id) + " " + (holds ? "1" : "0") + " ", path, source);
 }
 
@@ -407,13 +292,3 @@ void HomeNodeService::receiveAnswer(const long query_id, const bool holds,
     _changed.notify_all();
 }
 
-std::optional<std::string> HomeNodeService::remoteHome(const std::filesystem::path &path) {
-    auto home = getHome(path);
-    if (!home && !storage_manager->tryGet(path)) {
-        home = lookup(path);
-    }
-    if (home && *home != backend->get_node_name()) {
-        return home;
-    }
-    return {};
-}

@@ -272,6 +272,10 @@ void consent_handler(const char *const str);
 
 void unlink_handler(const char *const str);
 
+/// @brief The server that holds @p path, if it is not this one. Asks the other servers if this one
+/// knows nothing of the file.
+std::optional<std::string> remote_home(const std::filesystem::path &path);
+
 /// @brief Unlink a file this server holds, as the home of it: its data, its entry in the directory
 /// and its home, unless it is still open.
 /// @return the reply to the client: 0, or -1 if the file is not here

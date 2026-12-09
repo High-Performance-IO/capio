@@ -34,7 +34,7 @@ void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bo
         if (home_node_service->claimHome(path)) {
             storage_manager->updateDirectory(tid, path);
         }
-        home_node_service->forwardData(path, c_file, 0, 0); // creates it on a home elsewhere
+        forward_data(path, c_file, 0, 0); // creates it on a home elsewhere
     }
 }
 

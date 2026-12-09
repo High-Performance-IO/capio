@@ -8,6 +8,8 @@
 #include "handlers.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/messages.hpp"
+#include "remote/replication.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/server_state.hpp"
@@ -32,7 +34,7 @@ inline void remote_location_announce_handler(const RemoteRequest &request) {
         storage_manager->removeFromDirectory(path);
         const auto sectors = c_file->get().getSectors();
         for (const auto &[start, end] : sectors) {
-            home_node_service->forwardData(path, c_file->get(), start, end);
+            forward_data(path, c_file->get(), start, end);
         }
         if (c_file->get().isCommitted()) {
             CapioCLEngine::get().setCommitted(path); // the new home watches for it
@@ -103,7 +105,7 @@ inline void remote_unlink_handler(const RemoteRequest &request) {
         return;
     }
     const long result = is_home ? unlink_here(path) : -1;
-    HomeNodeService::send(CAPIO_SERVER_REQUEST_UNLINK_REPLY,
+    send_request(CAPIO_SERVER_REQUEST_UNLINK_REPLY,
                           std::to_string(tid) + " " + std::to_string(result) + " ", path,
                           request.get_source());
 }
@@ -144,7 +146,7 @@ inline void remote_rename_handler(const RemoteRequest &request) {
     if (home_node_service->getHome(oldpath) == backend->get_node_name()) {
         result = newpath.empty() ? leave_here(-1, oldpath) : rename_here(-1, oldpath, newpath);
     }
-    HomeNodeService::send(CAPIO_SERVER_REQUEST_RENAME_REPLY,
+    send_request(CAPIO_SERVER_REQUEST_RENAME_REPLY,
                           rename_fields(std::to_string(tid) + " " + std::to_string(result) + " ",
                                         oldpath),
                           oldpath.native() + newpath.native(), request.get_source());
@@ -182,13 +184,12 @@ inline void remote_write_handler(const RemoteRequest &request) {
         LOG("malformed write");
         return;
     }
-    home_node_service->receiveData(request.get_content() + path_start, request.get_source(), offset,
-                                   nbytes);
+    receive_data(request.get_content() + path_start, request.get_source(), offset, nbytes);
 }
 
 /// A producer on another server closed a file this server holds: "<path>"
 inline void remote_close_handler(const RemoteRequest &request) {
-    HomeNodeService::receiveClose(request.get_content());
+    receive_close(request.get_content());
 }
 
 #endif // CAPIO_SERVER_REMOTE_HANDLERS_LOCATION_HPP

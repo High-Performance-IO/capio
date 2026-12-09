@@ -25,15 +25,11 @@ class CapioFile;
  * - the server that creates a file is its home and announces it to the others (claimHome());
  * - the home that removes a file tells the others to forget it (remove());
  * - a server that does not know a file asks the others (lookup());
- * - unlink and rename are done by the home: the handlers send it the request (send()).
  *
  * The home follows the policy `storage.home_node` of CAPIO-CL: `create` (default) is the server of
- * the first producer, a node name (manual) is that server. A server producing a file held elsewhere
- * sends the home its data (forwardData()) and closes (forwardClose()). The commit goes through
- * CAPIO-CL: the producer's server records it with Engine::setCommitted(), the home watches for it
- * (watchCommit()).
+ * the first producer, a node name (manual) is that server. It does nothing else: what is done to a
+ * file once its home is known (data, unlink, rename) is up to the handlers.
  *
- * Thread id -1 stands for no client of this server: another server asked the operation.
  * Lookups and waits block until the other servers answer: never call them from the remote listener
  * thread.
  */
@@ -125,37 +121,8 @@ class HomeNodeService {
     /// @return true if the path was recorded as held by @p home
     bool forget(const std::filesystem::path &path, const std::string &home);
 
-    /// @brief The server that holds @p path, if it is not this one. Asks the other servers if this
-    /// one knows nothing of the file.
-    [[nodiscard]] std::optional<std::string> remoteHome(const std::filesystem::path &path);
-
-    /// @brief Send a request to the server @p target. The path goes last, so it may hold spaces.
-    static void send(int code, const std::string &fields, const std::filesystem::path &path,
-                     const std::string &target);
-
     /// @brief Whether another server is known to hold a file
     [[nodiscard]] bool isHeldElsewhere(const std::filesystem::path &path) const;
-
-    /// @brief Send the home the data [@p offset, @p end) written here. Nothing if this server is
-    /// the home or it is unknown. With @p end equal to @p offset the home only creates the file.
-    void forwardData(const std::filesystem::path &path, const CapioFile &c_file, off64_t offset,
-                     off64_t end);
-
-    /// @brief Tell the home that a producer here closed the file
-    void forwardClose(const std::filesystem::path &path);
-
-    /// @brief Another server sent data it wrote, or created the file here. Called by the remote
-    /// listener thread.
-    void receiveData(const std::filesystem::path &path, const std::string &source, off64_t offset,
-                     off64_t nbytes);
-
-    /// @brief A producer on another server closed the file: count it, and commit the file if its
-    /// rule is on_close and all closes happened
-    static void receiveClose(const std::filesystem::path &path);
-
-    /// @brief Commit a file held here when CAPIO-CL says it was committed elsewhere. CAPIO-CL has
-    /// no notification, so a waiter polls it.
-    static void watchCommit(const std::filesystem::path &path);
 
     /// @brief Answer another server's lookup: whether this server is the home of the file
     void answerQuery(long query_id, const std::filesystem::path &path,
