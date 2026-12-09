@@ -272,12 +272,6 @@ void HomeNodeService::forwardClose(const std::filesystem::path &path) {
     }
 }
 
-void HomeNodeService::publishCommit(const std::filesystem::path &path) const {
-    if (isHeldElsewhere(path)) {
-        CapioCLEngine::get().setCommitted(path);
-    }
-}
-
 void HomeNodeService::watchCommit(const std::filesystem::path &path) {
     thread_manager().startWaiter(
         thread_name("commit", path, backend->get_node_name(), "CAPIO-CL"), [path] {

@@ -30,7 +30,7 @@ class CapioFile;
  * The home follows the policy `storage.home_node` of CAPIO-CL: `create` (default) is the server of
  * the first producer, a node name (manual) is that server. A server producing a file held elsewhere
  * sends the home its data (forwardData()) and closes (forwardClose()). The commit goes through
- * CAPIO-CL: the producer's server records it (publishCommit()), the home watches for it
+ * CAPIO-CL: the producer's server records it with Engine::setCommitted(), the home watches for it
  * (watchCommit()).
  *
  * Thread id -1 stands for no client of this server: another server asked the operation.
@@ -178,10 +178,6 @@ class HomeNodeService {
 
     /// @brief Tell the home that a producer here closed the file
     void forwardClose(const std::filesystem::path &path);
-
-    /// @brief Record in CAPIO-CL that a producer here committed a file held elsewhere. The home
-    /// sees it with watchCommit().
-    void publishCommit(const std::filesystem::path &path) const;
 
     /// @brief Another server sent data it wrote, or created the file here. Called by the remote
     /// listener thread.

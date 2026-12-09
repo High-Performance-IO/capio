@@ -8,6 +8,7 @@
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
 #include "storage/manager.hpp"
+#include "utils/capiocl_adapter.hpp"
 #include "utils/server_state.hpp"
 
 // Requests of the HomeNodeService. The path (or the paths) is always the last field and the rest
@@ -36,7 +37,7 @@ inline void remote_location_announce_handler(const RemoteRequest &request) {
             home_node_service->forwardData(path, c_file->get(), start, end);
         }
         if (c_file->get().isCommitted()) {
-            home_node_service->publishCommit(path);
+            CapioCLEngine::get().setCommitted(path); // the new home watches for it
         }
     }
 }

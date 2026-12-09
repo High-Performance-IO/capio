@@ -47,7 +47,7 @@ void handle_exit_group(int tid) {
                 LOG("Setting file %s to complete", path.c_str());
                 c_file.setCommitted();
                 if (home_node_service->isHeldElsewhere(path)) {
-                    home_node_service->publishCommit(path);
+                    CapioCLEngine::get().setCommitted(path); // the home watches for it
                 } else {
                     c_file.dump();
                 }
