@@ -151,10 +151,10 @@ class CopyFileRangeTest : public testing::Test {
     }
 
     // The input is stored on this node.
-    void input_is_local() { home_node_service->learn(path_in, backend->get_node_name()); }
+    void input_is_local() { home_node_service->setHome(path_in, backend->get_node_name()); }
 
     // The input is stored on another node.
-    void input_is_remote() { home_node_service->learn(path_in, REMOTE_NODE); }
+    void input_is_remote() { home_node_service->setHome(path_in, REMOTE_NODE); }
 
     int pending_responses() const {
         int value = 0;

@@ -19,7 +19,7 @@ extern capiocl::engine::Engine *capio_cl_engine;
 /*
  * Reads, stats and listings of a file whose home is another server, "peer", or whose home is not
  * known yet. There is one server here: the other one is the recording backend, and the home is
- * what learn() says, as when the peer announces the file.
+ * what setHome() says, as when the peer announces the file.
  */
 class RemoteHomeTest : public testing::Test {
   protected:
@@ -45,8 +45,8 @@ class RemoteHomeTest : public testing::Test {
             storage_manager->removeFromTid(TID, FD);
             storage_manager->remove(path);
         }
-        home_node_service->forget(path, PEER);
-        home_node_service->forget(path, backend->get_node_name());
+        home_node_service->dropHome(path, PEER);
+        home_node_service->dropHome(path, backend->get_node_name());
     }
 
     /// @brief A file open by the client at @p offset, holding @p data as far as this server knows
@@ -80,7 +80,7 @@ class RemoteHomeTest : public testing::Test {
 
 TEST_F(RemoteHomeTest, AReadOfDataThisServerHasIsServedHere) {
     open_file("0123456789", 2, false);
-    home_node_service->learn(path, PEER);
+    home_node_service->setHome(path, PEER);
     handle_read(TID, FD, 4);
     EXPECT_EQ(client.reply(), 2 + 4);
     EXPECT_EQ(storage_manager->getFileOffset(TID, FD), 2 + 4);
@@ -91,7 +91,7 @@ TEST_F(RemoteHomeTest, AReadOfACommittedFileEntirelyHereIsALocalRead) {
     CapioFile &c_file = open_file("0123", 0, false);
     c_file.setRealFileSize(4);
     c_file.setCommitted();
-    home_node_service->learn(path, PEER);
+    home_node_service->setHome(path, PEER);
     handle_read(TID, FD, 10); // past the end: the local read answers with what there is
     EXPECT_EQ(client.reply(), 4);
     EXPECT_EQ(recording.count(), 0);
@@ -99,7 +99,7 @@ TEST_F(RemoteHomeTest, AReadOfACommittedFileEntirelyHereIsALocalRead) {
 
 TEST_F(RemoteHomeTest, AReadOfDataThisServerLacksIsAskedOfTheHome) {
     open_file("01", 0, false);
-    home_node_service->learn(path, PEER);
+    home_node_service->setHome(path, PEER);
     handle_read(TID, FD, 8);
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
@@ -111,7 +111,7 @@ TEST_F(RemoteHomeTest, AReadOfAFileWithNoKnownHomeWaitsForIt) {
     open_file("01", 0, false);
     handle_read(TID, FD, 8);
     EXPECT_EQ(recording.message(0, std::chrono::milliseconds(100)), std::nullopt);
-    home_node_service->learn(path, PEER); // as when the peer announces it
+    home_node_service->setHome(path, PEER); // as when the peer announces it
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
     EXPECT_EQ(sent->first, read_request(8, 0, false));
@@ -130,7 +130,7 @@ TEST_F(RemoteHomeTest, AReadOfAFileThatTurnsOutToBeHereIsALocalRead) {
 TEST_F(RemoteHomeTest, AStatOfACommittedFileOfThePeerIsAnsweredHere) {
     CapioFile &c_file = open_file("0123", 0, false);
     c_file.setCommitted();
-    home_node_service->learn(path, PEER);
+    home_node_service->setHome(path, PEER);
     reply_stat(TID, path);
     EXPECT_EQ(client.reply(), 4);
     EXPECT_EQ(client.reply(), 0);
@@ -139,7 +139,7 @@ TEST_F(RemoteHomeTest, AStatOfACommittedFileOfThePeerIsAnsweredHere) {
 
 TEST_F(RemoteHomeTest, AStatOfAFileOfThePeerBeingWrittenIsAskedOfThePeer) {
     open_file("01", 0, false);
-    home_node_service->learn(path, PEER);
+    home_node_service->setHome(path, PEER);
     reply_stat(TID, path);
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
@@ -151,7 +151,7 @@ TEST_F(RemoteHomeTest, AStatOfAFileWithNoKnownHomeWaitsForIt) {
     open_file("01", 0, false);
     reply_stat(TID, path);
     EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
-    home_node_service->learn(path, PEER);
+    home_node_service->setHome(path, PEER);
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
     EXPECT_EQ(sent->first, "0002 " + std::to_string(TID) + " " + path);
@@ -177,7 +177,7 @@ TEST_F(RemoteHomeTest, AStatOfAFileItsProducerHasNotCreatedFails) {
 TEST_F(RemoteHomeTest, AListingOfEntriesThisServerHasIsServedHere) {
     const std::string entries = dirent_named("a") + dirent_named("b");
     open_file(entries, 0, true);
-    home_node_service->learn(path, PEER);
+    home_node_service->setHome(path, PEER);
     handle_getdents(TID, FD, static_cast<off64_t>(entries.size()));
     EXPECT_EQ(client.reply(), static_cast<off64_t>(entries.size()));
     EXPECT_EQ(recording.count(), 0);
@@ -188,7 +188,7 @@ TEST_F(RemoteHomeTest, AListingOfACommittedDirectoryEntirelyHereIsServedHere) {
     CapioFile &c_file         = open_file(entries, 0, true);
     c_file.setRealFileSize(static_cast<off64_t>(entries.size()));
     c_file.setCommitted();
-    home_node_service->learn(path, PEER);
+    home_node_service->setHome(path, PEER);
     handle_getdents(TID, FD, 10 * sizeof(linux_dirent64));
     EXPECT_EQ(client.reply(), static_cast<off64_t>(entries.size()));
     EXPECT_EQ(storage_manager->getFileOffset(TID, FD), static_cast<off64_t>(entries.size()));
@@ -196,7 +196,7 @@ TEST_F(RemoteHomeTest, AListingOfACommittedDirectoryEntirelyHereIsServedHere) {
 
 TEST_F(RemoteHomeTest, AListingOfEntriesThisServerLacksIsAskedOfTheHome) {
     open_file("", 0, true);
-    home_node_service->learn(path, PEER);
+    home_node_service->setHome(path, PEER);
     handle_getdents(TID, FD, sizeof(linux_dirent64));
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
@@ -207,7 +207,7 @@ TEST_F(RemoteHomeTest, AListingOfADirectoryWithNoKnownHomeWaitsForIt) {
     open_file("", 0, true);
     handle_getdents(TID, FD, sizeof(linux_dirent64));
     EXPECT_EQ(recording.message(0, std::chrono::milliseconds(100)), std::nullopt);
-    home_node_service->learn(path, PEER);
+    home_node_service->setHome(path, PEER);
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
     EXPECT_EQ(sent->first, read_request(sizeof(linux_dirent64), 0, true));

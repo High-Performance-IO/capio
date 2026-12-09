@@ -71,7 +71,7 @@ class HomeNodeOperationsTest : public testing::Test {
             }
             for (const auto &home :
                  {backend->get_node_name(), std::string(EARLIER), std::string(LATER)}) {
-                home_node_service->forget(file, home);
+                home_node_service->dropHome(file, home);
             }
         }
     }
@@ -117,7 +117,7 @@ class HomeNodeOperationsTest : public testing::Test {
 };
 
 TEST_F(HomeNodeOperationsTest, AnUnlinkOfARemoteFileIsSentToItsHome) {
-    home_node_service->learn(path, LATER);
+    home_node_service->setHome(path, LATER);
     unlink_handler((tid() + " " + path).c_str());
 
     const auto request = sent("0010 ");
@@ -154,7 +154,7 @@ TEST_F(HomeNodeOperationsTest, AServerThatIsNotTheHomeRefusesToUnlink) {
 }
 
 TEST_F(HomeNodeOperationsTest, ARenameOfARemoteFileIsSentToItsHome) {
-    home_node_service->learn(path, LATER);
+    home_node_service->setHome(path, LATER);
     handle_rename(TID, path, other);
 
     const auto request = sent("0012 ");
@@ -199,7 +199,7 @@ TEST_F(HomeNodeOperationsTest, ARenameOntoAFileReplacesIt) {
 
 TEST_F(HomeNodeOperationsTest, ARenameOntoARemoteFileUnlinksItThere) {
     produce(path, "new");
-    home_node_service->learn(other, LATER);
+    home_node_service->setHome(other, LATER);
 
     handle_rename(TID, path, other);
 
@@ -212,7 +212,7 @@ TEST_F(HomeNodeOperationsTest, ARenameOntoARemoteFileUnlinksItThere) {
 }
 
 TEST_F(HomeNodeOperationsTest, ARemovalByTheHomeDropsWhatThisServerKeptOfTheFile) {
-    home_node_service->learn(path, LATER);
+    home_node_service->setHome(path, LATER);
     storage_manager->addFile(path, 0);
 
     remote_location_forget_handler(from(LATER, "0007 " + path));
@@ -228,7 +228,7 @@ TEST_F(HomeNodeOperationsTest, SeveralProducersOfAFileListItOnce) {
 }
 
 TEST_F(HomeNodeOperationsTest, AProducerOnAnotherServerThanTheHomeSendsItTheData) {
-    home_node_service->learn(path, LATER);
+    home_node_service->setHome(path, LATER);
 
     produce(path, "data");
 

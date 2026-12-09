@@ -349,7 +349,7 @@ off64_t StorageManager::createDirectory(const pid_t tid, const std::filesystem::
             // "/", the CAPIO_DIR of the clients, is local to every server, and the registration of
             // parents stops there
             if (path == "/") {
-                home_node_service->learn(path, backend->get_node_name());
+                home_node_service->setHome(path, backend->get_node_name());
             } else {
                 home_node_service->setHome(path);
                 updateDirectory(tid, path);
