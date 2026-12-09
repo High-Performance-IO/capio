@@ -141,6 +141,17 @@ class StorageManager {
     tryGet(const std::filesystem::path &path) const;
 
     /**
+     * @brief The file at @p path, wherever it is held: the one stored here, or, if some server
+     * holds it, an empty one that stands for it, which forwards what is done to the home.
+     *
+     * @param path The path of the file.
+     * @param ask_servers Whether to ask the other servers if none is known to hold the file.
+     * @return The file, or nothing if no server is known to hold it.
+     */
+    std::optional<std::reference_wrapper<CapioFile>>
+    resolve(const std::filesystem::path &path, bool ask_servers = true);
+
+    /**
      * @brief Retrieves a reference to a CapioFile object from storage.
      *
      * This method searches for the file associated with the given path in the

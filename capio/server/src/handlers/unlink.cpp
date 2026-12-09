@@ -14,30 +14,6 @@
 #include "utils/common.hpp"
 #include "utils/server_state.hpp"
 
-std::optional<std::string> remote_home(const std::filesystem::path &path) {
-    auto home = home_node_service->getHome(path);
-    if (!home && !storage_manager->tryGet(path)) {
-        home = home_node_service->lookup(path);
-    }
-    if (home && *home != backend->get_node_name()) {
-        return home;
-    }
-    return {};
-}
-
-long unlink_here(const std::filesystem::path &path) {
-    const auto c_file = storage_manager->tryGet(path);
-    if (!c_file) {
-        return -1;
-    }
-    if (c_file->get().deletable()) {
-        storage_manager->remove(path);
-        storage_manager->removeFromDirectory(path);
-        home_node_service->remove(path);
-    }
-    return 0;
-}
-
 void unlink_handler(const char *const str) {
     int tid, consumed = 0;
     if (sscanf(str, "%d%n", &tid, &consumed) != 1) {
@@ -48,9 +24,9 @@ void unlink_handler(const char *const str) {
         client_manager->replyToClient(tid, CAPIO_REPLY_EXCLUDED);
         return;
     }
-    if (const auto home = remote_home(path)) {
-        handle_remote_unlink_request(tid, path, *home);
-        return;
+    if (const auto c_file = storage_manager->resolve(path)) {
+        c_file->get().unlink(tid);
+    } else {
+        client_manager->replyToClient(tid, -1); // no server holds it
     }
-    client_manager->replyToClient(tid, unlink_here(path));
 }

@@ -34,4 +34,20 @@ void CapioRemoteFile::forwardClose() const {
     backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
 }
 
+void CapioRemoteFile::unlink(const int tid) const {
+    START_LOG(gettid(), "call(tid=%d, path=%s)", tid, _path.c_str());
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_UNLINK, _path, tid);
+    backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
+}
+
+void CapioRemoteFile::rename(const int tid, const std::filesystem::path &newpath) const {
+    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
+              newpath.c_str());
+    // The two names are written one after the other, so that either may hold spaces
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_RENAME,
+                                               _path.native() + newpath.native(), tid,
+                                               _path.native().size());
+    backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
+}
+
 void CapioRemoteFile::publishCommit() const { CapioCLEngine::get().setCommitted(_path); }

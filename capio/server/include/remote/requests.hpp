@@ -77,29 +77,6 @@ inline void handle_remote_read_request(int tid, int fd, off64_t count, bool is_g
     backend->send_request(message.c_str(), static_cast<int>(message.size()), dest);
 }
 
-/// @brief Ask @p dest, the home of @p path, to unlink it for client @p tid. With a negative @p tid
-/// no client waits: another file was renamed onto this name, and the home drops it.
-inline void handle_remote_unlink_request(int tid, const std::filesystem::path &path,
-                                         const std::string &dest) {
-    START_LOG(gettid(), "call(tid=%d, path=%s, dest=%s)", tid, path.c_str(), dest.c_str());
-    const std::string message = server_request(CAPIO_SERVER_REQUEST_UNLINK, path, tid);
-    backend->send_request(message.c_str(), static_cast<int>(message.size()), dest);
-}
-
-/// @brief Ask @p dest, the home of @p oldpath, to rename it to @p newpath for client @p tid, or to
-/// make it leave CAPIO_DIR if @p newpath is empty
-inline void handle_remote_rename_request(int tid, const std::filesystem::path &oldpath,
-                                         const std::filesystem::path &newpath,
-                                         const std::string &dest) {
-    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s, dest=%s)", tid, oldpath.c_str(),
-              newpath.c_str(), dest.c_str());
-    // The two names are written one after the other, so that either may hold spaces
-    const std::string message = server_request(CAPIO_SERVER_REQUEST_RENAME,
-                                               oldpath.native() + newpath.native(), tid,
-                                               oldpath.native().size());
-    backend->send_request(message.c_str(), static_cast<int>(message.size()), dest);
-}
-
 inline void handle_remote_copy_file_range_request(const int tid, const int fd_in, const int fd_out,
                                                   const std::filesystem::path &path_in,
                                                   const off64_t offset_in, const off64_t offset_out,

@@ -191,6 +191,21 @@ void StorageManager::rename(const std::filesystem::path &oldpath,
     _storage.insert(std::move(node));
 }
 
+std::optional<std::reference_wrapper<CapioFile>>
+StorageManager::resolve(const std::filesystem::path &path, const bool ask_servers) {
+    if (auto c_file = tryGet(path)) {
+        return c_file;
+    }
+    auto home = home_node_service->getHome(path);
+    if (!home && ask_servers) {
+        home = home_node_service->lookup(path);
+    }
+    if (!home) {
+        return {};
+    }
+    return addFile(path);
+}
+
 CapioFile &StorageManager::addFile(const std::filesystem::path &path, const size_t init_size) {
     return _add(path, false, init_size);
 }

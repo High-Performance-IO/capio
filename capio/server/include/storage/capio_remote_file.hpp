@@ -30,6 +30,15 @@ class CapioRemoteFile {
     /// @brief Tell the home that a producer here closed the file
     void forwardClose() const;
 
+    /// @brief Ask the home to unlink the file for client @p tid, whose answer completes the
+    /// client's request. With a negative @p tid no client waits: another file was renamed onto
+    /// this name, and the home drops it.
+    void unlink(int tid) const;
+
+    /// @brief Ask the home to rename the file to @p newpath for client @p tid, or to make it
+    /// leave CAPIO_DIR if @p newpath is empty. The home's answer completes the client's request.
+    void rename(int tid, const std::filesystem::path &newpath) const;
+
     /// @brief Record in CAPIO-CL that the file was committed here, where the home watches for it
     void publishCommit() const;
 };

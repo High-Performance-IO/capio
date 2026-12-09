@@ -124,6 +124,30 @@ class CapioFile {
     /// @brief Tell the home that a producer here closed the file, if it is another server
     void forwardClose() const;
 
+    /// @brief Unlink the file for client @p tid: here if this server is the home, otherwise on the
+    /// home, whose answer completes the request. The file must not be used afterwards.
+    void unlink(int tid);
+
+    /// @brief Rename the file for client @p tid, as unlink(). An empty @p newpath makes it leave
+    /// CAPIO_DIR: its name goes, the file stays for the descriptors open on it.
+    void rename(int tid, const std::filesystem::path &newpath);
+
+    /// @brief Unlink the file here, as its home, unless it is still open. @return the reply to the
+    /// client, 0. The file must not be used afterwards.
+    long unlinkAsHome();
+
+    /// @brief Rename the file here, as its home. @p tid is -1 if another server asked.
+    /// @return the reply to the client, 0
+    long renameAsHome(int tid, const std::filesystem::path &newpath);
+
+    /// @brief As renameAsHome(), for a file that leaves CAPIO_DIR
+    long leaveAsHome(int tid);
+
+    /// @brief Drop the file because another one is renamed onto its name, wherever its home is.
+    /// A file still open here keeps its data, under a nameless key. The file must not be used
+    /// afterwards.
+    void dropAsReplaced();
+
     /// @brief The close rule is met: commit the file. A file held here is also dumped; the home of
     /// a file held elsewhere counts the closes itself.
     void commitOnClose();
