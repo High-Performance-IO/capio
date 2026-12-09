@@ -7,6 +7,7 @@
 #include "client-manager/client_manager.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
+#include "storage/manager.hpp"
 #include "utils/server_state.hpp"
 
 // Requests of the HomeNodeService. The path (or the paths) is always the last field and the rest
@@ -16,14 +17,43 @@
 inline void remote_location_announce_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
-    home_node_service->announced(request.get_content(), request.get_source());
+    const std::filesystem::path path(request.get_content());
+    const auto c_file = storage_manager->tryGet(path);
+    if (!c_file || c_file->get().isDirectory() ||
+        home_node_service->getHome(path) != backend->get_node_name()) {
+        home_node_service->learn(path, request.get_source());
+        return;
+    }
+    // Both servers created the file before hearing from each other: only one keeps it, and gets
+    // what the other one wrote
+    if (home_node_service->settleConflict(path, request.get_source())) {
+        storage_manager->removeFromDirectory(path);
+        const auto sectors = c_file->get().getSectors();
+        home_node_service->forwardData(path, c_file->get(), 0, 0);
+        for (const auto &[start, end] : sectors) {
+            home_node_service->forwardData(path, c_file->get(), start, end);
+        }
+        if (c_file->get().isCommitted()) {
+            home_node_service->publishCommit(path);
+        }
+    }
 }
 
 /// Another server removed a file it was home of: "<path>"
 inline void remote_location_forget_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
-    home_node_service->removed(request.get_content(), request.get_source());
+    const std::filesystem::path path(request.get_content());
+    if (!home_node_service->forget(path, request.get_source())) {
+        return;
+    }
+    // Drop what this server kept of the file, such as data read from it, so that a new file of the
+    // same name does not find it. A file still open here keeps it, as an unlinked file does.
+    if (const auto c_file = storage_manager->tryGet(path);
+        c_file && !c_file->get().isDirectory() && c_file->get().deletable()) {
+        storage_manager->remove(path);
+        storage_manager->removeFromDirectory(path);
+    }
 }
 
 /// Another server asks whether this one holds a file: "<query id> <path>"

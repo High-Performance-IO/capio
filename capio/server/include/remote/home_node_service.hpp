@@ -168,14 +168,6 @@ class HomeNodeService {
     static void completeRename(int tid, long result, const std::filesystem::path &oldpath,
                                const std::filesystem::path &newpath);
 
-    /// @brief Another server announced a file: learn() it, or settleConflict() if this server
-    /// created it too
-    void announced(const std::filesystem::path &path, const std::string &source);
-
-    /// @brief Another server removed a file it was home of: forget() it, and drop what this server
-    /// kept of it, unless it is still open
-    void removed(const std::filesystem::path &path, const std::string &source);
-
     /// @brief Whether another server is known to hold a file
     [[nodiscard]] bool isHeldElsewhere(const std::filesystem::path &path) const;
 

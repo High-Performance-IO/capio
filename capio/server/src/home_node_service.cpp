@@ -572,39 +572,3 @@ void HomeNodeService::completeRename(const int tid, const long result,
     }
     client_manager->replyToClient(tid, result);
 }
-
-void HomeNodeService::announced(const std::filesystem::path &path, const std::string &source) {
-    START_LOG(gettid(), "call(path=%s, source=%s)", path.c_str(), source.c_str());
-    const auto c_file = storage_manager->tryGet(path);
-    if (!c_file || c_file->get().isDirectory() || getHome(path) != backend->get_node_name()) {
-        learn(path, source);
-        return;
-    }
-    // Both servers created the file before hearing from each other: only one keeps it, and gets
-    // what the other one wrote
-    if (settleConflict(path, source)) {
-        storage_manager->removeFromDirectory(path);
-        const auto sectors = c_file->get().getSectors();
-        forwardData(path, c_file->get(), 0, 0);
-        for (const auto &[start, end] : sectors) {
-            forwardData(path, c_file->get(), start, end);
-        }
-        if (c_file->get().isCommitted()) {
-            publishCommit(path);
-        }
-    }
-}
-
-void HomeNodeService::removed(const std::filesystem::path &path, const std::string &source) {
-    START_LOG(gettid(), "call(path=%s, source=%s)", path.c_str(), source.c_str());
-    if (!forget(path, source)) {
-        return;
-    }
-    // Drop what this server kept of the file, such as data read from it, so that a new file of the
-    // same name does not find it. A file still open here keeps it, as an unlinked file does.
-    if (const auto c_file = storage_manager->tryGet(path);
-        c_file && !c_file->get().isDirectory() && c_file->get().deletable()) {
-        storage_manager->remove(path);
-        storage_manager->removeFromDirectory(path);
-    }
-}
