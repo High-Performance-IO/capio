@@ -62,25 +62,12 @@ long leave_here(const int tid, const std::filesystem::path &oldpath) {
     return 0;
 }
 
-namespace {
-
-/// @brief Ask @p home, the server that holds the file, to rename it: its reply answers the client
-void ask_home_to_rename(const std::string &home, const int tid, const std::filesystem::path &oldpath,
-                        const std::filesystem::path &newpath) {
-    const std::string message = server_request(CAPIO_SERVER_REQUEST_RENAME,
-                                               oldpath.native() + newpath.native(), tid,
-                                               oldpath.native().size());
-    backend->send_request(message.c_str(), static_cast<int>(message.size()), home);
-}
-
-} // namespace
-
 void handle_rename(int tid, const std::filesystem::path &oldpath,
                    const std::filesystem::path &newpath) {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, oldpath.c_str(),
               newpath.c_str());
     if (const auto home = remote_home(oldpath)) {
-        ask_home_to_rename(*home, tid, oldpath, newpath);
+        handle_remote_rename_request(tid, oldpath, newpath, *home);
         return;
     }
     client_manager->replyToClient(tid, rename_here(tid, oldpath, newpath));
@@ -89,7 +76,7 @@ void handle_rename(int tid, const std::filesystem::path &oldpath,
 void handle_leave(int tid, const std::filesystem::path &oldpath) {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s)", tid, oldpath.c_str());
     if (const auto home = remote_home(oldpath)) {
-        ask_home_to_rename(*home, tid, oldpath, {});
+        handle_remote_rename_request(tid, oldpath, {}, *home);
         return;
     }
     client_manager->replyToClient(tid, leave_here(tid, oldpath));
@@ -103,8 +90,7 @@ std::string nameless_file_key() {
 void drop_replaced(const std::filesystem::path &path) {
     const auto home = home_node_service->getHome(path);
     if (home && *home != backend->get_node_name()) {
-        const std::string message = server_request(CAPIO_SERVER_REQUEST_UNLINK, path, -1);
-        backend->send_request(message.c_str(), static_cast<int>(message.size()), *home);
+        handle_remote_unlink_request(-1, path, *home);
         home_node_service->forget(path, *home);
     } else if (home) {
         home_node_service->remove(path);
