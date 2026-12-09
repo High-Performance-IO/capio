@@ -16,14 +16,14 @@
 inline void remote_location_announce_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
-    home_node_service->onAnnounce(request.get_content(), request.get_source());
+    home_node_service->announced(request.get_content(), request.get_source());
 }
 
 /// Another server removed a file it was home of: "<path>"
 inline void remote_location_forget_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
-    home_node_service->onForget(request.get_content(), request.get_source());
+    home_node_service->removed(request.get_content(), request.get_source());
 }
 
 /// Another server asks whether this one holds a file: "<query id> <path>"

@@ -214,7 +214,7 @@ class HomeNodeService {
      * @param path the file
      * @param home the server that holds it
      */
-    void setHome(const std::filesystem::path &path, const std::string &home);
+    void learn(const std::filesystem::path &path, const std::string &home);
 
     /**
      * @brief Forget that a server holds a file, without telling anyone: what another server's
@@ -224,7 +224,7 @@ class HomeNodeService {
      * @param home the server that removed it
      * @return true if the path was recorded as held by @p home
      */
-    bool dropHome(const std::filesystem::path &path, const std::string &home);
+    bool forget(const std::filesystem::path &path, const std::string &home);
 
     /**
      * @brief Unlink a file for a client: on this server if it is the home, replying at once, and
@@ -275,20 +275,20 @@ class HomeNodeService {
                                const std::filesystem::path &newpath);
 
     /**
-     * @brief Another server announced that it holds a file: setHome() it, or, if this server created
+     * @brief Another server announced that it holds a file: learn() it, or, if this server created
      * the same file, settleConflict().
      * @param path the file
      * @param source the server that announced it
      */
-    void onAnnounce(const std::filesystem::path &path, const std::string &source);
+    void announced(const std::filesystem::path &path, const std::string &source);
 
     /**
-     * @brief Another server removed a file it was home of: dropHome() it, and drop what this server
+     * @brief Another server removed a file it was home of: forget() it, and drop what this server
      * kept of it, unless it is still open here.
      * @param path the file
      * @param source the server that removed it
      */
-    void onForget(const std::filesystem::path &path, const std::string &source);
+    void removed(const std::filesystem::path &path, const std::string &source);
 
     /**
      * @brief Whether another server is known to hold a file.

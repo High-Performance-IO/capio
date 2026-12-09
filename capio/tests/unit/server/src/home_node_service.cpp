@@ -99,7 +99,7 @@ TEST_F(HomeNodeServiceTest, creatingAFileAnnouncesItToEveryOtherServer) {
 }
 
 TEST_F(HomeNodeServiceTest, lookupOfAKnownFileAsksNoOne) {
-    service.setHome("/capio/file", "peer-a");
+    service.learn("/capio/file", "peer-a");
 
     EXPECT_EQ(service.lookup("/capio/file"), "peer-a");
     EXPECT_TRUE(peers.sent().empty());
@@ -144,7 +144,7 @@ TEST_F(HomeNodeServiceTest, waitForAFileEndsWhenItsCreationIsAnnounced) {
     service.receiveAnswer(id, false, "peer-b");
     EXPECT_EQ(result.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
 
-    service.setHome("/capio/later", "peer-a");
+    service.learn("/capio/later", "peer-a");
 
     ASSERT_EQ(result.wait_for(std::chrono::seconds(5)), std::future_status::ready);
     EXPECT_EQ(result.get(), "peer-a");
@@ -152,7 +152,7 @@ TEST_F(HomeNodeServiceTest, waitForAFileEndsWhenItsCreationIsAnnounced) {
 
 TEST_F(HomeNodeServiceTest, onlyTheHomeOfAFileSaysItHoldsIt) {
     service.setHome("/capio/mine");
-    service.setHome("/capio/theirs", "peer-a");
+    service.learn("/capio/theirs", "peer-a");
     peers.clear();
 
     service.answerQuery(7, "/capio/mine", "peer-b");
@@ -170,7 +170,7 @@ TEST_F(HomeNodeServiceTest, onlyTheHomeOfAFileSaysItHoldsIt) {
 
 TEST_F(HomeNodeServiceTest, removingAFileThisServerHoldsTellsTheOthers) {
     service.setHome("/capio/mine");
-    service.setHome("/capio/theirs", "peer-a");
+    service.learn("/capio/theirs", "peer-a");
     peers.clear();
 
     EXPECT_EQ(service.remove("/capio/mine"), 1);
@@ -201,18 +201,18 @@ TEST_F(HomeNodeServiceTest, renamingAFileMovesItsAnnouncement) {
 
 TEST_F(HomeNodeServiceTest, forgettingAFileThatMovedKeepsItsNewHome) {
     // peer-a removes the file and peer-b creates it again, but peer-b's announcement arrives first
-    service.setHome("/capio/moved", "peer-a");
-    service.setHome("/capio/moved", "peer-b");
-    service.dropHome("/capio/moved", "peer-a");
+    service.learn("/capio/moved", "peer-a");
+    service.learn("/capio/moved", "peer-b");
+    service.forget("/capio/moved", "peer-a");
     EXPECT_EQ(service.getHome("/capio/moved"), "peer-b");
 
-    service.dropHome("/capio/moved", "peer-b");
+    service.forget("/capio/moved", "peer-b");
     EXPECT_FALSE(service.getHome("/capio/moved"));
 }
 
 TEST_F(HomeNodeServiceTest, anotherServerAnnouncingAPathDoesNotTakeItFromThisOne) {
     service.setHome("/capio/dir");
-    service.setHome("/capio/dir", "peer-a");
+    service.learn("/capio/dir", "peer-a");
     EXPECT_EQ(service.getHome("/capio/dir"), self());
 }
 

@@ -85,7 +85,7 @@ TEST(RemoteListenerTest, RequestsGoToTheirHandlersAndInvalidOnesAreIgnored) {
     // The announce made the sender the home of the file
     EXPECT_EQ(home_node_service->getHome("/listener/announced"),
               std::optional<std::string>("peer"));
-    home_node_service->dropHome("/listener/announced", "peer");
+    home_node_service->forget("/listener/announced", "peer");
 }
 
 TEST(StorageAllocatorTest, ARequestLargerThanTheMemoryIsCapped) {

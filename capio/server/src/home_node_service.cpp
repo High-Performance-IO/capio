@@ -368,7 +368,7 @@ void HomeNodeService::rename(const std::filesystem::path &oldpath,
     }
 }
 
-void HomeNodeService::setHome(const std::filesystem::path &path, const std::string &home) {
+void HomeNodeService::learn(const std::filesystem::path &path, const std::string &home) {
     START_LOG(gettid(), "call(path=%s, home=%s)", path.c_str(), home.c_str());
     {
         const std::lock_guard lg(_mutex);
@@ -380,7 +380,7 @@ void HomeNodeService::setHome(const std::filesystem::path &path, const std::stri
     _changed.notify_all();
 }
 
-bool HomeNodeService::dropHome(const std::filesystem::path &path, const std::string &home) {
+bool HomeNodeService::forget(const std::filesystem::path &path, const std::string &home) {
     START_LOG(gettid(), "call(path=%s, home=%s)", path.c_str(), home.c_str());
     const std::lock_guard lg(_mutex);
     if (const auto it = _homes.find(path); it != _homes.end() && it->second == home) {
@@ -453,7 +453,7 @@ void HomeNodeService::_dropReplaced(const std::filesystem::path &path) {
     const auto home = getHome(path);
     if (home && *home != backend->get_node_name()) {
         _send(CAPIO_SERVER_REQUEST_UNLINK, "-1 ", path, *home);
-        dropHome(path, *home);
+        forget(path, *home);
     } else if (home) {
         remove(path);
     }
@@ -573,11 +573,11 @@ void HomeNodeService::completeRename(const int tid, const long result,
     client_manager->replyToClient(tid, result);
 }
 
-void HomeNodeService::onAnnounce(const std::filesystem::path &path, const std::string &source) {
+void HomeNodeService::announced(const std::filesystem::path &path, const std::string &source) {
     START_LOG(gettid(), "call(path=%s, source=%s)", path.c_str(), source.c_str());
     const auto c_file = storage_manager->tryGet(path);
     if (!c_file || c_file->get().isDirectory() || getHome(path) != backend->get_node_name()) {
-        setHome(path, source);
+        learn(path, source);
         return;
     }
     // Both servers created the file before hearing from each other: only one keeps it, and gets
@@ -595,9 +595,9 @@ void HomeNodeService::onAnnounce(const std::filesystem::path &path, const std::s
     }
 }
 
-void HomeNodeService::onForget(const std::filesystem::path &path, const std::string &source) {
+void HomeNodeService::removed(const std::filesystem::path &path, const std::string &source) {
     START_LOG(gettid(), "call(path=%s, source=%s)", path.c_str(), source.c_str());
-    if (!dropHome(path, source)) {
+    if (!forget(path, source)) {
         return;
     }
     // Drop what this server kept of the file, such as data read from it, so that a new file of the
