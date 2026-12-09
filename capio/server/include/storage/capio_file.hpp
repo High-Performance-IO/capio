@@ -144,6 +144,10 @@ class CapioFile {
     /// home, whose answer completes the request. The file must not be used afterwards.
     void unlink(int tid);
 
+    /// @brief Remove the file from this server (its data, its directory entry and its home),
+    /// unless it is still open. It is destroyed: it must not be used afterwards.
+    void unlinkLocal();
+
     /// @brief Rename the file for client @p tid, as unlink(). An empty @p newpath makes it leave
     /// CAPIO_DIR: its name goes, the file stays for the descriptors open on it.
     void rename(int tid, const std::filesystem::path &newpath);

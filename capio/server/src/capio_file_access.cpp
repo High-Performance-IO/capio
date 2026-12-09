@@ -61,8 +61,18 @@ void CapioFile::unlink(const int tid) {
         CapioRemoteFile(_path, *home).unlink(tid);
         return;
     }
+    unlinkLocal();
+    client_manager->replyToClient(tid, 0);
+}
+
+void CapioFile::unlinkLocal() {
+    if (!deletable()) {
+        return;
+    }
     const std::filesystem::path path = _path; // the removal destroys this file
-    client_manager->replyToClient(tid, local_unlink(path));
+    storage_manager->remove(path);
+    storage_manager->removeFromDirectory(path);
+    home_node_service->remove(path);
 }
 
 void CapioFile::rename(const int tid, const std::filesystem::path &newpath) {

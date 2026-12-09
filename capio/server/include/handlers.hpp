@@ -237,11 +237,6 @@ void consent_handler(const char *const str);
 
 void unlink_handler(const char *const str);
 
-/// @brief Unlink a file this server holds, as its home: its data, its entry in the directory and
-/// its home, unless it is still open.
-/// @return the reply to the client: 0, or -1 if the file is not here
-long local_unlink(const std::filesystem::path &path);
-
 /* ---------------------------------------------------------------- write */
 
 void write_handler(const char *const str);

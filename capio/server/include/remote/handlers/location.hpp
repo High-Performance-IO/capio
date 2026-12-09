@@ -107,7 +107,11 @@ inline void remote_unlink_handler(const RemoteRequest &request) {
         }
         return;
     }
-    const long result = is_home ? local_unlink(path) : -1;
+    const auto c_file = is_home ? storage_manager->tryGet(path) : std::nullopt;
+    if (c_file) {
+        c_file->get().unlinkLocal();
+    }
+    const long result = c_file ? 0 : -1;
     const std::string message = server_request(CAPIO_SERVER_REQUEST_UNLINK_REPLY, path, tid, result);
     backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
