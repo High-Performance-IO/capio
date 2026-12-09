@@ -181,10 +181,16 @@ inline void remote_rename_reply_handler(const RemoteRequest &request) {
     if (fields < 3 || path_start == 0 || paths.size() < old_size) {
         LOG("malformed rename reply");
         // Nobody confirmed the rename: the client is told the file does not exist
-        complete_rename(tid, 1, {}, {});
+        client_manager->replyToClient(tid, 1);
         return;
     }
-    complete_rename(tid, result, paths.substr(0, old_size), paths.substr(old_size));
+    const std::filesystem::path oldpath = paths.substr(0, old_size);
+    const std::filesystem::path newpath = paths.substr(old_size);
+    if (const auto c_file = storage_manager->tryGet(oldpath)) {
+        c_file->get().renamed(tid, result, newpath);
+    } else {
+        client_manager->replyToClient(tid, result); // dropped here meanwhile
+    }
 }
 
 /// Commit a file held here when CAPIO-CL says it was committed elsewhere. CAPIO-CL has no

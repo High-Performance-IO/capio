@@ -124,6 +124,17 @@ void CapioFile::renameLocal(const int tid, const std::filesystem::path &newpath)
     home_node_service->rename(oldpath, newpath);
 }
 
+void CapioFile::renamed(const int tid, const long result, const std::filesystem::path &newpath) {
+    const std::filesystem::path oldpath = _path; // the rename changes the path of this file
+    if (result == 0 && !newpath.empty()) {
+        client_manager->renameProducedFiles(oldpath, newpath);
+        if (!storage_manager->tryGet(newpath)) {
+            storage_manager->rename(oldpath, newpath);
+        }
+    }
+    client_manager->replyToClient(tid, result);
+}
+
 void CapioFile::dropAsReplaced() {
     const std::filesystem::path path = _path; // this may be destroyed by the removal
     if (const auto home = remoteHome()) {

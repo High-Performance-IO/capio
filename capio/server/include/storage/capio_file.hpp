@@ -157,6 +157,11 @@ class CapioFile {
     /// name no virtual path has. A file already named @p newpath is replaced.
     void renameLocal(int tid, const std::filesystem::path &newpath);
 
+    /// @brief The home answered a rename requested by client @p tid: @p result is 0 if it renamed
+    /// the file to @p newpath. The copy kept here follows it, with the files produced and the
+    /// descriptors open, and the client is answered.
+    void renamed(int tid, long result, const std::filesystem::path &newpath);
+
     /// @brief Drop the file because another one is renamed onto its name, wherever its home is.
     /// A file still open here keeps its data, under a nameless key. The file must not be used
     /// afterwards.

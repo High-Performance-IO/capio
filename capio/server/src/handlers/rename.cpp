@@ -30,20 +30,6 @@ void handle_leave(int tid, const std::filesystem::path &oldpath) {
     handle_rename(tid, oldpath, {});
 }
 
-void complete_rename(const int tid, const long result, const std::filesystem::path &oldpath,
-                     const std::filesystem::path &newpath) {
-    START_LOG(gettid(), "call(tid=%d, result=%ld, oldpath=%s, newpath=%s)", tid, result,
-              oldpath.c_str(), newpath.c_str());
-    if (result == 0 && !newpath.empty()) {
-        client_manager->renameProducedFiles(oldpath, newpath);
-        // Descriptors open here on the old name follow the file
-        if (storage_manager->tryGet(oldpath) && !storage_manager->tryGet(newpath)) {
-            storage_manager->rename(oldpath, newpath);
-        }
-    }
-    client_manager->replyToClient(tid, result);
-}
-
 void rename_handler(const char *const str) {
     int tid, consumed = 0;
     size_t old_size;

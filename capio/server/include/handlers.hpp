@@ -154,11 +154,6 @@ void read_fs_handler(const char *const str);
 void handle_rename(int tid, const std::filesystem::path &oldpath,
                    const std::filesystem::path &newpath);
 
-/// @brief The home answered a rename: let the descriptors open here follow the file, and answer
-/// the client. @p result is 0 if the home renamed it.
-void complete_rename(int tid, long result, const std::filesystem::path &oldpath,
-                     const std::filesystem::path &newpath);
-
 /**
  * @brief A file renamed out of CAPIO_DIR: its name leaves the server, but the file stays, under a
  * key that no virtual path can name (they all start with "/"), for the descriptors still open on
