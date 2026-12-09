@@ -12,7 +12,7 @@
 #include "client-manager/client_manager.hpp"
 #include "common/dirent.hpp"
 #include "remote/home_node_service.hpp"
-#include "remote/replication.hpp"
+#include "remote/requests.hpp"
 #include "storage/capio_file.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"

@@ -1,17 +1,19 @@
 #ifndef CAPIO_SERVER_REMOTE_HANDLERS_LOCATION_HPP
 #define CAPIO_SERVER_REMOTE_HANDLERS_LOCATION_HPP
 
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 #include "calf/StlLogger.h"
 #include "client-manager/client_manager.hpp"
 #include "handlers.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
-#include "remote/replication.hpp"
 #include "remote/requests.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
+#include "utils/thread_manager.hpp"
 #include "utils/server_state.hpp"
 
 // Requests of the HomeNodeService. The path (or the paths) is always the last field and the rest
@@ -177,6 +179,31 @@ inline void remote_rename_reply_handler(const RemoteRequest &request) {
     complete_rename(tid, result, paths.substr(0, old_size), paths.substr(old_size));
 }
 
+/// Commit a file held here when CAPIO-CL says it was committed elsewhere. CAPIO-CL has no
+/// notification, so a waiter polls it.
+inline void watch_commit(const std::filesystem::path &path) {
+    thread_manager().startWaiter(
+        thread_name("commit", path, backend->get_node_name(), "CAPIO-CL"), [path] {
+            // CAPIO-CL tells nothing when a file is committed: it is asked, until the file is
+            // committed, removed, or the server stops
+            while (!thread_manager().stopped()) {
+                const auto c_file = storage_manager->tryGet(path);
+                if (!c_file) {
+                    return;
+                }
+                if (c_file->get().isCommitted()) {
+                    return; // by its close
+                }
+                if (CapioCLEngine::get().isCommitted(path)) {
+                    c_file->get().setCommitted();
+                    c_file->get().dump();
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        });
+}
+
 /// A producer on another server wrote to, or created, a file this server holds: "<offset> <size>
 /// <path>", followed by the data if the size is not 0
 inline void remote_write_handler(const RemoteRequest &request) {
@@ -189,12 +216,43 @@ inline void remote_write_handler(const RemoteRequest &request) {
         LOG("malformed write");
         return;
     }
-    receive_data(request.get_content() + path_start, request.get_source(), offset, nbytes);
+    const std::filesystem::path path(request.get_content() + path_start);
+    const auto existing = storage_manager->tryGet(path);
+    CapioFile &c_file   = existing ? existing->get() : storage_manager->addFile(path);
+    if (nbytes > 0) {
+        c_file.createBuffer(path, true);
+        if (offset + nbytes > c_file.getBufSize()) {
+            c_file.expandBuffer(offset + nbytes);
+        }
+        c_file.readFromNode(request.get_source(), offset, nbytes);
+        c_file.insertSector(offset, offset + nbytes);
+    }
+    if (c_file.claimFirstWrite()) {
+        if (home_node_service->claimHome(path)) {
+            storage_manager->updateDirectory(-1, path);
+        }
+        watch_commit(path);
+    }
 }
 
-/// A producer on another server closed a file this server holds: "<path>"
+/// A producer on another server closed a file this server holds, which counts the close and
+/// commits the file if its rule is on_close and all closes happened: "<path>"
 inline void remote_close_handler(const RemoteRequest &request) {
-    receive_close(request.get_content());
+    const std::filesystem::path path(request.get_content());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
+    const auto existing = storage_manager->tryGet(path);
+    if (!existing) {
+        LOG("file was removed");
+        return;
+    }
+    CapioFile &c_file = existing->get();
+    c_file.open(); // the close of the other server: it leaves the descriptors open here alone
+    c_file.close();
+    if (CapioCLEngine::get().getCommitRule(path) == capiocl::commitRules::ON_CLOSE &&
+        c_file.closed()) {
+        c_file.setCommitted();
+        c_file.dump();
+    }
 }
 
 #endif // CAPIO_SERVER_REMOTE_HANDLERS_LOCATION_HPP

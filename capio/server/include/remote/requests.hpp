@@ -33,6 +33,40 @@ inline std::string server_request(const int code, const std::filesystem::path &p
     return text;
 }
 
+/// @brief Send the home the data [@p offset, @p end) of a file written here. Nothing if this
+/// server is the home, or the home is unknown. With @p end equal to @p offset the home only
+/// creates the file.
+inline void forward_data(const std::filesystem::path &path, const CapioFile &c_file,
+                         off64_t offset, const off64_t end) {
+    START_LOG(gettid(), "call(path=%s, offset=%ld, end=%ld)", path.c_str(), offset, end);
+    const auto home = home_node_service->getHome(path);
+    if (!home || *home == backend->get_node_name()) {
+        return;
+    }
+    if (offset >= end) {
+        const std::string message = server_request(CAPIO_SERVER_REQUEST_WRITE, path, offset, 0);
+        backend->send_request(message.c_str(), static_cast<int>(message.size()), *home);
+        return;
+    }
+    while (offset < end) {
+        const off64_t nbytes = std::min<off64_t>(end - offset, backend->max_file_transfer_size());
+        const std::string message =
+            server_request(CAPIO_SERVER_REQUEST_WRITE, path, offset, nbytes);
+        backend->send_file(message.c_str(), static_cast<int>(message.size()),
+                           c_file.getBuffer() + offset, nbytes, *home);
+        offset += nbytes;
+    }
+}
+
+/// @brief Tell the home that a producer here closed the file, if the home is another server
+inline void forward_close(const std::filesystem::path &path) {
+    if (const auto home = home_node_service->getHome(path);
+        home && *home != backend->get_node_name()) {
+        const std::string message = server_request(CAPIO_SERVER_REQUEST_CLOSE, path);
+        backend->send_request(message.c_str(), static_cast<int>(message.size()), *home);
+    }
+}
+
 inline void serve_remote_stat_request(const std::filesystem::path &path, int source_tid,
                                       off64_t file_size, bool is_dir, const std::string &dest) {
     const std::string message =
