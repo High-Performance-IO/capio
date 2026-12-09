@@ -138,6 +138,14 @@ TEST_F(HomeNodeOperationsTest, AMalformedUnlinkReplyAnswersTheClientThatTheFileI
     EXPECT_EQ(client.reply(), -1);
 }
 
+TEST_F(HomeNodeOperationsTest, AMalformedRenameReplyAnswersTheClientThatTheFileIsNotThere) {
+    remote_rename_reply_handler(from(LATER, "0013 " + tid() + " 0 not-a-size"));
+    EXPECT_EQ(client.reply(), 1);
+
+    remote_rename_reply_handler(from(LATER, "0013 " + tid() + " 0 99 short"));
+    EXPECT_EQ(client.reply(), 1);
+}
+
 TEST_F(HomeNodeOperationsTest, TheHomeUnlinksTheFileAndAnswers) {
     produce(path, "data");
     ASSERT_EQ(entries("file"), 1);

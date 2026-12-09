@@ -160,14 +160,18 @@ inline void remote_rename_reply_handler(const RemoteRequest &request) {
     int tid, path_start = 0;
     long result;
     std::size_t old_size;
-    if (sscanf(request.get_content(), "%d %ld %zu %n", &tid, &result, &old_size, &path_start) < 3 ||
-        path_start == 0) {
+    const int fields = sscanf(request.get_content(), "%d %ld %zu %n", &tid, &result, &old_size,
+                              &path_start);
+    if (fields < 1) {
         LOG("malformed rename reply");
-        return;
+        return; // no client to answer
     }
-    const std::string paths(request.get_content() + path_start);
-    if (paths.size() < old_size) {
-        LOG("the paths are cut");
+    const std::string paths(fields == 3 && path_start != 0 ? request.get_content() + path_start
+                                                           : "");
+    if (fields < 3 || path_start == 0 || paths.size() < old_size) {
+        LOG("malformed rename reply");
+        // Nobody confirmed the rename: the client is told the file does not exist
+        complete_rename(tid, 1, {}, {});
         return;
     }
     complete_rename(tid, result, paths.substr(0, old_size), paths.substr(old_size));
