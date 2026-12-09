@@ -56,10 +56,20 @@ class HomeNodeService {
     /// @brief How often waitForHome() asks again, in case an announcement was missed
     std::chrono::milliseconds _requery_interval;
 
-    /// @brief Send a request to every other server. The path goes last, so it may hold spaces.
+    /// @brief Send a request to every other server, as Backend::send_server_request()
     /// @return how many servers it was sent to
-    static std::size_t _broadcast(int code, const std::string &fields,
-                                  const std::filesystem::path &path);
+    template <typename... Fields>
+    static std::size_t _broadcast(int code, const std::filesystem::path &path,
+                                  const Fields &...fields) {
+        std::size_t sent = 0;
+        for (const auto &node : backend->get_nodes()) {
+            if (node != backend->get_node_name()) {
+                backend->send_server_request(node, code, path, fields...);
+                ++sent;
+            }
+        }
+        return sent;
+    }
 
     /// @brief The node the manual policy gives @p path to, if any
     static std::optional<std::string> _designatedHome(const std::filesystem::path &path);

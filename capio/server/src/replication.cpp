@@ -27,14 +27,13 @@ void forward_data(const std::filesystem::path &path, const CapioFile &c_file, of
         return;
     }
     if (offset >= end) {
-        backend->send_server_request(CAPIO_SERVER_REQUEST_WRITE, std::to_string(offset) + " 0 ", path, *home);
+        backend->send_server_request(*home, CAPIO_SERVER_REQUEST_WRITE, path, offset, 0);
         return;
     }
     while (offset < end) {
         const off64_t nbytes = std::min<off64_t>(end - offset, backend->max_file_transfer_size());
-        backend->send_server_file(CAPIO_SERVER_REQUEST_WRITE,
-                                  std::to_string(offset) + " " + std::to_string(nbytes) + " ", path,
-                                  c_file.getBuffer() + offset, nbytes, *home);
+        backend->send_server_file(*home, c_file.getBuffer() + offset, nbytes,
+                                  CAPIO_SERVER_REQUEST_WRITE, path, offset, nbytes);
         offset += nbytes;
     }
 }
@@ -42,7 +41,7 @@ void forward_data(const std::filesystem::path &path, const CapioFile &c_file, of
 void forward_close(const std::filesystem::path &path) {
     if (const auto home = home_node_service->getHome(path);
         home && *home != backend->get_node_name()) {
-        backend->send_server_request(CAPIO_SERVER_REQUEST_CLOSE, "", path, *home);
+        backend->send_server_request(*home, CAPIO_SERVER_REQUEST_CLOSE, path);
     }
 }
 

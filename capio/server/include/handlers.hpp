@@ -174,11 +174,6 @@ void read_fs_handler(const char *const str);
 void handle_rename(int tid, const std::filesystem::path &oldpath,
                    const std::filesystem::path &newpath);
 
-/// @brief The fields of a rename request, before the paths: "<tid> [<result>] <old size> "
-inline std::string rename_fields(const std::string &fields, const std::filesystem::path &oldpath) {
-    return fields + std::to_string(oldpath.native().size()) + " ";
-}
-
 /// @brief A key no virtual path can name (they all start with "/"), for a file that lost its name
 /// but may still be open
 std::string nameless_file_key();

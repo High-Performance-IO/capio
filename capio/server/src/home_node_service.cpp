@@ -33,16 +33,6 @@ HomeNodeService::HomeNodeService(const std::chrono::milliseconds query_timeout,
                                  const std::chrono::milliseconds requery_interval)
     : _query_timeout(query_timeout), _requery_interval(requery_interval) {}
 
-std::size_t HomeNodeService::_broadcast(const int code, const std::string &fields,
-                                        const std::filesystem::path &path) {
-    START_LOG(gettid(), "call(code=%d, fields=%s, path=%s)", code, fields.c_str(), path.c_str());
-    const auto servers = other_servers();
-    for (const auto &server : servers) {
-        backend->send_server_request(code, fields, path, server);
-    }
-    return servers.size();
-}
-
 std::optional<std::string> HomeNodeService::getHome(const std::filesystem::path &path) const {
     START_LOG(gettid(), "call(path=%s)", path.c_str());
     const std::lock_guard lg(_mutex);
@@ -72,9 +62,8 @@ std::optional<std::string> HomeNodeService::lookup(const std::filesystem::path &
         _queries.emplace(query_id, Query{servers.size(), {}});
     }
 
-    const std::string fields = std::to_string(query_id) + " ";
     for (const auto &server : servers) {
-        backend->send_server_request(CAPIO_SERVER_REQUEST_LOCATION_QUERY, fields, path, server);
+        backend->send_server_request(server, CAPIO_SERVER_REQUEST_LOCATION_QUERY, path, query_id);
     }
 
     std::unique_lock lock(_mutex);
@@ -122,7 +111,7 @@ void HomeNodeService::setHome(const std::filesystem::path &path) {
         _homes[path] = backend->get_node_name();
     }
     _changed.notify_all();
-    _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, "", path);
+    _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, path);
 }
 
 std::optional<std::string> HomeNodeService::_designatedHome(const std::filesystem::path &path) {
@@ -170,7 +159,7 @@ bool HomeNodeService::claimHome(const std::filesystem::path &path) {
     if (inserted) {
         _changed.notify_all();
         if (is_here) {
-            _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, "", path);
+            _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, path);
         }
     }
     return is_here;
@@ -196,7 +185,7 @@ bool HomeNodeService::settleConflict(const std::filesystem::path &path, const st
     if (give_up) {
         _changed.notify_all();
     } else {
-        _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, "", path);
+        _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, path);
     }
     return give_up;
 }
@@ -220,7 +209,7 @@ int HomeNodeService::remove(const std::filesystem::path &path) {
         _homes.erase(it);
     }
     if (was_home) {
-        _broadcast(CAPIO_SERVER_REQUEST_LOCATION_FORGET, "", path);
+        _broadcast(CAPIO_SERVER_REQUEST_LOCATION_FORGET, path);
     }
     return 1;
 }
@@ -266,8 +255,8 @@ void HomeNodeService::answerQuery(const long query_id, const std::filesystem::pa
         const auto it = _homes.find(path);
         holds         = it != _homes.end() && it->second == backend->get_node_name();
     }
-    backend->send_server_request(CAPIO_SERVER_REQUEST_LOCATION_ANSWER,
-          std::to_string(query_id) + " " + (holds ? "1" : "0") + " ", path, source);
+    backend->send_server_request(source, CAPIO_SERVER_REQUEST_LOCATION_ANSWER, path, query_id,
+                                 holds ? 1 : 0);
 }
 
 void HomeNodeService::receiveAnswer(const long query_id, const bool holds,

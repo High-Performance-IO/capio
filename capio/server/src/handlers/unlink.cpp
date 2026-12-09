@@ -49,7 +49,7 @@ void unlink_handler(const char *const str) {
         return;
     }
     if (const auto home = remote_home(path)) {
-        backend->send_server_request(CAPIO_SERVER_REQUEST_UNLINK, std::to_string(tid) + " ", path, *home);
+        backend->send_server_request(*home, CAPIO_SERVER_REQUEST_UNLINK, path, tid);
         return;
     }
     client_manager->replyToClient(tid, unlink_here(path));
