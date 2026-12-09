@@ -5,6 +5,7 @@
 
 #include "calf/StlLogger.h"
 #include "client-manager/client_manager.hpp"
+#include "handlers.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
 #include "storage/manager.hpp"
@@ -93,7 +94,18 @@ inline void remote_unlink_handler(const RemoteRequest &request) {
         LOG("malformed unlink request");
         return;
     }
-    home_node_service->serveUnlink(tid, request.get_content() + path_start, request.get_source());
+    const std::filesystem::path path(request.get_content() + path_start);
+    const bool is_home = home_node_service->getHome(path) == backend->get_node_name();
+    if (tid < 0) { // another file was renamed onto this name: no reply
+        if (is_home) {
+            drop_replaced(path);
+        }
+        return;
+    }
+    const long result = is_home ? unlink_here(path) : -1;
+    HomeNodeService::send(CAPIO_SERVER_REQUEST_UNLINK_REPLY,
+                          std::to_string(tid) + " " + std::to_string(result) + " ", path,
+                          request.get_source());
 }
 
 /// The home answers an unlink: "<tid> <result> <path>"
@@ -126,8 +138,16 @@ inline void remote_rename_handler(const RemoteRequest &request) {
         LOG("the paths are cut");
         return;
     }
-    home_node_service->serveRename(tid, paths.substr(0, old_size), paths.substr(old_size),
-                                   request.get_source());
+    const std::filesystem::path oldpath = paths.substr(0, old_size);
+    const std::filesystem::path newpath = paths.substr(old_size);
+    long result                         = 1;
+    if (home_node_service->getHome(oldpath) == backend->get_node_name()) {
+        result = newpath.empty() ? leave_here(-1, oldpath) : rename_here(-1, oldpath, newpath);
+    }
+    HomeNodeService::send(CAPIO_SERVER_REQUEST_RENAME_REPLY,
+                          rename_fields(std::to_string(tid) + " " + std::to_string(result) + " ",
+                                        oldpath),
+                          oldpath.native() + newpath.native(), request.get_source());
 }
 
 /// The home answers a rename: "<tid> <result> <old size> <old path><new path>"
@@ -147,7 +167,7 @@ inline void remote_rename_reply_handler(const RemoteRequest &request) {
         LOG("the paths are cut");
         return;
     }
-    HomeNodeService::completeRename(tid, result, paths.substr(0, old_size), paths.substr(old_size));
+    complete_rename(tid, result, paths.substr(0, old_size), paths.substr(old_size));
 }
 
 /// A producer on another server wrote to, or created, a file this server holds: "<offset> <size>

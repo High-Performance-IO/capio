@@ -174,6 +174,34 @@ void read_fs_handler(const char *const str);
 void handle_rename(int tid, const std::filesystem::path &oldpath,
                    const std::filesystem::path &newpath);
 
+/// @brief The fields of a rename request, before the paths: "<tid> [<result>] <old size> "
+inline std::string rename_fields(const std::string &fields, const std::filesystem::path &oldpath) {
+    return fields + std::to_string(oldpath.native().size()) + " ";
+}
+
+/// @brief A key no virtual path can name (they all start with "/"), for a file that lost its name
+/// but may still be open
+std::string nameless_file_key();
+
+/**
+ * @brief Rename a file this server holds, as the home of it. @p tid is -1 if another server asked.
+ * @return the reply to the client: 0, or 1 if the file is not here
+ */
+long rename_here(int tid, const std::filesystem::path &oldpath,
+                 const std::filesystem::path &newpath);
+
+/// @brief As rename_here(), for a file that leaves CAPIO_DIR: see handle_leave()
+long leave_here(int tid, const std::filesystem::path &oldpath);
+
+/// @brief Remove the file a rename replaces, wherever it is: the data here, the entry in its
+/// directory, and its home. A file still open here keeps its data, under a nameless key.
+void drop_replaced(const std::filesystem::path &path);
+
+/// @brief The home answered a rename: let the descriptors open here follow the file, and answer
+/// the client. @p result is 0 if the home renamed it.
+void complete_rename(int tid, long result, const std::filesystem::path &oldpath,
+                     const std::filesystem::path &newpath);
+
 /**
  * @brief A file renamed out of CAPIO_DIR: its name leaves the server, but the file stays, under a
  * key that no virtual path can name (they all start with "/"), for the descriptors still open on
@@ -243,6 +271,11 @@ void consent_handler(const char *const str);
 /* ---------------------------------------------------------------- unlink */
 
 void unlink_handler(const char *const str);
+
+/// @brief Unlink a file this server holds, as the home of it: its data, its entry in the directory
+/// and its home, unless it is still open.
+/// @return the reply to the client: 0, or -1 if the file is not here
+long unlink_here(const std::filesystem::path &path);
 
 /* ---------------------------------------------------------------- write */
 

@@ -14,6 +14,19 @@
 #include "utils/common.hpp"
 #include "utils/server_state.hpp"
 
+long unlink_here(const std::filesystem::path &path) {
+    const auto c_file = storage_manager->tryGet(path);
+    if (!c_file) {
+        return -1;
+    }
+    if (c_file->get().deletable()) {
+        storage_manager->remove(path);
+        storage_manager->removeFromDirectory(path);
+        home_node_service->remove(path);
+    }
+    return 0;
+}
+
 void unlink_handler(const char *const str) {
     int tid, consumed = 0;
     if (sscanf(str, "%d%n", &tid, &consumed) != 1) {
@@ -24,5 +37,9 @@ void unlink_handler(const char *const str) {
         client_manager->replyToClient(tid, CAPIO_REPLY_EXCLUDED);
         return;
     }
-    home_node_service->unlinkFile(tid, path);
+    if (const auto home = home_node_service->remoteHome(path)) {
+        HomeNodeService::send(CAPIO_SERVER_REQUEST_UNLINK, std::to_string(tid) + " ", path, *home);
+        return;
+    }
+    client_manager->replyToClient(tid, unlink_here(path));
 }

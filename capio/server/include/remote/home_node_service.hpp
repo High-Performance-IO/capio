@@ -25,7 +25,7 @@ class CapioFile;
  * - the server that creates a file is its home and announces it to the others (claimHome());
  * - the home that removes a file tells the others to forget it (remove());
  * - a server that does not know a file asks the others (lookup());
- * - unlink and rename are done by the home: the other servers send it the request.
+ * - unlink and rename are done by the home: the handlers send it the request (send()).
  *
  * The home follows the policy `storage.home_node` of CAPIO-CL: `create` (default) is the server of
  * the first producer, a node name (manual) is that server. A server producing a file held elsewhere
@@ -65,34 +65,11 @@ class HomeNodeService {
     static std::size_t _broadcast(int code, const std::string &fields,
                                   const std::filesystem::path &path);
 
-    /// @brief Send a request to the server @p target. The path goes last, so it may hold spaces.
-    static void _send(int code, const std::string &fields, const std::filesystem::path &path,
-                      const std::string &target);
-
     /// @brief The node the manual policy gives @p path to, if any
     static std::optional<std::string> _designatedHome(const std::filesystem::path &path);
 
     /// @brief Whether the backend knows @p node, waiting up to the query timeout for it to connect
     bool _waitForServer(const std::string &node) const;
-
-    /// @brief The server that has to unlink or rename @p path, if it is not this one. May ask
-    /// every other server
-    std::optional<std::string> _remoteHome(const std::filesystem::path &path);
-
-    /// @brief Unlink a file held here, unless it is still open. Returns the client's reply: 0, or
-    /// -1 if the file is not here
-    long _unlinkHere(const std::filesystem::path &path);
-
-    /// @brief Rename a file held here. Returns the client's reply: 0, or 1 if the file is not here
-    long _renameHere(int tid, const std::filesystem::path &oldpath,
-                     const std::filesystem::path &newpath);
-
-    /// @brief A file held here leaves CAPIO_DIR: its name goes, the file stays for the descriptors
-    /// open on it. Returns as _renameHere()
-    long _leaveHere(int tid, const std::filesystem::path &oldpath);
-
-    /// @brief Remove the file a rename replaces, wherever it is
-    void _dropReplaced(const std::filesystem::path &path);
 
   public:
     /// @brief A service that knows no file. The timeouts are the server's
@@ -148,25 +125,13 @@ class HomeNodeService {
     /// @return true if the path was recorded as held by @p home
     bool forget(const std::filesystem::path &path, const std::string &home);
 
-    /// @brief Unlink a file for a client: here if this server is the home, otherwise on the home,
-    /// whose reply answers the client. Not from the remote listener thread.
-    void unlinkFile(int tid, const std::filesystem::path &path);
+    /// @brief The server that holds @p path, if it is not this one. Asks the other servers if this
+    /// one knows nothing of the file.
+    [[nodiscard]] std::optional<std::string> remoteHome(const std::filesystem::path &path);
 
-    /// @brief Rename a file for a client, as unlinkFile(). An empty @p newpath leaves CAPIO_DIR.
-    void renameFile(int tid, const std::filesystem::path &oldpath,
-                    const std::filesystem::path &newpath);
-
-    /// @brief The home side of unlinkFile(). @p tid is -1 if @p source expects no reply.
-    void serveUnlink(int tid, const std::filesystem::path &path, const std::string &source);
-
-    /// @brief The home side of renameFile()
-    void serveRename(int tid, const std::filesystem::path &oldpath,
-                     const std::filesystem::path &newpath, const std::string &source);
-
-    /// @brief The home answered a rename: let the descriptors open here follow the file, and
-    /// answer the client. @p result is 0 if the home renamed it.
-    static void completeRename(int tid, long result, const std::filesystem::path &oldpath,
-                               const std::filesystem::path &newpath);
+    /// @brief Send a request to the server @p target. The path goes last, so it may hold spaces.
+    static void send(int code, const std::string &fields, const std::filesystem::path &path,
+                     const std::string &target);
 
     /// @brief Whether another server is known to hold a file
     [[nodiscard]] bool isHeldElsewhere(const std::filesystem::path &path) const;
