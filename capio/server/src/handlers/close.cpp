@@ -31,7 +31,7 @@ void handle_close(int tid, int fd) {
 
     // The home of a file produced here and held elsewhere counts the close, and keeps the file
     if (!c_file.isDirectory() && client_manager->isProducer(tid, path)) {
-        c_file.forwardClose();
+        c_file.close();
     }
 
     if (CapioCLEngine::get().getCommitRule(path) == capiocl::commitRules::ON_CLOSE &&

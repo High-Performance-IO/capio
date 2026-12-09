@@ -31,7 +31,7 @@ void CapioRemoteFile::forwardData(const CapioFile &file, off64_t offset, const o
     }
 }
 
-void CapioRemoteFile::forwardClose() const {
+void CapioRemoteFile::close() const {
     const std::string message = server_request(CAPIO_SERVER_REQUEST_CLOSE, _path);
     backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
 }

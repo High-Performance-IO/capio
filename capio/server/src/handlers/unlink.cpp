@@ -14,7 +14,7 @@
 #include "utils/common.hpp"
 #include "utils/server_state.hpp"
 
-long unlink_here(const std::filesystem::path &path) {
+long local_unlink(const std::filesystem::path &path) {
     const auto c_file = storage_manager->tryGet(path);
     if (!c_file) {
         return -1;

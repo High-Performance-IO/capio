@@ -120,7 +120,7 @@ class CapioFile {
     void forwardData(off64_t offset, off64_t end) const;
 
     /// @brief Tell the home that a producer here closed the file, if it is another server
-    void forwardClose() const;
+    void close() const;
 
     /// @brief Read @p count bytes for client @p tid from descriptor @p fd, and answer it. A
     /// producer reads the copy it has, wherever the home is; otherwise a file held elsewhere is

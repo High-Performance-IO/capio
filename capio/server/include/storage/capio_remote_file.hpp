@@ -29,7 +29,7 @@ class CapioRemoteFile {
     void forwardData(const CapioFile &file, off64_t offset, off64_t end) const;
 
     /// @brief Tell the home that a producer here closed the file
-    void forwardClose() const;
+    void close() const;
 
     /// @brief Ask the home to unlink the file for client @p tid, whose answer completes the
     /// client's request. With a negative @p tid no client waits: another file was renamed onto

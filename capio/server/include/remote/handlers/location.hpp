@@ -107,7 +107,7 @@ inline void remote_unlink_handler(const RemoteRequest &request) {
         }
         return;
     }
-    const long result = is_home ? unlink_here(path) : -1;
+    const long result = is_home ? local_unlink(path) : -1;
     const std::string message = server_request(CAPIO_SERVER_REQUEST_UNLINK_REPLY, path, tid, result);
     backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
@@ -148,7 +148,7 @@ inline void remote_rename_handler(const RemoteRequest &request) {
     const std::filesystem::path newpath = paths.substr(old_size);
     long result                         = 1;
     if (home_node_service->isHomeNode(oldpath)) {
-        result = newpath.empty() ? leave_here(-1, oldpath) : rename_here(-1, oldpath, newpath);
+        result = newpath.empty() ? local_leave(-1, oldpath) : local_rename(-1, oldpath, newpath);
     }
     const std::string message =
         server_request(CAPIO_SERVER_REQUEST_RENAME_REPLY, oldpath.native() + newpath.native(), tid,

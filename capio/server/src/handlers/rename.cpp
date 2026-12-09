@@ -14,7 +14,7 @@
 #include "utils/filesystem.hpp"
 #include "utils/server_state.hpp"
 
-long rename_here(const int tid, const std::filesystem::path &oldpath,
+long local_rename(const int tid, const std::filesystem::path &oldpath,
                  const std::filesystem::path &newpath) {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, oldpath.c_str(),
               newpath.c_str());
@@ -47,7 +47,7 @@ long rename_here(const int tid, const std::filesystem::path &oldpath,
     return 0;
 }
 
-long leave_here(const int tid, const std::filesystem::path &oldpath) {
+long local_leave(const int tid, const std::filesystem::path &oldpath) {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s)", tid, oldpath.c_str());
     if (!storage_manager->tryGet(oldpath)) {
         return 1;

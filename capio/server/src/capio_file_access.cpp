@@ -62,7 +62,7 @@ void CapioFile::unlink(const int tid) {
         return;
     }
     const std::filesystem::path path = _path; // the removal destroys this file
-    client_manager->replyToClient(tid, unlink_here(path));
+    client_manager->replyToClient(tid, local_unlink(path));
 }
 
 void CapioFile::rename(const int tid, const std::filesystem::path &newpath) {
@@ -71,8 +71,8 @@ void CapioFile::rename(const int tid, const std::filesystem::path &newpath) {
         return;
     }
     const std::filesystem::path path = _path; // the rename changes the path of this file
-    client_manager->replyToClient(tid, newpath.empty() ? leave_here(tid, path)
-                                                       : rename_here(tid, path, newpath));
+    client_manager->replyToClient(tid, newpath.empty() ? local_leave(tid, path)
+                                                       : local_rename(tid, path, newpath));
 }
 
 void CapioFile::dropAsReplaced() {
