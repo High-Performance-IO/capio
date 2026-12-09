@@ -25,18 +25,10 @@ void handle_getdents(int tid, int fd, long int count) {
     const std::filesystem::path &path_to_check = storage_manager->getPath(tid, fd);
     const bool is_prod = CapioCLEngine::get().isProducer(path_to_check, app_name);
 
-    if (!is_prod && !home_node_service->getHome(path_to_check)) {
-        thread_manager().startWaiter(thread_name("getdents", path_to_check, tid, "its creation"),
-                                     [tid, fd, count, path_to_check] {
-                                         START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld)", tid,
-                                                   fd, count);
-                                         home_node_service->waitForHome(path_to_check);
-                                         storage_manager->get(path_to_check)
-                                             .getdents(tid, fd, count, false);
-                                     });
-        return;
-    }
-    storage_manager->get(path_to_check).getdents(tid, fd, count, is_prod);
+    serve_when_file_exists("getdents", path_to_check, tid, is_prod,
+                           [path_to_check, tid, fd, count](bool prod) {
+                               storage_manager->get(path_to_check).getdents(tid, fd, count, prod);
+                           });
 }
 
 void getdents_handler(const char *const str) {

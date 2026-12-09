@@ -57,6 +57,18 @@ void CapioFile::copyFileRange(const CSCopyFileRange_t &copy, const bool is_prod)
     handle_local_copy_file_range(copy, is_prod);
 }
 
+bool CapioFile::claimCreation(const int tid) {
+    if (!claimFirstWrite()) {
+        return false;
+    }
+    if (home_node_service->claimHome(_path)) {
+        storage_manager->updateDirectory(tid, _path);
+    } else {
+        create();
+    }
+    return true;
+}
+
 void CapioFile::unlink(const int tid) {
     if (const auto home = remoteHome()) {
         CapioRemoteFile(_path, *home).unlink(tid);

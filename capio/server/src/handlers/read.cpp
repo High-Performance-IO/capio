@@ -124,17 +124,9 @@ void handle_read(int tid, int fd, off64_t count) {
 
     LOG("Is producer= %s", is_prod ? "TRUE" : "FALSE");
 
-    if (!is_prod && !home_node_service->getHome(path)) {
-        LOG("Starting thread to wait for file creation");
-        // launch a thread that checks when the file is created
-        thread_manager().startWaiter(thread_name("read", path, tid, "its creation"),
-                                     [path, tid, fd, count] {
-                                         home_node_service->waitForHome(path);
-                                         storage_manager->get(path).read(tid, fd, count, false);
-                                     });
-        return;
-    }
-    storage_manager->get(path).read(tid, fd, count, is_prod);
+    serve_when_file_exists("read", path, tid, is_prod, [path, tid, fd, count](bool prod) {
+        storage_manager->get(path).read(tid, fd, count, prod);
+    });
 }
 
 void read_handler(const char *const str) {

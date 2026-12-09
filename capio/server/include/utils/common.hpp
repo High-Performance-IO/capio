@@ -1,6 +1,7 @@
 #ifndef CAPIO_SERVER_UTILS_COMMON_HPP
 #define CAPIO_SERVER_UTILS_COMMON_HPP
 
+#include <functional>
 #include <iomanip>
 #include <string>
 #include <string_view>
@@ -19,6 +20,28 @@
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 #include "utils/types.hpp"
+
+/// Run @p operation once the file has a home, on a thread that waits for it
+inline void after_home_is_known(const char *request, const std::filesystem::path &path, int tid,
+                                const char *reason, std::function<void()> operation) {
+    thread_manager().startWaiter(thread_name(request, path, tid, reason),
+                                 [path, operation = std::move(operation)] {
+                                     home_node_service->waitForHome(path);
+                                     operation();
+                                 });
+}
+
+/// Serve a client with @p operation(is_prod) on the file at @p path. A client that does not
+/// produce a file waits for it to have a home.
+inline void serve_when_file_exists(const char *request, const std::filesystem::path &path,
+                                   int tid, bool is_prod,
+                                   std::function<void(bool)> operation) {
+    if (!is_prod && !home_node_service->getHome(path)) {
+        after_home_is_known(request, path, tid, "its creation", [operation] { operation(false); });
+        return;
+    }
+    operation(is_prod);
+}
 
 inline void wait_for_dirent_data(off64_t wait_size, int wait_tid, int wait_fd, int wait_count,
                                  CapioFile &wait_c_file);
@@ -116,11 +139,8 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
 
     client_manager->registerProducedFile(tid, path);
     c_file.insertSector(offset, end_of_write);
-    // A file has one home, which lists it in its directory. A producer on another server sends the
-    // home what it writes.
-    if (c_file.claimFirstWrite() && home_node_service->claimHome(path)) {
-        storage_manager->updateDirectory(tid, path);
-    }
+    // A producer on another server than the home sends the home what it writes
+    (void)c_file.claimCreation(tid);
     c_file.forwardData(offset, end_of_write);
 }
 

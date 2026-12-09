@@ -30,22 +30,9 @@ void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bo
     CapioFile &c_file = c_file_opt ? c_file_opt->get() : storage_manager->addFile(path);
     storage_manager->addFileToTid(tid, fd, path, offset);
 
-    if (is_creat && c_file.claimFirstWrite()) {
+    if (is_creat && c_file.claimCreation(tid)) {
         client_manager->registerProducedFile(tid, path);
-        if (home_node_service->claimHome(path)) {
-            storage_manager->updateDirectory(tid, path);
-        } else {
-            c_file.create();
-        }
     }
-}
-
-void wait_for_file_creation(const std::filesystem::path &path, pid_t tid, int fd) {
-    START_LOG(gettid(), "wait_for_file_creation(%s, %ld, %d)", path.c_str(), tid, fd);
-    home_node_service->waitForHome(path);
-    LOG("File %s exists. Allowing execution of posix client", path.c_str());
-    update_file_metadata(path, tid, fd, false, 0);
-    client_manager->replyToClient(tid, 0);
 }
 
 void handle_create(int tid, int fd, const std::filesystem::path &path) {
@@ -85,8 +72,10 @@ void handle_open(int tid, int fd, const std::filesystem::path &path) {
         client_manager->replyToClient(tid, 1);
     } else {
         LOG("File does not exist yet. Halting execution of POSIX client.");
-        thread_manager().startWaiter(thread_name("open", path, tid, "its creation"),
-                                     wait_for_file_creation, path, tid, fd);
+        after_home_is_known("open", path, tid, "its creation", [path, tid, fd] {
+            update_file_metadata(path, tid, fd, false, 0);
+            client_manager->replyToClient(tid, 0);
+        });
     }
 }
 

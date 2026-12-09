@@ -296,6 +296,12 @@ class CapioFile {
      */
     [[nodiscard]] bool claimFirstWrite();
 
+    /// @brief The first write of the file, made by client @p tid (-1 if another server's): the
+    /// caller that makes it decides the home of the file. If this server becomes the home it lists
+    /// the file in its directory, and otherwise it asks the home to create the file.
+    /// @return true if the caller made the first write
+    [[nodiscard]] bool claimCreation(int tid);
+
     /**
      * @brief Increases the count of files contained in this directory.
      * @param count the number to increase the internal counter

@@ -221,10 +221,7 @@ inline void watch_commit(const std::filesystem::path &path) {
 /// The first write of a file held here, made on another server or here: this server lists it and
 /// watches for its commit
 inline void remote_file_created(const std::filesystem::path &path, CapioFile &c_file) {
-    if (c_file.claimFirstWrite()) {
-        if (home_node_service->claimHome(path)) {
-            storage_manager->updateDirectory(-1, path);
-        }
+    if (c_file.claimCreation(-1)) {
         watch_commit(path);
     }
 }

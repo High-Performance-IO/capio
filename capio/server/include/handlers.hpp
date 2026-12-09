@@ -106,8 +106,6 @@ void mkdir_handler(const char *const str);
 void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bool is_creat,
                           off64_t offset);
 
-void wait_for_file_creation(const std::filesystem::path &path, pid_t tid, int fd);
-
 void handle_create(int tid, int fd, const std::filesystem::path &path);
 
 void handle_create_exclusive(int tid, int fd, const std::filesystem::path &path);
@@ -204,8 +202,6 @@ void seek_end_handler(const char *const str);
 void seek_hole_handler(const char *const str);
 
 /* ---------------------------------------------------------------- stat */
-
-void wait_for_file_completion(int tid, const std::filesystem::path &path);
 
 void reply_stat(int tid, const std::filesystem::path &path);
 

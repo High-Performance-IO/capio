@@ -24,13 +24,6 @@
 #include "utils/thread_manager.hpp"
 #include "utils/types.hpp"
 
-void wait_for_file_completion(int tid, const std::filesystem::path &path) {
-    START_LOG(gettid(), "call(tid=%d, path=%s)", tid, path.c_str());
-
-    home_node_service->waitForHome(path);
-    storage_manager->get(path).stat(tid);
-}
-
 void reply_stat(int tid, const std::filesystem::path &path) {
     START_LOG(gettid(), "call(tid=%d, path=%s)", tid, path.c_str());
 
@@ -47,8 +40,8 @@ void reply_stat(int tid, const std::filesystem::path &path) {
         } else {
             LOG("File found but not ready yet. Starting a thread to wait for file %s",
                 path.c_str());
-            thread_manager().startWaiter(thread_name("stat", path, tid, "its commit"),
-                                         wait_for_file_completion, tid, std::filesystem::path(path));
+            after_home_is_known("stat", path, tid, "its commit",
+                                [tid, path] { storage_manager->get(path).stat(tid); });
         }
         return;
     }
