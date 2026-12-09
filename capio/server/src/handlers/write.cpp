@@ -27,7 +27,7 @@ void write_handler(const char *const str) {
     CapioFile &c_file                 = storage_manager->get(path);
     SPSCQueue &data_buf               = client_manager->getClientToServerDataBuffers(tid);
 
-    c_file.createBuffer(path, !home_node_service->isHeldElsewhere(path));
+    c_file.createBuffer(path, home_node_service->isHomeNode(path));
     off64_t file_shm_size = c_file.getBufSize();
     if (end_of_write > file_shm_size) {
         c_file.expandBuffer(end_of_write);

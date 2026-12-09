@@ -46,10 +46,10 @@ void handle_exit_group(int tid) {
             } else {
                 LOG("Setting file %s to complete", path.c_str());
                 c_file.setCommitted();
-                if (home_node_service->isHeldElsewhere(path)) {
-                    CapioCLEngine::get().setCommitted(path); // the home watches for it
-                } else {
+                if (home_node_service->isHomeNode(path)) {
                     c_file.dump();
+                } else {
+                    CapioCLEngine::get().setCommitted(path); // the home watches for it
                 }
             }
             c_file.close();

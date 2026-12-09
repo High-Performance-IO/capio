@@ -144,7 +144,7 @@ inline void copy_file_range_data(const CSCopyFileRange_t &copy) {
     if (bytes_copied > 0) {
         CapioFile &c_file_out      = storage_manager->get(copy.path_out);
         const off64_t end_of_write = copy.offset_out + bytes_copied;
-        c_file_out.createBuffer(copy.path_out, !home_node_service->isHeldElsewhere(copy.path_out));
+        c_file_out.createBuffer(copy.path_out, home_node_service->isHomeNode(copy.path_out));
         if (end_of_write > c_file_out.getBufSize()) {
             c_file_out.expandBuffer(end_of_write);
         }

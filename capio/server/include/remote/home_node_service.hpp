@@ -120,8 +120,9 @@ class HomeNodeService {
     /// @return true if the path was recorded as held by @p home
     bool forget(const std::filesystem::path &path, const std::string &home);
 
-    /// @brief Whether another server is known to hold a file
-    [[nodiscard]] bool isHeldElsewhere(const std::filesystem::path &path) const;
+    /// @brief Whether this server is the home of a file. False if another server is, or if this
+    /// one does not know it.
+    [[nodiscard]] bool isHomeNode(const std::filesystem::path &path) const;
 
     /// @brief Answer another server's lookup: whether this server is the home of the file
     void answerQuery(long query_id, const std::filesystem::path &path,

@@ -25,8 +25,7 @@ inline void remote_location_announce_handler(const RemoteRequest &request) {
               request.get_content());
     const std::filesystem::path path(request.get_content());
     const auto c_file = storage_manager->tryGet(path);
-    if (!c_file || c_file->get().isDirectory() ||
-        home_node_service->getHome(path) != backend->get_node_name()) {
+    if (!c_file || c_file->get().isDirectory() || !home_node_service->isHomeNode(path)) {
         home_node_service->learn(path, request.get_source());
         return;
     }
@@ -99,7 +98,7 @@ inline void remote_unlink_handler(const RemoteRequest &request) {
         return;
     }
     const std::filesystem::path path(request.get_content() + path_start);
-    const bool is_home = home_node_service->getHome(path) == backend->get_node_name();
+    const bool is_home = home_node_service->isHomeNode(path);
     if (tid < 0) { // another file was renamed onto this name: no reply
         if (is_home) {
             drop_replaced(path);
@@ -146,7 +145,7 @@ inline void remote_rename_handler(const RemoteRequest &request) {
     const std::filesystem::path oldpath = paths.substr(0, old_size);
     const std::filesystem::path newpath = paths.substr(old_size);
     long result                         = 1;
-    if (home_node_service->getHome(oldpath) == backend->get_node_name()) {
+    if (home_node_service->isHomeNode(oldpath)) {
         result = newpath.empty() ? leave_here(-1, oldpath) : rename_here(-1, oldpath, newpath);
     }
     const std::string message =

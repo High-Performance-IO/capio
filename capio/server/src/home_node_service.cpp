@@ -201,9 +201,8 @@ bool HomeNodeService::settleConflict(const std::filesystem::path &path, const st
     return give_up;
 }
 
-bool HomeNodeService::isHeldElsewhere(const std::filesystem::path &path) const {
-    const auto home = getHome(path);
-    return home && *home != backend->get_node_name();
+bool HomeNodeService::isHomeNode(const std::filesystem::path &path) const {
+    return getHome(path) == backend->get_node_name();
 }
 
 int HomeNodeService::remove(const std::filesystem::path &path) {
