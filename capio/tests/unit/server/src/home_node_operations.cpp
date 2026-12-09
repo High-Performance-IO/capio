@@ -305,3 +305,13 @@ TEST_F(HomeNodeOperationsTest, OfTwoServersThatCreatedAFileTheFirstByNameKeepsIt
     EXPECT_EQ(entries("file"), 0);
     ASSERT_TRUE(sent("0014 0 4 " + path).has_value()); // the new home gets what was written here
 }
+
+TEST_F(HomeNodeOperationsTest, AnEmptyFileGivenUpIsCreatedOnTheNewHome) {
+    storage_manager->addFile(path, 0); // created, never written: it has no sector
+    home_node_service->setHome(path);
+
+    remote_location_announce_handler(from(EARLIER, "0006 " + path));
+
+    EXPECT_EQ(home_node_service->getHome(path), EARLIER);
+    EXPECT_TRUE(sent("0014 0 0 " + path).has_value());
+}

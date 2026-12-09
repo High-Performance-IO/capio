@@ -29,7 +29,9 @@ inline void remote_location_announce_handler(const RemoteRequest &request) {
     if (home_node_service->settleConflict(path, request.get_source())) {
         storage_manager->removeFromDirectory(path);
         const auto sectors = c_file->get().getSectors();
-        home_node_service->forwardData(path, c_file->get(), 0, 0);
+        if (sectors.empty()) {
+            home_node_service->forwardData(path, c_file->get(), 0, 0); // only creates the file
+        }
         for (const auto &[start, end] : sectors) {
             home_node_service->forwardData(path, c_file->get(), start, end);
         }
