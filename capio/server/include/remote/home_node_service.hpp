@@ -40,8 +40,10 @@ class CapioFile;
  * The home of a file follows its home node policy, `storage.home_node` in CAPIO-CL: with `create`,
  * the default, it is the server of the first producer; with the name of a node (manual), it is that
  * server, whoever produces the file. A server producing a file held elsewhere keeps its own copy
- * and sends the home what it writes (forwardData()), its closes (forwardClose()) and its commit on
- * termination (forwardCommit()). The home applies them to the file, which readers get from it.
+ * and sends the home what it writes (forwardData()) and its closes (forwardClose()). The home
+ * applies them to the file, which readers get from it. Its commit on termination is not sent: it is
+ * recorded in CAPIO-CL (publishCommit()), which spreads it, and the home commits the file when
+ * CAPIO-CL says so (watchCommit()).
  *
  * Thread id -1 stands for no client of this server: the operation was asked by another one.
  *
@@ -313,11 +315,11 @@ class HomeNodeService {
     void forwardClose(const std::filesystem::path &path);
 
     /**
-     * @brief Tell the home of a file that a producer here committed it, if the home is another
-     * server.
+     * @brief Record in CAPIO-CL that a producer here committed a file, if the home is another
+     * server: the home sees it there (watchCommit()). A file held here is committed by its flag.
      * @param path the file
      */
-    void forwardCommit(const std::filesystem::path &path);
+    void publishCommit(const std::filesystem::path &path) const;
 
     /**
      * @brief Another server sent data it wrote to a file this server holds, or created it. Call it
@@ -338,10 +340,11 @@ class HomeNodeService {
     static void receiveClose(const std::filesystem::path &path);
 
     /**
-     * @brief A producer on another server committed a file this server holds.
+     * @brief Commit a file this server holds when CAPIO-CL says a producer on another server
+     * committed it (publishCommit()). CAPIO-CL has no notification, so a waiter asks it.
      * @param path the file
      */
-    static void receiveCommit(const std::filesystem::path &path);
+    static void watchCommit(const std::filesystem::path &path);
 
     /**
      * @brief Answer another server's lookup: whether this server is the home of a file.

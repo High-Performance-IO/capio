@@ -34,6 +34,11 @@ void ThreadManager::leave(const std::uint64_t id) {
 
 ThreadManager::Leave::~Leave() { manager.leave(id); }
 
+bool ThreadManager::stopped() const {
+    const std::lock_guard lock(_mutex);
+    return _stopped;
+}
+
 bool ThreadManager::stop(const std::chrono::milliseconds timeout) {
     std::unique_lock lock(_mutex);
     _stopped       = true;

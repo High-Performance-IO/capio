@@ -141,9 +141,4 @@ inline void remote_close_handler(const RemoteRequest &request) {
     HomeNodeService::receiveClose(request.get_content());
 }
 
-/// A producer on another server committed a file this server holds: "<path>"
-inline void remote_commit_handler(const RemoteRequest &request) {
-    HomeNodeService::receiveCommit(request.get_content());
-}
-
 #endif // CAPIO_SERVER_REMOTE_HANDLERS_LOCATION_HPP

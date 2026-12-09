@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -12,8 +14,12 @@
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/thread_manager.hpp"
 
 namespace {
+
+/// @brief How often the home asks CAPIO-CL whether a file it holds was committed
+constexpr std::chrono::milliseconds COMMIT_POLL_INTERVAL{100};
 
 /// @brief The other servers this one knows of
 std::vector<std::string> other_servers() {
@@ -266,10 +272,33 @@ void HomeNodeService::forwardClose(const std::filesystem::path &path) {
     }
 }
 
-void HomeNodeService::forwardCommit(const std::filesystem::path &path) {
-    if (const auto home = getHome(path); home && *home != backend->get_node_name()) {
-        _send(CAPIO_SERVER_REQUEST_COMMIT, "", path, *home);
+void HomeNodeService::publishCommit(const std::filesystem::path &path) const {
+    if (isHeldElsewhere(path)) {
+        CapioCLEngine::get().setCommitted(path);
     }
+}
+
+void HomeNodeService::watchCommit(const std::filesystem::path &path) {
+    thread_manager().startWaiter(
+        thread_name("commit", path, backend->get_node_name(), "CAPIO-CL"), [path] {
+            // CAPIO-CL tells nothing when a file is committed: it is asked, until the file is
+            // committed, removed, or the server stops
+            while (!thread_manager().stopped()) {
+                const auto c_file = storage_manager->tryGet(path);
+                if (!c_file) {
+                    return;
+                }
+                if (c_file->get().isCommitted()) {
+                    return; // by its close
+                }
+                if (CapioCLEngine::get().isCommitted(path)) {
+                    c_file->get().setCommitted();
+                    c_file->get().dump();
+                    return;
+                }
+                std::this_thread::sleep_for(COMMIT_POLL_INTERVAL);
+            }
+        });
 }
 
 void HomeNodeService::receiveData(const std::filesystem::path &path, const std::string &source,
@@ -286,8 +315,11 @@ void HomeNodeService::receiveData(const std::filesystem::path &path, const std::
         c_file.readFromNode(source, offset, nbytes);
         c_file.insertSector(offset, offset + nbytes);
     }
-    if (c_file.claimFirstWrite() && claimHome(path)) {
-        storage_manager->updateDirectory(-1, path);
+    if (c_file.claimFirstWrite()) {
+        if (claimHome(path)) {
+            storage_manager->updateDirectory(-1, path);
+        }
+        watchCommit(path);
     }
 }
 
@@ -305,14 +337,6 @@ void HomeNodeService::receiveClose(const std::filesystem::path &path) {
         c_file.closed()) {
         c_file.setCommitted();
         c_file.dump();
-    }
-}
-
-void HomeNodeService::receiveCommit(const std::filesystem::path &path) {
-    START_LOG(gettid(), "call(path=%s)", path.c_str());
-    if (const auto c_file = storage_manager->tryGet(path)) {
-        c_file->get().setCommitted();
-        c_file->get().dump();
     }
 }
 
@@ -566,7 +590,7 @@ void HomeNodeService::announced(const std::filesystem::path &path, const std::st
             forwardData(path, c_file->get(), start, end);
         }
         if (c_file->get().isCommitted()) {
-            forwardCommit(path);
+            publishCommit(path);
         }
     }
 }

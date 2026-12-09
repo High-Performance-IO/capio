@@ -136,6 +136,9 @@ class ThreadManager {
      */
     bool stop(std::chrono::milliseconds timeout);
 
+    /// @brief Whether stop() was called: a thread that loops ends then
+    [[nodiscard]] bool stopped() const;
+
     /// @brief The threads running now, oldest first
     [[nodiscard]] std::vector<Running> running() const;
 

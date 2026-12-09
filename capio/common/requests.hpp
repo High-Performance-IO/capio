@@ -69,8 +69,7 @@ constexpr const int CAPIO_SERVER_REQUEST_RENAME                = 12;
 constexpr const int CAPIO_SERVER_REQUEST_RENAME_REPLY          = 13;
 constexpr const int CAPIO_SERVER_REQUEST_WRITE                 = 14;
 constexpr const int CAPIO_SERVER_REQUEST_CLOSE                 = 15;
-constexpr const int CAPIO_SERVER_REQUEST_COMMIT                = 16;
 
-constexpr const int CAPIO_SERVER_NR_REQUEST = 17;
+constexpr const int CAPIO_SERVER_NR_REQUEST = 16;
 
 #endif // CAPIO_COMMON_REQUESTS_HPP

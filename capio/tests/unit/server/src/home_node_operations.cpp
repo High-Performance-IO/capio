@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "capiocl.hpp"
+#include "capiocl/configuration.h"
 #include "capiocl/engine.h"
 #include "common/dirent.hpp"
 #include "remote/handlers/location.hpp"
@@ -253,6 +254,19 @@ TEST_F(HomeNodeOperationsTest, AFileWithAManualHomeIsSentThere) {
 }
 
 TEST_F(HomeNodeOperationsTest, TheDesignatedNodeHoldsAFileProducedElsewhere) {
+    // An engine that spreads the commits: the default one of the tests has no monitor
+    struct SpreadingEngine {
+        capiocl::engine::Engine *previous = capio_cl_engine;
+        SpreadingEngine() {
+            capio_cl_engine = new capiocl::engine::Engine(
+                capiocl::configuration::CapioClConfiguration({{"capiocl.monitor.mcast.enabled", "true"},
+                                                              {"capiocl.monitor.mcast.delay_ms", "1"}}));
+        }
+        ~SpreadingEngine() {
+            delete capio_cl_engine;
+            capio_cl_engine = previous;
+        }
+    } spreading;
     capio_cl_engine->setHomeNodePolicy(path, backend->get_node_name());
     recording.incoming_file = "data";
     storage_manager->addFile(path, 0); // empty: the default initial size is large for a test
@@ -265,7 +279,10 @@ TEST_F(HomeNodeOperationsTest, TheDesignatedNodeHoldsAFileProducedElsewhere) {
     EXPECT_EQ(entries("file"), 1);
     EXPECT_TRUE(sent("0006 " + path).has_value());
 
-    remote_commit_handler(from(LATER, "0016 " + path));
+    capio_cl_engine->setCommitted(path); // what the producer's server does on termination
+    for (int i = 0; i < 50 && !storage_manager->get(path).isCommitted(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
     EXPECT_TRUE(storage_manager->get(path).isCommitted());
 }
 
