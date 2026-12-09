@@ -71,8 +71,7 @@ std::optional<std::string> HomeNodeService::lookup(const std::filesystem::path &
         _queries.emplace(query_id, Query{servers.size(), {}});
     }
 
-    const std::string message =
-        server_request(CAPIO_SERVER_REQUEST_LOCATION_QUERY, path, query_id);
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_LOCATION_QUERY, path, query_id);
     for (const auto &server : servers) {
         backend->send_request(message.c_str(), static_cast<int>(message.size()), server);
     }
@@ -290,4 +289,3 @@ void HomeNodeService::receiveAnswer(const long query_id, const bool holds,
     }
     _changed.notify_all();
 }
-

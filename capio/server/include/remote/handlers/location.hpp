@@ -13,8 +13,8 @@
 #include "remote/requests.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
-#include "utils/thread_manager.hpp"
 #include "utils/server_state.hpp"
+#include "utils/thread_manager.hpp"
 
 // Requests of the HomeNodeService. The path (or the paths) is always the last field and the rest
 // of the request, so that it may hold spaces.
@@ -112,7 +112,8 @@ inline void remote_unlink_handler(const RemoteRequest &request) {
         c_file->get().unlink(-1); // the home: nobody to answer here
     }
     const long result = c_file ? 0 : -1;
-    const std::string message = server_request(CAPIO_SERVER_REQUEST_UNLINK_REPLY, path, tid, result);
+    const std::string message =
+        server_request(CAPIO_SERVER_REQUEST_UNLINK_REPLY, path, tid, result);
     backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
 
@@ -170,8 +171,8 @@ inline void remote_rename_reply_handler(const RemoteRequest &request) {
     int tid, path_start = 0;
     long result;
     std::size_t old_size;
-    const int fields = sscanf(request.get_content(), "%d %ld %zu %n", &tid, &result, &old_size,
-                              &path_start);
+    const int fields =
+        sscanf(request.get_content(), "%d %ld %zu %n", &tid, &result, &old_size, &path_start);
     if (fields < 1) {
         LOG("malformed rename reply");
         return; // no client to answer

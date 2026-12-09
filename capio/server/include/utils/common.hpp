@@ -33,9 +33,8 @@ inline void after_home_is_known(const char *request, const std::filesystem::path
 
 /// Serve a client with @p operation(is_prod) on the file at @p path. A client that does not
 /// produce a file waits for it to have a home.
-inline void serve_when_file_exists(const char *request, const std::filesystem::path &path,
-                                   int tid, bool is_prod,
-                                   std::function<void(bool)> operation) {
+inline void serve_when_file_exists(const char *request, const std::filesystem::path &path, int tid,
+                                   bool is_prod, std::function<void(bool)> operation) {
     if (!is_prod && !home_node_service->getHome(path)) {
         after_home_is_known(request, path, tid, "its creation", [operation] { operation(false); });
         return;
@@ -140,7 +139,7 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
     client_manager->registerProducedFile(tid, path);
     c_file.insertSector(offset, end_of_write);
     // A producer on another server than the home sends the home what it writes
-    (void)c_file.claimCreation(tid);
+    (void) c_file.claimCreation(tid);
     c_file.forwardData(offset, end_of_write);
 }
 

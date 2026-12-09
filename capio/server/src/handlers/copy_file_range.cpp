@@ -63,8 +63,7 @@ void copy_file_range_handler(const char *const str) {
     const bool is_prod          = CapioCLEngine::get().isProducer(copy.path_in, app_name) ||
                                   client_manager->isProducer(copy.tid, copy.path_in);
 
-    serve_when_file_exists("copy_file_range", copy.path_in, copy.tid, is_prod,
-                           [copy](bool prod) {
-                               storage_manager->get(copy.path_in).copyFileRange(copy, prod);
-                           });
+    serve_when_file_exists("copy_file_range", copy.path_in, copy.tid, is_prod, [copy](bool prod) {
+        storage_manager->get(copy.path_in).copyFileRange(copy, prod);
+    });
 }

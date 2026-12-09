@@ -152,8 +152,8 @@ class StorageManager {
      * @param ask_servers Whether to ask the other servers if none is known to hold the file.
      * @return The file, or nothing if no server is known to hold it.
      */
-    std::optional<std::reference_wrapper<CapioFile>>
-    resolve(const std::filesystem::path &path, bool ask_servers = true);
+    std::optional<std::reference_wrapper<CapioFile>> resolve(const std::filesystem::path &path,
+                                                             bool ask_servers = true);
 
     /**
      * @brief Retrieves a reference to a CapioFile object from storage.

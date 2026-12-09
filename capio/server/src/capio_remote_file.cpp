@@ -3,8 +3,8 @@
 #include "calf/StlLogger.h"
 #include "common/requests.hpp"
 #include "handlers.hpp"
-#include "remote/handlers/copy_file_range.hpp"
 #include "remote/backend.hpp"
+#include "remote/handlers/copy_file_range.hpp"
 #include "remote/requests.hpp"
 #include "storage/capio_file.hpp"
 #include "storage/capio_remote_file.hpp"
@@ -46,9 +46,8 @@ void CapioRemoteFile::rename(const int tid, const std::filesystem::path &newpath
     START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
               newpath.c_str());
     // The two names are written one after the other, so that either may hold spaces
-    const std::string message = server_request(CAPIO_SERVER_REQUEST_RENAME,
-                                               _path.native() + newpath.native(), tid,
-                                               _path.native().size());
+    const std::string message = server_request(
+        CAPIO_SERVER_REQUEST_RENAME, _path.native() + newpath.native(), tid, _path.native().size());
     backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
 }
 
@@ -61,9 +60,9 @@ void CapioRemoteFile::read(CapioFile &file, const int tid, const int fd,
     const off64_t end_of_read   = offset + count;
     const off64_t end_of_sector = file.getSectorEnd(offset);
 
-    if (file.isCommitted() && (end_of_read <= end_of_sector ||
-                               (end_of_sector == CAPIO_SECTOR_NOT_FOUND ? 0 : end_of_sector) ==
-                                   file.getRealFileSize())) {
+    if (file.isCommitted() &&
+        (end_of_read <= end_of_sector ||
+         (end_of_sector == CAPIO_SECTOR_NOT_FOUND ? 0 : end_of_sector) == file.getRealFileSize())) {
         LOG("Handling local read");
         handle_local_read(tid, fd, count, true);
     } else if (end_of_read <= end_of_sector) {
@@ -84,9 +83,9 @@ void CapioRemoteFile::getdents(CapioFile &file, const int tid, const int fd,
     const off64_t end_of_read   = offset + count;
     const off64_t end_of_sector = file.getSectorEnd(offset);
 
-    if (file.isCommitted() && (end_of_read <= end_of_sector ||
-                               (end_of_sector == CAPIO_SECTOR_NOT_FOUND ? 0 : end_of_sector) ==
-                                   file.getRealFileSize())) {
+    if (file.isCommitted() &&
+        (end_of_read <= end_of_sector ||
+         (end_of_sector == CAPIO_SECTOR_NOT_FOUND ? 0 : end_of_sector) == file.getRealFileSize())) {
         LOG("Handling local read");
         send_dirent_to_client(tid, fd, file, offset, count);
     } else if (end_of_read <= end_of_sector) {

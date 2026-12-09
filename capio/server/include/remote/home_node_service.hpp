@@ -43,8 +43,8 @@ class HomeNodeService {
 
     /// @brief A lookup waiting for the answers of the other servers
     struct Query {
-        std::size_t awaited;               ///< answers still missing
-        std::optional<std::string> home;   ///< set when a server answers that it holds the file
+        std::size_t awaited;             ///< answers still missing
+        std::optional<std::string> home; ///< set when a server answers that it holds the file
     };
     /// @brief Lookups in progress, by identifier
     std::unordered_map<long, Query> _queries;

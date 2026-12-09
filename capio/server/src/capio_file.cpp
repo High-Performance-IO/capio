@@ -12,9 +12,9 @@
 #include "handlers.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
-#include "storage/manager.hpp"
-#include "storage/capio_remote_file.hpp"
 #include "server/include/utils/common.hpp"
+#include "storage/capio_remote_file.hpp"
+#include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/fs_root.hpp"
@@ -554,7 +554,8 @@ void CapioFile::rename(const int tid, const std::filesystem::path &newpath) {
     }
 }
 
-void CapioFile::finishRename(const int tid, const long result, const std::filesystem::path &newpath) {
+void CapioFile::finishRename(const int tid, const long result,
+                             const std::filesystem::path &newpath) {
     const std::filesystem::path oldpath = _path; // the rename changes the path of this file
     if (result == 0 && !newpath.empty()) {
         client_manager->renameProducedFiles(oldpath, newpath);

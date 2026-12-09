@@ -295,9 +295,10 @@ TEST_F(HomeNodeOperationsTest, TheDesignatedNodeHoldsAFileProducedElsewhere) {
     struct SpreadingEngine {
         capiocl::engine::Engine *previous = capio_cl_engine;
         SpreadingEngine() {
-            capio_cl_engine = new capiocl::engine::Engine(
-                capiocl::configuration::CapioClConfiguration({{"capiocl.monitor.mcast.enabled", "true"},
-                                                              {"capiocl.monitor.mcast.delay_ms", "1"}}));
+            capio_cl_engine =
+                new capiocl::engine::Engine(capiocl::configuration::CapioClConfiguration(
+                    {{"capiocl.monitor.mcast.enabled", "true"},
+                     {"capiocl.monitor.mcast.delay_ms", "1"}}));
         }
         ~SpreadingEngine() {
             delete capio_cl_engine;
