@@ -22,7 +22,7 @@ std::string nameless_file_key() {
 void drop_replaced(const std::filesystem::path &path) {
     const auto home = home_node_service->getHome(path);
     if (home && *home != backend->get_node_name()) {
-        backend->send_message(CAPIO_SERVER_REQUEST_UNLINK, "-1 ", path, *home);
+        backend->send_server_request(CAPIO_SERVER_REQUEST_UNLINK, "-1 ", path, *home);
         home_node_service->forget(path, *home);
     } else if (home) {
         home_node_service->remove(path);
@@ -99,7 +99,7 @@ namespace {
 void rename_or_ask_home(const int tid, const std::filesystem::path &oldpath,
                         const std::filesystem::path &newpath) {
     if (const auto home = remote_home(oldpath)) {
-        backend->send_message(CAPIO_SERVER_REQUEST_RENAME,
+        backend->send_server_request(CAPIO_SERVER_REQUEST_RENAME,
                               rename_fields(std::to_string(tid) + " ", oldpath),
                               oldpath.native() + newpath.native(), *home);
         return;

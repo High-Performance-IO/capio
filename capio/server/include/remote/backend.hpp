@@ -40,7 +40,7 @@ class Backend {
     int n_servers;
     std::string node_name;
 
-    /// @brief A request as send_message() writes it, ended by a terminator of its own: the
+    /// @brief A request as send_server_request() writes it, ended by a terminator of its own: the
     /// backends send message_len bytes (MTCL) or message_len + 1 (MPI), so that both read only
     /// what the string holds
     static std::string _format(const int code, const std::string &fields,
@@ -126,15 +126,15 @@ class Backend {
      * @param path the file, or the paths, the request is about
      * @param target Destination server identifier
      */
-    void send_message(int code, const std::string &fields, const std::filesystem::path &path,
+    void send_server_request(int code, const std::string &fields, const std::filesystem::path &path,
                       const std::string &target) {
         const std::string message = _format(code, fields, path);
         send_request(message.c_str(), static_cast<int>(message.size()), target);
     }
 
-    /// @brief As send_message(), followed by the file payload [@p shm, @p shm + @p nbytes) as
+    /// @brief As send_server_request(), followed by the file payload [@p shm, @p shm + @p nbytes) as
     /// send_file() does
-    void send_message(int code, const std::string &fields, const std::filesystem::path &path,
+    void send_server_file(int code, const std::string &fields, const std::filesystem::path &path,
                       char *shm, long int nbytes, const std::string &target) {
         const std::string message = _format(code, fields, path);
         send_file(message.c_str(), static_cast<int>(message.size()), shm, nbytes, target);

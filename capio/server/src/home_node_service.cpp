@@ -38,7 +38,7 @@ std::size_t HomeNodeService::_broadcast(const int code, const std::string &field
     START_LOG(gettid(), "call(code=%d, fields=%s, path=%s)", code, fields.c_str(), path.c_str());
     const auto servers = other_servers();
     for (const auto &server : servers) {
-        backend->send_message(code, fields, path, server);
+        backend->send_server_request(code, fields, path, server);
     }
     return servers.size();
 }
@@ -74,7 +74,7 @@ std::optional<std::string> HomeNodeService::lookup(const std::filesystem::path &
 
     const std::string fields = std::to_string(query_id) + " ";
     for (const auto &server : servers) {
-        backend->send_message(CAPIO_SERVER_REQUEST_LOCATION_QUERY, fields, path, server);
+        backend->send_server_request(CAPIO_SERVER_REQUEST_LOCATION_QUERY, fields, path, server);
     }
 
     std::unique_lock lock(_mutex);
@@ -266,7 +266,7 @@ void HomeNodeService::answerQuery(const long query_id, const std::filesystem::pa
         const auto it = _homes.find(path);
         holds         = it != _homes.end() && it->second == backend->get_node_name();
     }
-    backend->send_message(CAPIO_SERVER_REQUEST_LOCATION_ANSWER,
+    backend->send_server_request(CAPIO_SERVER_REQUEST_LOCATION_ANSWER,
           std::to_string(query_id) + " " + (holds ? "1" : "0") + " ", path, source);
 }
 
