@@ -16,11 +16,6 @@ CapioRemoteFile::CapioRemoteFile(const std::filesystem::path &path, std::string 
 
 void CapioRemoteFile::forwardData(const CapioFile &file, off64_t offset, const off64_t end) const {
     START_LOG(gettid(), "call(path=%s, offset=%ld, end=%ld)", _path.c_str(), offset, end);
-    if (offset >= end) {
-        const std::string message = server_request(CAPIO_SERVER_REQUEST_WRITE, _path, offset, 0);
-        backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
-        return;
-    }
     while (offset < end) {
         const off64_t nbytes = std::min<off64_t>(end - offset, backend->max_file_transfer_size());
         const std::string message =
@@ -29,6 +24,11 @@ void CapioRemoteFile::forwardData(const CapioFile &file, off64_t offset, const o
                            file.getBuffer() + offset, nbytes, _home);
         offset += nbytes;
     }
+}
+
+void CapioRemoteFile::create() const {
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_CREATE, _path);
+    backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
 }
 
 void CapioRemoteFile::close() const {

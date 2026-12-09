@@ -28,6 +28,9 @@ class CapioRemoteFile {
     /// @p offset the home only creates the file.
     void forwardData(const CapioFile &file, off64_t offset, off64_t end) const;
 
+    /// @brief Ask the home to create the file, which a producer here created
+    void create() const;
+
     /// @brief Tell the home that a producer here closed the file
     void close() const;
 

@@ -258,6 +258,27 @@ TEST_F(HomeNodeOperationsTest, AProducerOnAnotherServerThanTheHomeSendsItTheData
     EXPECT_EQ(recording.file(0), "data");
 }
 
+TEST_F(HomeNodeOperationsTest, ACreateOnAnotherServerThanTheHomeAsksTheHomeToCreateIt) {
+    home_node_service->learn(path, LATER);
+    CapioFile &c_file = storage_manager->addFile(path, 0);
+
+    c_file.create();
+
+    const auto create = sent("0016 ");
+    ASSERT_TRUE(create.has_value());
+    EXPECT_EQ(create->first, "0016 " + path);
+    EXPECT_EQ(create->second, LATER);
+    EXPECT_FALSE(sent("0014 ").has_value());
+}
+
+TEST_F(HomeNodeOperationsTest, TheHomeCreatesAFileAnotherServerCreated) {
+    remote_create_handler(from(LATER, "0016 " + path));
+
+    ASSERT_TRUE(storage_manager->tryGet(path).has_value());
+    EXPECT_EQ(home_node_service->getHome(path), backend->get_node_name());
+    EXPECT_EQ(entries("file"), 1);
+}
+
 TEST_F(HomeNodeOperationsTest, AFileWithAManualHomeIsSentThere) {
     capio_cl_engine->setHomeNodePolicy(path, LATER);
 

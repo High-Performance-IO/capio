@@ -119,6 +119,9 @@ class CapioFile {
     /// see CapioRemoteFile::forwardData()
     void forwardData(off64_t offset, off64_t end) const;
 
+    /// @brief Ask the home to create the file, if it is another server
+    void create() const;
+
     /// @brief Tell the home that a producer here closed the file, if it is another server
     void close() const;
 

@@ -205,35 +205,47 @@ inline void watch_commit(const std::filesystem::path &path) {
         });
 }
 
-/// A producer on another server wrote to, or created, a file this server holds: "<offset> <size>
-/// <path>", followed by the data if the size is not 0
-inline void remote_write_handler(const RemoteRequest &request) {
-    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
-              request.get_content());
-    off64_t offset, nbytes;
-    int path_start = 0;
-    if (sscanf(request.get_content(), "%ld %ld %n", &offset, &nbytes, &path_start) < 2 ||
-        path_start == 0) {
-        LOG("malformed write");
-        return;
-    }
-    const std::filesystem::path path(request.get_content() + path_start);
-    const auto existing = storage_manager->tryGet(path);
-    CapioFile &c_file   = existing ? existing->get() : storage_manager->addFile(path);
-    if (nbytes > 0) {
-        c_file.createBuffer(path, true);
-        if (offset + nbytes > c_file.getBufSize()) {
-            c_file.expandBuffer(offset + nbytes);
-        }
-        c_file.readFromNode(request.get_source(), offset, nbytes);
-        c_file.insertSector(offset, offset + nbytes);
-    }
+/// The first write of a file held here, made on another server or here: this server lists it and
+/// watches for its commit
+inline void remote_file_created(const std::filesystem::path &path, CapioFile &c_file) {
     if (c_file.claimFirstWrite()) {
         if (home_node_service->claimHome(path)) {
             storage_manager->updateDirectory(-1, path);
         }
         watch_commit(path);
     }
+}
+
+/// A producer on another server created a file this server holds: "<path>"
+inline void remote_create_handler(const RemoteRequest &request) {
+    const std::filesystem::path path(request.get_content());
+    START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(), path.c_str());
+    const auto existing = storage_manager->tryGet(path);
+    remote_file_created(path, existing ? existing->get() : storage_manager->addFile(path));
+}
+
+/// A producer on another server wrote to a file this server holds: "<offset> <size> <path>",
+/// followed by the data
+inline void remote_write_handler(const RemoteRequest &request) {
+    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+              request.get_content());
+    off64_t offset, nbytes;
+    int path_start = 0;
+    if (sscanf(request.get_content(), "%ld %ld %n", &offset, &nbytes, &path_start) < 2 ||
+        path_start == 0 || nbytes <= 0) {
+        LOG("malformed write");
+        return;
+    }
+    const std::filesystem::path path(request.get_content() + path_start);
+    const auto existing = storage_manager->tryGet(path);
+    CapioFile &c_file   = existing ? existing->get() : storage_manager->addFile(path);
+    c_file.createBuffer(path, true);
+    if (offset + nbytes > c_file.getBufSize()) {
+        c_file.expandBuffer(offset + nbytes);
+    }
+    c_file.readFromNode(request.get_source(), offset, nbytes);
+    c_file.insertSector(offset, offset + nbytes);
+    remote_file_created(path, c_file);
 }
 
 /// A producer on another server closed a file this server holds, which counts the close and

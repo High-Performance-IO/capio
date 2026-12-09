@@ -57,6 +57,12 @@ void CapioFile::forwardData(const off64_t offset, const off64_t end) const {
     }
 }
 
+void CapioFile::create() const {
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).create();
+    }
+}
+
 void CapioFile::close() const {
     if (const auto home = remoteHome()) {
         CapioRemoteFile(_path, *home).close();
