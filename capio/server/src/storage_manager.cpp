@@ -1,3 +1,4 @@
+#include <atomic>
 #include <dirent.h>
 #include <filesystem>
 #include <list>
@@ -189,6 +190,11 @@ void StorageManager::rename(const std::filesystem::path &oldpath,
     node.key() = newpath;
     node.mapped().setPath(newpath);
     _storage.insert(std::move(node));
+}
+
+std::string StorageManager::namelessKey() {
+    static std::atomic<unsigned long> count = 0;
+    return "left:" + std::to_string(++count);
 }
 
 std::optional<std::reference_wrapper<CapioFile>>

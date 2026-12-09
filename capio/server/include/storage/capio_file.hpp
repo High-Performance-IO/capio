@@ -115,9 +115,6 @@ class CapioFile {
     /// server is the home, or does not know it.
     [[nodiscard]] std::optional<std::string> remoteHome() const;
 
-    /// @brief Whether the home of the file is another server
-    [[nodiscard]] bool isRemote() const;
-
     /// @brief Send the home the data [@p offset, @p end) written here, if it is another server:
     /// see CapioRemoteFile::forwardData()
     void forwardData(off64_t offset, off64_t end) const;
@@ -147,17 +144,6 @@ class CapioFile {
     /// @brief Rename the file for client @p tid, as unlink(). An empty @p newpath makes it leave
     /// CAPIO_DIR: its name goes, the file stays for the descriptors open on it.
     void rename(int tid, const std::filesystem::path &newpath);
-
-    /// @brief Unlink the file here, as its home, unless it is still open. @return the reply to the
-    /// client, 0. The file must not be used afterwards.
-    long unlinkAsHome();
-
-    /// @brief Rename the file here, as its home. @p tid is -1 if another server asked.
-    /// @return the reply to the client, 0
-    long renameAsHome(int tid, const std::filesystem::path &newpath);
-
-    /// @brief As renameAsHome(), for a file that leaves CAPIO_DIR
-    long leaveAsHome(int tid);
 
     /// @brief Drop the file because another one is renamed onto its name, wherever its home is.
     /// A file still open here keeps its data, under a nameless key. The file must not be used

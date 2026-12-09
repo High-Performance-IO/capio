@@ -154,6 +154,14 @@ void read_fs_handler(const char *const str);
 void handle_rename(int tid, const std::filesystem::path &oldpath,
                    const std::filesystem::path &newpath);
 
+/// @brief Rename a file this server holds, as its home: @p tid is -1 if another server asked.
+/// @return the reply to the client: 0, or 1 if the file is not here
+long rename_here(int tid, const std::filesystem::path &oldpath,
+                 const std::filesystem::path &newpath);
+
+/// @brief As rename_here(), for a file that leaves CAPIO_DIR: see handle_leave()
+long leave_here(int tid, const std::filesystem::path &oldpath);
+
 /// @brief The home answered a rename: let the descriptors open here follow the file, and answer
 /// the client. @p result is 0 if the home renamed it.
 void complete_rename(int tid, long result, const std::filesystem::path &oldpath,
@@ -228,6 +236,11 @@ void consent_handler(const char *const str);
 /* ---------------------------------------------------------------- unlink */
 
 void unlink_handler(const char *const str);
+
+/// @brief Unlink a file this server holds, as its home: its data, its entry in the directory and
+/// its home, unless it is still open.
+/// @return the reply to the client: 0, or -1 if the file is not here
+long unlink_here(const std::filesystem::path &path);
 
 /* ---------------------------------------------------------------- write */
 

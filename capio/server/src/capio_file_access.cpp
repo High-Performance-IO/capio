@@ -3,6 +3,7 @@
 #include "handlers.hpp"
 #include "storage/capio_file.hpp"
 #include "storage/capio_remote_file.hpp"
+#include "remote/home_node_service.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
@@ -33,15 +34,16 @@ void CapioFile::getdents(const int tid, const int fd, const off64_t count, const
 }
 
 void CapioFile::stat(const int tid) {
+    const auto home = remoteHome();
     // A producer sees the file as it wrote it, even when another server holds it
-    if (isCommitted() || !isRemote() || CapioCLEngine::get().isFirable(_path) ||
+    if (!home || isCommitted() || CapioCLEngine::get().isFirable(_path) ||
         client_manager->isProducer(tid, _path)) {
         client_manager->replyToClient(tid, getFileSize());
         client_manager->replyToClient(tid, static_cast<int>(isDirectory() ? 1 : 0));
         return;
     }
     createBuffer(_path, false);
-    CapioRemoteFile(_path, *remoteHome()).stat(tid);
+    CapioRemoteFile(_path, *home).stat(tid);
 }
 
 void CapioFile::copyFileRange(const CSCopyFileRange_t &copy, const bool is_prod) {
@@ -52,4 +54,39 @@ void CapioFile::copyFileRange(const CSCopyFileRange_t &copy, const bool is_prod)
         }
     }
     handle_local_copy_file_range(copy, is_prod);
+}
+
+void CapioFile::unlink(const int tid) {
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).unlink(tid);
+        return;
+    }
+    const std::filesystem::path path = _path; // the removal destroys this file
+    client_manager->replyToClient(tid, unlink_here(path));
+}
+
+void CapioFile::rename(const int tid, const std::filesystem::path &newpath) {
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).rename(tid, newpath);
+        return;
+    }
+    const std::filesystem::path path = _path; // the rename changes the path of this file
+    client_manager->replyToClient(tid, newpath.empty() ? leave_here(tid, path)
+                                                       : rename_here(tid, path, newpath));
+}
+
+void CapioFile::dropAsReplaced() {
+    const std::filesystem::path path = _path; // this may be destroyed by the removal
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(path, *home).unlink(-1);
+        home_node_service->forget(path, *home);
+    } else if (home_node_service->getHome(path)) {
+        home_node_service->remove(path);
+    }
+    if (deletable()) {
+        storage_manager->remove(path);
+    } else {
+        storage_manager->rename(path, StorageManager::namelessKey());
+    }
+    storage_manager->removeFromDirectory(path);
 }

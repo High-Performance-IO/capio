@@ -51,8 +51,6 @@ std::optional<std::string> CapioFile::remoteHome() const {
     return {};
 }
 
-bool CapioFile::isRemote() const { return remoteHome().has_value(); }
-
 void CapioFile::forwardData(const off64_t offset, const off64_t end) const {
     if (const auto home = remoteHome()) {
         CapioRemoteFile(_path, *home).forwardData(*this, offset, end);
@@ -67,7 +65,7 @@ void CapioFile::forwardClose() const {
 
 void CapioFile::commitOnClose() {
     setCommitted();
-    if (!isRemote()) {
+    if (!remoteHome()) {
         dump();
     }
 }

@@ -140,6 +140,10 @@ class StorageManager {
     std::optional<std::reference_wrapper<CapioFile>>
     tryGet(const std::filesystem::path &path) const;
 
+    /// @brief A key no virtual path can name (they all start with "/"), for a file that lost its
+    /// name but may still be open
+    static std::string namelessKey();
+
     /**
      * @brief The file at @p path, wherever it is held: the one stored here, or, if some server
      * holds it, an empty one that stands for it, which forwards what is done to the home.
