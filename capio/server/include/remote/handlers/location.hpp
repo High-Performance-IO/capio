@@ -35,10 +35,10 @@ inline void remote_location_announce_handler(const RemoteRequest &request) {
         storage_manager->removeFromDirectory(path);
         const auto sectors = c_file->get().getSectors();
         for (const auto &[start, end] : sectors) {
-            forward_data(path, c_file->get(), start, end);
+            c_file->get().forwardData(start, end);
         }
         if (c_file->get().isCommitted()) {
-            CapioCLEngine::get().setCommitted(path); // the new home watches for it
+            c_file->get().commitOnTermination(); // the new home watches for it
         }
     }
 }

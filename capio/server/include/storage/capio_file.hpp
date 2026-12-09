@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <shared_mutex>
 #include <string>
@@ -50,6 +51,8 @@ class CapioFile {
     const bool _permanent = false; ///< True if file persists after server exit
 
     std::atomic<bool> _first_write = true; ///< True if no data has been written yet
+
+    std::filesystem::path _path; ///< Path of the file in CAPIO_DIR, empty if it is not stored
 
     /// @brief Set of [start, end] pairs representing valid data regions
     std::set<std::pair<off64_t, off64_t>, compareSectors> _sectors;
@@ -100,6 +103,34 @@ class CapioFile {
 
     /** @brief Destructor. Cleans up allocated buffers and file descriptors. */
     ~CapioFile();
+
+    /// @brief The path of the file, empty if it is not stored by a StorageManager
+    [[nodiscard]] const std::filesystem::path &path() const;
+
+    /// @brief Set the path, when the file is stored or renamed
+    void setPath(const std::filesystem::path &path);
+
+    /// @brief The server that is the home of the file, if it is not this one. Nothing if this
+    /// server is the home, or does not know it.
+    [[nodiscard]] std::optional<std::string> remoteHome() const;
+
+    /// @brief Whether the home of the file is another server
+    [[nodiscard]] bool isRemote() const;
+
+    /// @brief Send the home the data [@p offset, @p end) written here, if it is another server:
+    /// see CapioRemoteFile::forwardData()
+    void forwardData(off64_t offset, off64_t end) const;
+
+    /// @brief Tell the home that a producer here closed the file, if it is another server
+    void forwardClose() const;
+
+    /// @brief The close rule is met: commit the file. A file held here is also dumped; the home of
+    /// a file held elsewhere counts the closes itself.
+    void commitOnClose();
+
+    /// @brief The producer ended: commit the file. A file held here is also dumped; a file held
+    /// elsewhere is committed in CAPIO-CL, where the home watches for it.
+    void commitOnTermination();
 
     /** @return True if the file is committed and read-only. */
     [[nodiscard]] bool isCommitted() const;

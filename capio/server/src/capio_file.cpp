@@ -9,6 +9,8 @@
 
 #include "../include/storage/file_buffer.hpp"
 #include "remote/backend.hpp"
+#include "remote/home_node_service.hpp"
+#include "storage/capio_remote_file.hpp"
 #include "server/include/utils/common.hpp"
 #include "utils/fs_root.hpp"
 #include "utils/server_state.hpp"
@@ -35,6 +37,48 @@ CapioFile::CapioFile(const bool directory, const bool permanent, const off64_t i
 CapioFile::~CapioFile() {
     START_LOG(gettid(), "call()");
     LOG("Deleting capio_file");
+}
+
+const std::filesystem::path &CapioFile::path() const { return _path; }
+
+void CapioFile::setPath(const std::filesystem::path &path) { _path = path; }
+
+std::optional<std::string> CapioFile::remoteHome() const {
+    const auto home = home_node_service->getHome(_path);
+    if (home && *home != backend->get_node_name()) {
+        return home;
+    }
+    return {};
+}
+
+bool CapioFile::isRemote() const { return remoteHome().has_value(); }
+
+void CapioFile::forwardData(const off64_t offset, const off64_t end) const {
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).forwardData(*this, offset, end);
+    }
+}
+
+void CapioFile::forwardClose() const {
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).forwardClose();
+    }
+}
+
+void CapioFile::commitOnClose() {
+    setCommitted();
+    if (!isRemote()) {
+        dump();
+    }
+}
+
+void CapioFile::commitOnTermination() {
+    setCommitted();
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).publishCommit();
+    } else {
+        dump();
+    }
 }
 
 bool CapioFile::isCommitted() const {

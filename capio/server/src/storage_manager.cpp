@@ -187,6 +187,7 @@ void StorageManager::rename(const std::filesystem::path &oldpath,
 
     auto node  = _storage.extract(oldpath);
     node.key() = newpath;
+    node.mapped().setPath(newpath);
     _storage.insert(std::move(node));
 }
 
@@ -228,7 +229,11 @@ CapioFile &StorageManager::_add(const std::filesystem::path &path, bool is_dir, 
 
     {
         const std::lock_guard lg(_mutex_storage);
-        _storage.try_emplace(path, is_dir, n_file, permanent, init_size, n_close_count);
+        const auto [it, added] =
+            _storage.try_emplace(path, is_dir, n_file, permanent, init_size, n_close_count);
+        if (added) {
+            it->second.setPath(path);
+        }
     }
     return _storage[path];
 }

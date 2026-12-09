@@ -30,19 +30,15 @@ void handle_close(int tid, int fd) {
     LOG("File was closed", path.c_str());
 
     // The home of a file produced here and held elsewhere counts the close, and keeps the file
-    const bool is_home = home_node_service->isHomeNode(path);
-    if (!is_home && !c_file.isDirectory() && client_manager->isProducer(tid, path)) {
-        forward_close(path);
+    if (!c_file.isDirectory() && client_manager->isProducer(tid, path)) {
+        c_file.forwardClose();
     }
 
     if (CapioCLEngine::get().getCommitRule(path) == capiocl::commitRules::ON_CLOSE &&
         c_file.closed()) {
         LOG("Capio File %s is closed and commit rule is on_close. setting it to complete",
             path.c_str());
-        c_file.setCommitted();
-        if (is_home) {
-            c_file.dump();
-        }
+        c_file.commitOnClose();
     }
 
     LOG("Deleting capio file %s from tid=%d", path.c_str(), tid);

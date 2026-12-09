@@ -121,7 +121,7 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
     if (c_file.claimFirstWrite() && home_node_service->claimHome(path)) {
         storage_manager->updateDirectory(tid, path);
     }
-    forward_data(path, c_file, offset, end_of_write);
+    c_file.forwardData(offset, end_of_write);
 }
 
 /**
@@ -144,7 +144,7 @@ inline void copy_file_range_data(const CSCopyFileRange_t &copy) {
     if (bytes_copied > 0) {
         CapioFile &c_file_out      = storage_manager->get(copy.path_out);
         const off64_t end_of_write = copy.offset_out + bytes_copied;
-        c_file_out.createBuffer(copy.path_out, home_node_service->isHomeNode(copy.path_out));
+        c_file_out.createBuffer(copy.path_out, !c_file_out.isRemote());
         if (end_of_write > c_file_out.getBufSize()) {
             c_file_out.expandBuffer(end_of_write);
         }
