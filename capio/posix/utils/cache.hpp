@@ -100,24 +100,15 @@ class ReadCache {
         : _tid(tid), _slots(lines), _max_line_size(line_size),
           _queue(SHM_SPSC_PREFIX_READ + std::to_string(tid), lines, line_size, workflow_name) {}
 
-    /// @brief Drop every line
-    inline void flush() {
-        START_LOG(capio_tid(), "call()");
-
-        for (auto &line : _lines) {
-            if (line.fd != -1) {
-                _drop(line);
-            }
-        }
-    }
-
-    /// @brief Drop the line of @p fd, and those of its copies (dup), which share its offset
-    inline void flush(const int fd) {
+    /// @brief Drop the line of @p fd, and those of its copies (dup), which share its offset. With
+    /// no @p fd, drop every line.
+    inline void flush(const int fd = -1) {
         START_LOG(capio_tid(), "call(fd=%d)", fd);
 
         for (auto &line : _lines) {
-            if (line.fd != -1 && (line.fd == fd || (fd_table->contains(line.fd) &&
-                                                    fd_table->sharesOffset(fd, line.fd)))) {
+            if (line.fd != -1 &&
+                (fd == -1 || line.fd == fd ||
+                 (fd_table->contains(line.fd) && fd_table->sharesOffset(fd, line.fd)))) {
                 _drop(line);
             }
         }
