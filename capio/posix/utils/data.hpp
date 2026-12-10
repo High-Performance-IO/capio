@@ -20,9 +20,7 @@ inline void initialize_data_queues(const long tid) {
 
 /**
  * Read up to @p count bytes of the CAPIO descriptor @p fd, at its file offset, through the read
- * cache: the data of a file for read, or the entries of a directory for getdents. The data this
- * thread wrote must reach the server before it is asked for anything, which it may wait for, so the
- * write cache is flushed first. A read served by the read cache alone keeps it.
+ * cache: the data of a file for read, or the entries of a directory for getdents.
  *
  * @param fd
  * @param buffer
@@ -37,9 +35,6 @@ inline off64_t capio_cached_read(const int fd, void *buffer, const off64_t count
               is_getdents ? "true" : "false", is64bit ? "true" : "false");
     if (count >= SSIZE_MAX) {
         ERR_EXIT("CAPIO does not support read bigger than SSIZE_MAX yet");
-    }
-    if (is_getdents || !read_cache->canServe(fd, count)) {
-        write_cache->flush();
     }
     return read_cache->read(fd, buffer, count, is_getdents, is64bit);
 }

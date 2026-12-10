@@ -14,6 +14,9 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 
+/// @brief Flush the write cache of this thread, which is defined after the read cache
+inline void flush_write_cache();
+
 /**
  * What a thread reads of CAPIO files goes through this cache: a small read asks the server for a
  * whole line, and the following ones are served from it.
@@ -141,12 +144,6 @@ class ReadCache {
         }
     }
 
-    /// @brief Whether a read of @p count bytes of @p fd needs no request to the server
-    [[nodiscard]] bool canServe(const int fd, const off64_t count) {
-        const Line *line = _find(fd);
-        return line != nullptr && _isInQueue(*line) && count <= line->size - line->offset;
-    }
-
     inline off64_t read(int fd, void *buffer, off64_t count, bool is_getdents, bool is64bit) {
         START_LOG(capio_tid(), "call(fd=%d, count=%ld, is_getdents=%s, is64bit=%s)", fd, count,
                   is_getdents ? "true" : "false", is64bit ? "true" : "false");
@@ -189,6 +186,8 @@ class ReadCache {
             bytes_read = count;
         } else {
             LOG("count %ld > remaining_bytes %ld", count, remaining_bytes);
+            // The server is asked, and may wait: it needs the data this thread wrote first
+            flush_write_cache();
             if (remaining_bytes > 0) {
                 _read(*line, buffer, remaining_bytes);
             }
@@ -369,5 +368,7 @@ inline thread_local WriteCache *write_cache;
 inline thread_local ReadCache *read_cache;
 inline thread_local ConsentRequestCache *consent_request_cache;
 inline thread_local ReadCacheFS *read_request_cache;
+
+inline void flush_write_cache() { write_cache->flush(); }
 
 #endif // CAPIO_SERVER_UTILS_CACHE
