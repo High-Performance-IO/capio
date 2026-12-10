@@ -22,6 +22,8 @@ CPResult_t execve_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
             }
         }
     })
+    // The program after the exec starts with no cache: the server needs the offsets it will see
+    MEMORY_MODE({ read_cache->flush(); })
     fd_table->createSnapshot(capio_tid());
 
     return CAPIO_TO_KERNEL;

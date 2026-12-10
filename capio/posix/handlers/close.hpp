@@ -16,7 +16,7 @@ CPResult_t close_handler(long arg0, long arg1, long arg2, long arg3, long arg4, 
     }
     MEMORY_MODE({
         write_cache->flush();
-        read_cache->flush();
+        read_cache->flush(fd); // the number may be reused for another file
     })
     // The kernel closes first, then the server is told. FS variant: on NFS, close(2) is when the
     // data reaches the file server and when a full disk is reported, so the file must not be

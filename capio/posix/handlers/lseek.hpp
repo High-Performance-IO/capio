@@ -23,7 +23,7 @@ inline CPResult_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
     }
 
     MEMORY_MODE({
-        read_cache->flush();
+        read_cache->flush(fd); // the other files' lines stay
         write_cache->flush();
         off64_t file_offset = fd_table->offset(fd);
         if (whence == SEEK_SET) {

@@ -20,8 +20,7 @@ inline void initialize_data_queues(const long tid) {
 
 /**
  * Read up to @p count bytes of the CAPIO descriptor @p fd, at its file offset, through the read
- * cache: the data of a file for read, or the entries of a directory for getdents. The data this
- * thread wrote must reach the server first, so the write cache is flushed.
+ * cache: the data of a file for read, or the entries of a directory for getdents.
  *
  * @param fd
  * @param buffer
@@ -37,22 +36,19 @@ inline off64_t capio_cached_read(const int fd, void *buffer, const off64_t count
     if (count >= SSIZE_MAX) {
         ERR_EXIT("CAPIO does not support read bigger than SSIZE_MAX yet");
     }
-    write_cache->flush();
     return read_cache->read(fd, buffer, count, is_getdents, is64bit);
 }
 
 /**
  * Write @p count bytes to the CAPIO descriptor @p fd, at its file offset, through the write cache.
- * The read cache is flushed if it holds data of the same file, which the write makes stale.
+ * The read cache drops what it holds of the same file, which the write makes stale.
  *
  * @param fd
  * @param buffer
  * @param count
  */
 inline void capio_cached_write(const int fd, const void *buffer, const off64_t count) {
-    if (read_cache->cachesFileOf(fd)) {
-        read_cache->flush();
-    }
+    read_cache->flush(fd);
     write_cache->write(fd, buffer, count);
 }
 
@@ -65,7 +61,7 @@ inline void capio_cached_write(const int fd, const void *buffer, const off64_t c
  * @param tid
  */
 inline void capio_set_fd_offset(const int fd, const off64_t offset, const long tid) {
-    read_cache->flush();
+    read_cache->flush(fd);
     write_cache->flush();
     fd_table->setOffset(fd, offset);
     seek_request(fd, offset, tid);
