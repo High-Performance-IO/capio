@@ -84,6 +84,7 @@ TEST_F(RuntimeConfigurationTest, UsesDefaultsWithNoConfig) {
     EXPECT_EQ(config.getLocationQueryTimeout().count(), CAPIO_LOCATION_QUERY_TIMEOUT_DEFAULT_MS);
     EXPECT_EQ(config.getLocationRequeryInterval().count(),
               CAPIO_LOCATION_REQUERY_INTERVAL_DEFAULT_MS);
+    EXPECT_EQ(config.getMaxPollInterval().count(), CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS);
 }
 
 TEST_F(RuntimeConfigurationTest, ParsesExplicitOptions) {
@@ -107,6 +108,8 @@ capio:
         token_directory: /tokens
   location:
     query_timeout_ms: 750
+  polling:
+    max_interval_ms: 2000
 )",
                                   {"capio.location.requery_interval_ms=25"});
 
@@ -122,6 +125,8 @@ capio:
     EXPECT_TRUE(config.getContinueOnError());
     EXPECT_EQ(config.getLocationQueryTimeout(), std::chrono::milliseconds(750));
     EXPECT_EQ(config.getLocationRequeryInterval(), std::chrono::milliseconds(25));
+    EXPECT_EQ(config.getMaxPollInterval(), std::chrono::milliseconds(2000));
+    EXPECT_THROW(parse({"capio.polling.max_interval_ms=0"}), std::runtime_error);
 }
 
 TEST_F(RuntimeConfigurationTest, ReadsEnvironment) {

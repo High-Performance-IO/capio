@@ -1,9 +1,7 @@
 #ifndef CAPIO_SERVER_REMOTE_HANDLERS_LOCATION_HPP
 #define CAPIO_SERVER_REMOTE_HANDLERS_LOCATION_HPP
 
-#include <chrono>
 #include <cstdio>
-#include <thread>
 
 #include "calf/StlLogger.h"
 #include "client-manager/client_manager.hpp"
@@ -197,26 +195,28 @@ inline void remote_rename_reply_handler(const RemoteRequest &request) {
 /// Commit a file held here when CAPIO-CL says it was committed elsewhere. CAPIO-CL has no
 /// notification, so a waiter polls it.
 inline void watch_commit(const std::filesystem::path &path) {
-    thread_manager().startWaiter(
-        thread_name("commit", path, backend->get_node_name(), "CAPIO-CL"), [path] {
-            // CAPIO-CL tells nothing when a file is committed: it is asked, until the file is
-            // committed, removed, or the server stops
-            while (!thread_manager().stopped()) {
-                const auto c_file = storage_manager->tryGet(path);
-                if (!c_file) {
-                    return;
-                }
-                if (c_file->get().isCommitted()) {
-                    return; // by its close
-                }
-                if (CapioCLEngine::get().isCommitted(path)) {
-                    c_file->get().setCommitted();
-                    c_file->get().dump();
-                    return;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            }
-        });
+    thread_manager().startWaiter(thread_name("commit", path, backend->get_node_name(), "CAPIO-CL"),
+                                 [path] {
+                                     // CAPIO-CL tells nothing when a file is committed: it is
+                                     // asked, until the file is committed, removed, or the server
+                                     // stops
+                                     auto backoff = thread_manager().pollBackoff();
+                                     while (!thread_manager().stopped()) {
+                                         const auto c_file = storage_manager->tryGet(path);
+                                         if (!c_file) {
+                                             return;
+                                         }
+                                         if (c_file->get().isCommitted()) {
+                                             return; // by its close
+                                         }
+                                         if (CapioCLEngine::get().isCommitted(path)) {
+                                             c_file->get().setCommitted();
+                                             c_file->get().dump();
+                                             return;
+                                         }
+                                         backoff.wait();
+                                     }
+                                 });
 }
 
 /// The first write of a file held here, made on another server or here: this server lists it and
