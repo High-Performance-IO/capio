@@ -19,7 +19,7 @@
 namespace {
 
 /*
- * The snapshot: a file in /dev/shm, named after the thread that execs, holding the number of
+ * The snapshot: a file in /dev/shm, named after the process that execs, holding the number of
  * descriptors, then one entry for each. Its system calls go to the kernel through
  * syscall_no_intercept, as CAPIO would handle them otherwise, and its handlers use the table.
  */

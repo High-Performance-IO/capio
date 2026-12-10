@@ -5,30 +5,35 @@
 #include <fcntl.h>
 #include <filesystem>
 
+#include "cache.hpp"
 #include "common.hpp"
 #include "filesystem.hpp"
 #include "requests.hpp"
 
 /*
- * The access check behind chmod, fchmodat, chown and fchownat. CAPIO keeps no permissions or
- * owners, so these calls change nothing: they only resolve the path and send an access request.
- * The result is 0 for a CAPIO path the server has a location for, -ENOENT for a CAPIO path it
- * has none for, and CAPIO_TO_KERNEL for any other path. With AT_EMPTY_PATH and an empty path, the
- * target is dirfd itself. The FS variant does not handle them yet: on a CAPIO path it throws,
- * naming @p syscall.
+ * chmod, fchmodat, chown and fchownat. With AT_EMPTY_PATH and an empty path, the target is dirfd
+ * itself. A path that is not a CAPIO one goes to the kernel.
  *
- * TODO: keep the mode and owner of CAPIO files, so that these calls change them and stat reports
- * them.
+ * In the FS variant the file is on the file system, so the kernel runs the call, once the file is
+ * there.
+ *
+ * The memory variant keeps no permissions or owners, so these calls change nothing: the result is
+ * 0 for a CAPIO path the server has a location for, and -ENOENT for one it has none for.
+ *
+ * TODO: keep the mode and owner of CAPIO files in the memory variant, so that these calls change
+ * them and stat reports them.
  */
-inline CPResult_t capio_metadata_access(const char *syscall, int dirfd, const char *pathname,
-                                        int flags, long tid) {
+inline CPResult_t capio_metadata_access(int dirfd, const char *pathname, int flags, long tid) {
     START_LOG(tid, "call(dirfd=%d, pathname=%s, flags=%X)", dirfd, pathname, flags);
 
     if (pathname[0] == '\0' && (flags & AT_EMPTY_PATH)) {
         if (!fd_table->contains(dirfd)) {
             return CAPIO_TO_KERNEL;
         }
-        FS_MODE({ throw CapioUnimplementedException(syscall); })
+        FS_MODE({
+            consent_request_cache->consent_request(fd_table->path(dirfd), tid, __FUNCTION__);
+            return CAPIO_TO_KERNEL;
+        })
         return 0;
     }
     if (is_forbidden_path(pathname)) {
@@ -53,7 +58,10 @@ inline CPResult_t capio_metadata_access(const char *syscall, int dirfd, const ch
     if (path.empty() || !is_capio_path(path)) {
         return CAPIO_TO_KERNEL;
     }
-    FS_MODE({ throw CapioUnimplementedException(syscall); })
+    FS_MODE({
+        consent_request_cache->consent_request(path, tid, __FUNCTION__);
+        return CAPIO_TO_KERNEL;
+    })
 
     const off64_t res = access_request(path, tid);
     if (res == CAPIO_REPLY_EXCLUDED) {

@@ -73,10 +73,6 @@ TEST(SystemCallTest, TestCloseOnExecDescriptorsAreClosedByExec) {
 }
 
 TEST(SystemCallTest, TestExecFromAnotherThreadKeepsTheDescriptors) {
-    if (memory_variant()) {
-        GTEST_SKIP() << "#314: the snapshot is named after the thread, the new program reads it "
-                        "under the process id";
-    }
     write_file("exec_thread", "AB");
     const int status = run_in_child([] {
         const int fd = open("exec_thread", O_RDONLY);

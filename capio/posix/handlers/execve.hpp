@@ -22,7 +22,9 @@ CPResult_t execve_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
             }
         }
     })
-    fd_table->createSnapshot(capio_tid());
+    // Named after the process: after the exec, its only thread has the process id, whichever
+    // thread called it
+    fd_table->createSnapshot(syscall_no_intercept(SYS_getpid));
 
     return CAPIO_TO_KERNEL;
 }

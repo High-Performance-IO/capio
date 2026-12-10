@@ -59,14 +59,11 @@ TEST(DescriptorsTest, TheExtendedAttributesOfAFileNotOfCapioComeFromTheKernel) {
 }
 
 TEST(DescriptorsTest, TheOwnerOfACapioDescriptorWithAnEmptyPath) {
-    if (!memory_variant()) {
-        GTEST_SKIP() << "the FS variant does not implement chown of CAPIO files yet";
-    }
     constexpr const char *PATHNAME = "descriptors_fchownat.txt";
     write_file(PATHNAME, "data");
     const int fd = open(PATHNAME, O_RDONLY);
     ASSERT_NE(fd, -1);
-    // The target is the file of the descriptor itself. CAPIO keeps no owner: nothing changes.
+    // The target is the file of the descriptor itself
     EXPECT_EQ(fchownat(fd, "", getuid(), getgid(), AT_EMPTY_PATH), 0);
     EXPECT_EQ(close(fd), 0);
     EXPECT_EQ(unlink(PATHNAME), 0);

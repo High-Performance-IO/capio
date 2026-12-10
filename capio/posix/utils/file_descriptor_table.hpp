@@ -56,8 +56,8 @@ class FileDescriptorTable final {
     FileDescriptorTable() = default;
 
     /**
-     * @brief The table of the program that thread @p tid has execed: the one in the snapshot that
-     * the thread wrote before the exec, without the descriptors that the exec closed
+     * @brief The table of the program that process @p tid has execed: the one in the snapshot that
+     * it wrote before the exec, without the descriptors that the exec closed
      * (close-on-exec), which closedByExec lists. The snapshot is removed. Empty if there is none: a
      * program that did not start with an exec, or whose previous program had no CAPIO file open.
      */
@@ -68,7 +68,7 @@ class FileDescriptorTable final {
     [[nodiscard]] const std::vector<int> &closedByExec() const { return _closed_by_exec; }
 
     /**
-     * @brief Write the table to a snapshot for the program that thread @p tid is about to exec. It
+     * @brief Write the table to a snapshot for the program that process @p tid is about to exec. It
      * replaces any snapshot of @p tid left by an exec that failed. Nothing is written if the table
      * is empty, or if the snapshot cannot be made: the next program then starts with no CAPIO file.
      * Written under the lock, so that it is the table of one moment.
