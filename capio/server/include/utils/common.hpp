@@ -1,6 +1,7 @@
 #ifndef CAPIO_SERVER_UTILS_COMMON_HPP
 #define CAPIO_SERVER_UTILS_COMMON_HPP
 
+#include <cstring>
 #include <functional>
 #include <iomanip>
 #include <string>
@@ -12,7 +13,7 @@
 #include "capiocl_adapter.hpp"
 #include "client-manager/client_manager.hpp"
 #include "common/dirent.hpp"
-#include "common/file_metadata.hpp"
+#include "common/stat_reply.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/requests.hpp"
 #include "storage/capio_file.hpp"
@@ -203,10 +204,20 @@ inline void path_part_handler(const char *const str) {
 }
 
 /// @brief Answer a stat of client @p tid
-inline void reply_metadata(const int tid, const FileMetadata &metadata) {
-    for (const auto field : FILE_METADATA_FIELDS) {
-        client_manager->replyToClient(tid, metadata.*field);
+inline void send_stat(const int tid, const struct stat &statbuf) {
+    StatReply values;
+    std::memcpy(values.data(), &statbuf, sizeof(statbuf));
+    for (const off64_t value : values) {
+        client_manager->replyToClient(tid, value);
     }
+}
+
+/// @brief Answer a stat of client @p tid that has no file to describe: @p reason is -1 or
+/// CAPIO_REPLY_EXCLUDED
+inline void send_no_stat(const int tid, const off64_t reason) {
+    struct stat statbuf{};
+    statbuf.st_size = reason;
+    send_stat(tid, statbuf);
 }
 
 /**

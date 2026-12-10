@@ -83,10 +83,15 @@ TEST(RemoteRequestsTest, SerializesStatReply) {
     RecordingBackend recording_backend;
     ScopedBackend scoped_backend(&recording_backend);
 
-    serve_remote_stat_request("/some/file", 42, {1234, 0, 0640, 7, 8}, "node-b");
+    struct stat statbuf{};
+    statbuf.st_size = 1234;
+    statbuf.st_mode = S_IFREG | 0640;
+    statbuf.st_uid  = 7;
+    statbuf.st_gid  = 8;
+    serve_remote_stat_request("/some/file", 42, statbuf, "node-b");
 
     ASSERT_EQ(recording_backend.calls.size(), 1);
-    EXPECT_STREQ(recording_backend.calls[0].c_str(), "0003 42 1234 0 416 7 8 /some/file");
+    EXPECT_STREQ(recording_backend.calls[0].c_str(), "0003 42 1234 33184 7 8 /some/file");
     EXPECT_EQ(recording_backend.calls[0].size(),
               std::strlen(recording_backend.calls[0].c_str()) + 1);
     EXPECT_EQ(recording_backend.targets, (std::vector<std::string>{"node-b"}));

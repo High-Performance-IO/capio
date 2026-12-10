@@ -41,9 +41,9 @@ inline CPCopyFileRangeEnd_t capio_copy_file_range_end(const int fd, loff_t *offs
         const auto file = fstat_request(fd, tid);
         end.is_open     = true;
         end.flags       = fd_table->flags(fd);
-        end.is_dir      = file.is_dir;
-        end.is_regular  = !file.is_dir;
-        end.size        = file.size < 0 ? 0 : file.size;
+        end.is_dir      = S_ISDIR(file.st_mode);
+        end.is_regular  = !end.is_dir;
+        end.size        = file.st_size < 0 ? 0 : file.st_size;
 
         // the CAPIO caches hold offsets the server does not know yet: this is the offset the
         // application sees

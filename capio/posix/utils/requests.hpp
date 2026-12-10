@@ -2,8 +2,8 @@
 #define CAPIO_POSIX_UTILS_REQUESTS_HPP
 
 #include "common/constants.hpp"
-#include "common/file_metadata.hpp"
 #include "common/requests.hpp"
+#include "common/stat_reply.hpp"
 
 #include "calf/SyscallLogger.h"
 #include "env.hpp"
@@ -237,12 +237,14 @@ inline void handshake_named_request(const long tid, const long pid, const std::s
 }
 
 /// @brief Read the answer of the server to a stat
-inline FileMetadata read_metadata() {
-    FileMetadata metadata;
-    for (const auto field : FILE_METADATA_FIELDS) {
-        buff_response->read(&(metadata.*field));
+inline struct stat read_stat() {
+    StatReply values;
+    for (off64_t &value : values) {
+        buff_response->read(&value);
     }
-    return metadata;
+    struct stat statbuf{};
+    memcpy(&statbuf, values.data(), sizeof(statbuf));
+    return statbuf;
 }
 
 /**
@@ -263,13 +265,13 @@ inline off64_t setattr_request(const int fd, const std::filesystem::path &path, 
     return res;
 }
 
-inline FileMetadata fstat_request(const int fd, const long tid) {
+inline struct stat fstat_request(const int fd, const long tid) {
     START_LOG(capio_tid(), "call(fd=%ld, tid=%ld)", fd, tid);
     char req[CAPIO_REQ_MAX_SIZE];
     sprintf(req, "%04d %ld %d", CAPIO_REQUEST_FSTAT, tid, fd);
     LOG("req=%s", req);
     buf_requests->write(req, CAPIO_REQ_MAX_SIZE);
-    return read_metadata();
+    return read_stat();
 }
 
 inline off64_t mkdir_request(const std::filesystem::path &path, const long tid,
@@ -356,7 +358,7 @@ inline off64_t seek_end_request(const int fd, const long tid) {
     sprintf(req, "%04d %ld %d", CAPIO_REQUEST_SEEK_END, tid, fd);
     LOG("req=%s", req);
     buf_requests->write(req, CAPIO_REQ_MAX_SIZE);
-    return read_metadata().size; // the server answers as to a stat
+    return read_stat().st_size; // the server answers as to a stat
 }
 
 inline off64_t seek_hole_request(const int fd, const off64_t offset, const long tid) {
@@ -381,10 +383,10 @@ inline off64_t seek_request(const int fd, const off64_t offset, const long tid) 
     return res;
 }
 
-inline FileMetadata stat_request(const std::filesystem::path &path, const long tid) {
+inline struct stat stat_request(const std::filesystem::path &path, const long tid) {
     START_LOG(capio_tid(), "call(path=%s, tid=%ld)", path.c_str(), tid);
     path_request(CAPIO_REQUEST_STAT, tid, "", capio_virtual_path(path));
-    return read_metadata();
+    return read_stat();
 }
 
 inline off64_t unlink_request(const std::filesystem::path &path, const long tid) {

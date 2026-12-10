@@ -16,27 +16,21 @@ inline blkcnt_t get_nblocks(off64_t file_size) {
     return (file_size % 4096 == 0) ? (file_size / 512) : (file_size / 512 + 8);
 }
 
-inline void fill_statbuf(struct stat *statbuf, const FileMetadata &file, ino_t inode) {
-    off64_t file_size = file.size;
-    START_LOG(capio_tid(), "call(statbuf=0x%08x, file_size=%ld, is_dir=%ld, inode=%ul)", statbuf,
-              file_size, file.is_dir, inode);
+inline void fill_statbuf(struct stat *statbuf, const struct stat &file, ino_t inode) {
+    START_LOG(capio_tid(), "call(statbuf=0x%08x, file_size=%ld, mode=%o, inode=%ul)", statbuf,
+              file.st_size, file.st_mode, inode);
 
     timespec time{1, 1};
-    if (file.is_dir == 1) {
-        statbuf->st_mode = S_IFDIR | file.mode;
-        file_size        = 4096;
-    } else {
-        statbuf->st_mode = S_IFREG | file.mode;
+    *statbuf = file; // size, kind, permissions and owner
+    if (S_ISDIR(file.st_mode)) {
+        statbuf->st_size = 4096;
     }
     statbuf->st_dev     = 100;
     statbuf->st_ino     = inode;
     statbuf->st_nlink   = 1;
-    statbuf->st_uid     = file.uid;
-    statbuf->st_gid     = file.gid;
     statbuf->st_rdev    = 0;
-    statbuf->st_size    = file_size;
     statbuf->st_blksize = 4096;
-    statbuf->st_blocks  = (file_size < 4096) ? 8 : get_nblocks(file_size);
+    statbuf->st_blocks  = (statbuf->st_size < 4096) ? 8 : get_nblocks(statbuf->st_size);
     statbuf->st_atim    = time;
     statbuf->st_mtim    = time;
     statbuf->st_ctim    = time;
@@ -49,7 +43,7 @@ inline CPResult_t capio_fstat(int fd, struct stat *statbuf, long tid) {
         MEMORY_MODE({
             write_cache->flush();
             const auto file = fstat_request(fd, tid);
-            if (file.size == -1) {
+            if (file.st_size == -1) {
                 return -ENOENT;
             }
             if (statbuf == nullptr) { // the file is not on disk: the kernel cannot tell
@@ -81,11 +75,11 @@ inline CPResult_t capio_lstat(const std::string_view &pathname, struct stat *sta
         MEMORY_MODE({
             write_cache->flush();
             const auto file = stat_request(absolute_path, tid);
-            if (file.size == -1) {
+            if (file.st_size == -1) {
                 return -ENOENT;
             }
 
-            if (file.size == CAPIO_REPLY_EXCLUDED) {
+            if (file.st_size == CAPIO_REPLY_EXCLUDED) {
                 return CAPIO_TO_KERNEL;
             }
 

@@ -16,6 +16,7 @@
 #include "client-manager/client_manager.hpp"
 #include "common/constants.hpp"
 #include "common/queue.hpp"
+#include "common/stat_reply.hpp"
 #include "remote/backend.hpp"
 #include "utils/capiocl_adapter.hpp"
 
@@ -140,6 +141,21 @@ class TestClient {
         off_t value;
         responses->read(&value);
         return value;
+    }
+
+    /// @brief The next reply to a stat, or nullopt if it does not arrive
+    std::optional<struct stat> statReply() {
+        StatReply values;
+        for (off64_t &value : values) {
+            const auto next = reply();
+            if (!next) {
+                return std::nullopt;
+            }
+            value = *next;
+        }
+        struct stat statbuf{};
+        std::memcpy(&statbuf, values.data(), sizeof(statbuf));
+        return statbuf;
     }
 };
 

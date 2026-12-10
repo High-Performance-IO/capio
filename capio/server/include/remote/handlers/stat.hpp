@@ -15,7 +15,7 @@ inline void serve_remote_stat(const std::filesystem::path &path, const std::stri
     START_LOG(gettid(), "call(path=%s, dest=%s, source_tid%d)", path.c_str(), dest.c_str(),
               source_tid);
 
-    serve_remote_stat_request(path, source_tid, storage_manager->get(path).getMetadata(), dest);
+    serve_remote_stat_request(path, source_tid, storage_manager->get(path).getStat(), dest);
 }
 
 inline void wait_for_completion(const std::filesystem::path &path, int source_tid,
@@ -58,15 +58,15 @@ inline void handle_remote_stat(int source_tid, const std::filesystem::path &path
 }
 
 inline void handle_remote_stat_reply(const std::filesystem::path &path, int source_tid,
-                                     const FileMetadata &metadata) {
+                                     const struct stat &statbuf) {
     START_LOG(gettid(), "call(path=%s, source_tid=%d, size=%ld)", path.c_str(), source_tid,
-              metadata.size);
+              statbuf.st_size);
 
     // The copy kept here may answer the next stat
     if (const auto c_file = storage_manager->tryGet(path)) {
-        c_file->get().storeAttributes(metadata.mode, metadata.uid, metadata.gid);
+        c_file->get().storeAttributes(statbuf.st_mode, statbuf.st_uid, statbuf.st_gid);
     }
-    reply_metadata(source_tid, metadata);
+    send_stat(source_tid, statbuf);
 }
 
 /// "<tid> <path>"
@@ -78,16 +78,22 @@ inline void remote_stat_handler(const RemoteRequest &request) {
     handle_remote_stat(tid, request.get_content() + path_start, request.get_source());
 }
 
-/// "<tid> <size> <1 if a directory> <mode> <uid> <gid> <path>"
+/// "<tid> <size> <mode> <uid> <gid> <path>"
 inline void remote_stat_reply_handler(const RemoteRequest &request) {
-    FileMetadata metadata;
+    off64_t size;
+    unsigned int mode, uid, gid;
     int source_tid, path_start = 0;
-    if (sscanf(request.get_content(), "%d %ld %ld %ld %ld %ld %n", &source_tid, &metadata.size,
-               &metadata.is_dir, &metadata.mode, &metadata.uid, &metadata.gid, &path_start) < 6 ||
+    if (sscanf(request.get_content(), "%d %ld %u %u %u %n", &source_tid, &size, &mode, &uid, &gid,
+               &path_start) < 5 ||
         path_start == 0) {
         return;
     }
-    handle_remote_stat_reply(request.get_content() + path_start, source_tid, metadata);
+    struct stat statbuf{};
+    statbuf.st_size = size;
+    statbuf.st_mode = mode;
+    statbuf.st_uid  = uid;
+    statbuf.st_gid  = gid;
+    handle_remote_stat_reply(request.get_content() + path_start, source_tid, statbuf);
 }
 
 /// Another server changed the permissions or the owner of a file this one holds: "<mode> <uid>

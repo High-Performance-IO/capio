@@ -35,7 +35,7 @@ void reply_stat(int tid, const std::filesystem::path &path) {
             CapioCLEngine::get().isProducer(path, app_name)) {
             LOG("Metadata do not contains file or globs did not contain file or app is "
                 "producer.");
-            reply_metadata(tid, {-1});
+            send_no_stat(tid, -1);
         } else {
             LOG("File found but not ready yet. Starting a thread to wait for file %s",
                 path.c_str());
@@ -64,7 +64,7 @@ void stat_handler(const char *const str) {
     }
     const std::string path = request_text(tid, str, consumed);
     if (CapioCLEngine::get().isExcluded(path)) {
-        reply_metadata(tid, {CAPIO_REPLY_EXCLUDED});
+        send_no_stat(tid, CAPIO_REPLY_EXCLUDED);
         return;
     }
     reply_stat(tid, path);

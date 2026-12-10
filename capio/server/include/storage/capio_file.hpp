@@ -8,6 +8,7 @@
 #include <set>
 #include <shared_mutex>
 #include <string>
+#include <sys/stat.h>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -15,7 +16,6 @@
 #include "calf/StlLogger.h"
 
 #include "common/constants.hpp"
-#include "common/file_metadata.hpp"
 #include "common/queue.hpp"
 #include "common/requests.hpp"
 #include "file_buffer.hpp"
@@ -63,13 +63,13 @@ class CapioFile {
 
     std::atomic<off64_t> _real_file_size = 0; ///< Total logical size of the file
 
-    /// Permissions and owner. The size and kind in it are filled in by getMetadata()
-    FileMetadata _metadata = _newMetadata(_directory);
-    mutable std::mutex _mutex_metadata; ///< Mutex to access _metadata
+    /// Kind, permissions and owner. getStat() fills in the size
+    struct stat _stat = _newStat(_directory);
+    mutable std::mutex _mutex_stat; ///< Mutex to access _stat
 
-    /// @brief The metadata of a file nobody has changed: rw-r--r--, or rwxr-xr-x for a directory,
+    /// @brief The _stat of a file nobody has changed: rw-r--r--, or rwxr-xr-x for a directory,
     /// owned by the user of the server
-    static FileMetadata _newMetadata(bool directory);
+    static struct stat _newStat(bool directory);
 
     /// @brief List of {Thread ID, FD} pairs associated with this file
     std::vector<std::pair<int, int>> _threads_fd;
@@ -143,7 +143,7 @@ class CapioFile {
     /// @brief As read(), for the entries of a directory
     void getdents(int tid, int fd, off64_t count, bool is_prod);
 
-    /// @brief Answer client @p tid with the metadata of the file: from the copy kept here if the
+    /// @brief Answer client @p tid with the getStat() of the file: from the copy kept here if the
     /// file is committed or held here, and from the home otherwise
     void stat(int tid);
 
@@ -154,8 +154,8 @@ class CapioFile {
     /// @brief As setAttributes(), here only
     void storeAttributes(mode_t mode, uid_t uid, gid_t gid);
 
-    /// @return The size, kind, permissions and owner of the file
-    [[nodiscard]] FileMetadata getMetadata() const;
+    /// @return The size, kind, permissions and owner of the file: the other fields are zero
+    [[nodiscard]] struct stat getStat() const;
 
     /// @brief Copy from this file, the input of @p copy: as read()
     void copyFileRange(const CSCopyFileRange_t &copy, bool is_prod);

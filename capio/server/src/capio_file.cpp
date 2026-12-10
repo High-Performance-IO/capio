@@ -465,7 +465,7 @@ void CapioFile::stat(const int tid) {
     // A producer sees the file as it wrote it, even when another server holds it
     if (!home || isCommitted() || CapioCLEngine::get().isFirable(_path) ||
         client_manager->isProducer(tid, _path)) {
-        reply_metadata(tid, getMetadata());
+        send_stat(tid, getStat());
         return;
     }
     createBuffer(_path, false);
@@ -482,35 +482,34 @@ void CapioFile::copyFileRange(const CSCopyFileRange_t &copy, const bool is_prod)
     handle_local_copy_file_range(copy, is_prod);
 }
 
-FileMetadata CapioFile::_newMetadata(const bool directory) {
-    FileMetadata metadata;
-    metadata.mode = directory ? 0755 : 0644;
-    metadata.uid  = getuid();
-    metadata.gid  = getgid();
-    return metadata;
+struct stat CapioFile::_newStat(const bool directory) {
+    struct stat statbuf{};
+    statbuf.st_mode = directory ? S_IFDIR | 0755 : S_IFREG | 0644;
+    statbuf.st_uid  = getuid();
+    statbuf.st_gid  = getgid();
+    return statbuf;
 }
 
-FileMetadata CapioFile::getMetadata() const {
-    FileMetadata metadata;
+struct stat CapioFile::getStat() const {
+    struct stat statbuf{};
     {
-        const std::lock_guard lock(_mutex_metadata);
-        metadata = _metadata;
+        const std::lock_guard lock(_mutex_stat);
+        statbuf = _stat;
     }
-    metadata.size   = getFileSize();
-    metadata.is_dir = isDirectory();
-    return metadata;
+    statbuf.st_size = getFileSize();
+    return statbuf;
 }
 
 void CapioFile::storeAttributes(const mode_t mode, const uid_t uid, const gid_t gid) {
-    const std::lock_guard lock(_mutex_metadata);
+    const std::lock_guard lock(_mutex_stat);
     if (mode != CAPIO_ATTRIBUTE_UNCHANGED) {
-        _metadata.mode = mode & 07777;
+        _stat.st_mode = (_stat.st_mode & S_IFMT) | (mode & 07777);
     }
     if (uid != CAPIO_ATTRIBUTE_UNCHANGED) {
-        _metadata.uid = uid;
+        _stat.st_uid = uid;
     }
     if (gid != CAPIO_ATTRIBUTE_UNCHANGED) {
-        _metadata.gid = gid;
+        _stat.st_gid = gid;
     }
 }
 

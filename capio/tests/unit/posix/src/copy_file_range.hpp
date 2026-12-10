@@ -115,6 +115,16 @@ class CopyFileRangeHandlerTest : public testing::Test {
         }
     }
 
+    // The reply of the server to the next stat
+    static void server_replies_stat(const off64_t size, const mode_t mode) {
+        struct stat statbuf{};
+        statbuf.st_size = size;
+        statbuf.st_mode = mode;
+        StatReply values;
+        std::memcpy(values.data(), &statbuf, sizeof(statbuf));
+        server_replies({values.begin(), values.end()});
+    }
+
     int pending_requests() const {
         int value = 0;
         sem_getvalue(requests_available, &value);
@@ -220,7 +230,7 @@ TEST_F(CopyFileRangeHandlerTest, endOfADescriptorThatIsNotOpen) {
 
 TEST_F(CopyFileRangeHandlerTest, endOfACapioFileAsksTheServerForItsSize) {
     capio_fd(CAPIO_FD_IN, "/capio/in", 3, O_RDONLY);
-    server_replies({10, 0, 0644, 0, 0}); // size, is_dir, mode, uid, gid
+    server_replies_stat(10, S_IFREG | 0644);
 
     const auto end = capio_copy_file_range_end(CAPIO_FD_IN, nullptr, tid);
     EXPECT_TRUE(end.is_open);
@@ -239,7 +249,7 @@ TEST_F(CopyFileRangeHandlerTest, endOfACapioFileAsksTheServerForItsSize) {
 
 TEST_F(CopyFileRangeHandlerTest, endOfACapioFileWithAnOffsetKeepsTheFileOffset) {
     capio_fd(CAPIO_FD_IN, "/capio/in", 3);
-    server_replies({10, 0, 0644, 0, 0});
+    server_replies_stat(10, S_IFREG | 0644);
     loff_t offset = 7;
 
     const auto end = capio_copy_file_range_end(CAPIO_FD_IN, &offset, tid);
@@ -249,7 +259,7 @@ TEST_F(CopyFileRangeHandlerTest, endOfACapioFileWithAnOffsetKeepsTheFileOffset) 
 
 TEST_F(CopyFileRangeHandlerTest, endOfACapioDirectory) {
     capio_fd(CAPIO_FD_IN, "/capio/dir", 0, O_RDONLY | O_DIRECTORY);
-    server_replies({4096, 1, 0755, 0, 0});
+    server_replies_stat(4096, S_IFDIR | 0755);
 
     const auto end = capio_copy_file_range_end(CAPIO_FD_IN, nullptr, tid);
     EXPECT_TRUE(end.is_dir);
