@@ -135,7 +135,7 @@ inline void rename_request_fs(const std::filesystem::path &old_path, const bool 
                  old_name + new_name);
 }
 
-/// @param mode the permissions of the file, if this creates it
+// mode: the permissions of the file, if this creates it
 inline off64_t create_request(const int fd, const std::filesystem::path &path, const long tid,
                               const mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED) {
     START_LOG(capio_tid(), "call(fd=%ld, path=%s, tid=%ld, mode=%o)", fd, path.c_str(), tid, mode);
