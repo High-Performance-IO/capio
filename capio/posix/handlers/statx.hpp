@@ -6,8 +6,7 @@
 #include "utils/common.hpp"
 #include "utils/tid.hpp"
 
-inline void fill_statxbuf(struct statx *statxbuf, const CPStatResponse_t &file, ino_t inode,
-                          int mask) {
+inline void fill_statxbuf(struct statx *statxbuf, const FileMetadata &file, ino_t inode, int mask) {
     off64_t file_size = file.size;
     START_LOG(capio_tid(), "call(filesize=%ld, is_dir=%ld, inode=%d, mask=%d)", file_size,
               file.is_dir, mask);
@@ -25,17 +24,15 @@ inline void fill_statxbuf(struct statx *statxbuf, const CPStatResponse_t &file, 
     statxbuf->stx_attributes_mask = 0;
     statxbuf->stx_blksize         = 4096;
     statxbuf->stx_nlink           = 1;
-    statxbuf->stx_uid =
-        file.uid == CAPIO_ATTRIBUTE_UNCHANGED ? syscall_no_intercept(SYS_getuid) : file.uid;
-    statxbuf->stx_gid =
-        file.gid == CAPIO_ATTRIBUTE_UNCHANGED ? syscall_no_intercept(SYS_getgid) : file.gid;
-    statxbuf->stx_ino    = inode;
-    statxbuf->stx_size   = file_size;
-    statxbuf->stx_blocks = (file_size < 4096) ? 8 : get_nblocks(file_size);
-    statxbuf->stx_atime  = time;
-    statxbuf->stx_btime  = time;
-    statxbuf->stx_ctime  = time;
-    statxbuf->stx_mtime  = time;
+    statxbuf->stx_uid             = file.uid;
+    statxbuf->stx_gid             = file.gid;
+    statxbuf->stx_ino             = inode;
+    statxbuf->stx_size            = file_size;
+    statxbuf->stx_blocks          = (file_size < 4096) ? 8 : get_nblocks(file_size);
+    statxbuf->stx_atime           = time;
+    statxbuf->stx_btime           = time;
+    statxbuf->stx_ctime           = time;
+    statxbuf->stx_mtime           = time;
 }
 
 inline CPResult_t capio_statx(int dirfd, const std::string_view &pathname, int flags, int mask,

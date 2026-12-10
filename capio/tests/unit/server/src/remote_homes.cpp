@@ -135,8 +135,8 @@ TEST_F(RemoteHomeTest, AStatOfACommittedFileOfThePeerIsAnsweredHere) {
     EXPECT_EQ(client.reply(), 4);
     EXPECT_EQ(client.reply(), 0);
     EXPECT_EQ(client.reply(), 0644); // never changed
-    EXPECT_EQ(client.reply(), CAPIO_ATTRIBUTE_UNCHANGED);
-    EXPECT_EQ(client.reply(), CAPIO_ATTRIBUTE_UNCHANGED);
+    EXPECT_EQ(client.reply(), getuid());
+    EXPECT_EQ(client.reply(), getgid());
     EXPECT_EQ(recording.count(), 0);
 }
 
@@ -168,16 +168,18 @@ TEST_F(RemoteHomeTest, AStatOfAFileThatTurnsOutToBeHereIsAnsweredHere) {
     EXPECT_EQ(client.reply(), 3);
     EXPECT_EQ(client.reply(), 0);
     EXPECT_EQ(client.reply(), 0644); // never changed
-    EXPECT_EQ(client.reply(), CAPIO_ATTRIBUTE_UNCHANGED);
-    EXPECT_EQ(client.reply(), CAPIO_ATTRIBUTE_UNCHANGED);
+    EXPECT_EQ(client.reply(), getuid());
+    EXPECT_EQ(client.reply(), getgid());
 }
 
 TEST_F(RemoteHomeTest, AStatOfAFileItsProducerHasNotCreatedFails) {
     std::string app_name = client_manager->getAppName(TID);
     capio_cl_engine->addProducer(path, app_name); // the path is new to every test
     reply_stat(TID, path);
-    EXPECT_EQ(client.reply(), -1);
-    EXPECT_EQ(client.reply(), -1);
+    EXPECT_EQ(client.reply(), -1); // the size: the other fields follow, and mean nothing
+    for (int field = 1; field < 5; ++field) {
+        EXPECT_EQ(client.reply(), 0);
+    }
 }
 
 TEST_F(RemoteHomeTest, AListingOfEntriesThisServerHasIsServedHere) {

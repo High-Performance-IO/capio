@@ -16,7 +16,7 @@ inline blkcnt_t get_nblocks(off64_t file_size) {
     return (file_size % 4096 == 0) ? (file_size / 512) : (file_size / 512 + 8);
 }
 
-inline void fill_statbuf(struct stat *statbuf, const CPStatResponse_t &file, ino_t inode) {
+inline void fill_statbuf(struct stat *statbuf, const FileMetadata &file, ino_t inode) {
     off64_t file_size = file.size;
     START_LOG(capio_tid(), "call(statbuf=0x%08x, file_size=%ld, is_dir=%ld, inode=%ul)", statbuf,
               file_size, file.is_dir, inode);
@@ -28,13 +28,11 @@ inline void fill_statbuf(struct stat *statbuf, const CPStatResponse_t &file, ino
     } else {
         statbuf->st_mode = S_IFREG | file.mode;
     }
-    statbuf->st_dev   = 100;
-    statbuf->st_ino   = inode;
-    statbuf->st_nlink = 1;
-    statbuf->st_uid =
-        file.uid == CAPIO_ATTRIBUTE_UNCHANGED ? syscall_no_intercept(SYS_getuid) : file.uid;
-    statbuf->st_gid =
-        file.gid == CAPIO_ATTRIBUTE_UNCHANGED ? syscall_no_intercept(SYS_getgid) : file.gid;
+    statbuf->st_dev     = 100;
+    statbuf->st_ino     = inode;
+    statbuf->st_nlink   = 1;
+    statbuf->st_uid     = file.uid;
+    statbuf->st_gid     = file.gid;
     statbuf->st_rdev    = 0;
     statbuf->st_size    = file_size;
     statbuf->st_blksize = 4096;

@@ -15,6 +15,7 @@
 #include "calf/StlLogger.h"
 
 #include "common/constants.hpp"
+#include "common/file_metadata.hpp"
 #include "common/queue.hpp"
 #include "common/requests.hpp"
 #include "file_buffer.hpp"
@@ -62,10 +63,13 @@ class CapioFile {
 
     std::atomic<off64_t> _real_file_size = 0; ///< Total logical size of the file
 
-    // Permissions and owner, CAPIO_ATTRIBUTE_UNCHANGED until set
-    std::atomic<mode_t> _mode = CAPIO_ATTRIBUTE_UNCHANGED;
-    std::atomic<uid_t> _uid   = CAPIO_ATTRIBUTE_UNCHANGED;
-    std::atomic<gid_t> _gid   = CAPIO_ATTRIBUTE_UNCHANGED;
+    /// Permissions and owner. The size and kind in it are filled in by getMetadata()
+    FileMetadata _metadata = _newMetadata(_directory);
+    mutable std::mutex _mutex_metadata; ///< Mutex to access _metadata
+
+    /// @brief The metadata of a file nobody has changed: rw-r--r--, or rwxr-xr-x for a directory,
+    /// owned by the user of the server
+    static FileMetadata _newMetadata(bool directory);
 
     /// @brief List of {Thread ID, FD} pairs associated with this file
     std::vector<std::pair<int, int>> _threads_fd;
@@ -139,8 +143,8 @@ class CapioFile {
     /// @brief As read(), for the entries of a directory
     void getdents(int tid, int fd, off64_t count, bool is_prod);
 
-    /// @brief Answer client @p tid with the size, kind, permissions and owner of the file: from
-    /// the copy kept here if the file is committed or held here, and from the home otherwise
+    /// @brief Answer client @p tid with the metadata of the file: from the copy kept here if the
+    /// file is committed or held here, and from the home otherwise
     void stat(int tid);
 
     /// @brief Set the permissions and the owner, here and on the home if it is another server.
@@ -150,14 +154,8 @@ class CapioFile {
     /// @brief As setAttributes(), here only
     void storeAttributes(mode_t mode, uid_t uid, gid_t gid);
 
-    /// @return The permission bits: those set, or else rw-r--r--, and rwxr-xr-x for a directory
-    [[nodiscard]] mode_t getMode() const;
-
-    /// @return The user that owns the file, CAPIO_ATTRIBUTE_UNCHANGED if never set
-    [[nodiscard]] uid_t getUid() const;
-
-    /// @return The group of the file, as getUid()
-    [[nodiscard]] gid_t getGid() const;
+    /// @return The size, kind, permissions and owner of the file
+    [[nodiscard]] FileMetadata getMetadata() const;
 
     /// @brief Copy from this file, the input of @p copy: as read()
     void copyFileRange(const CSCopyFileRange_t &copy, bool is_prod);

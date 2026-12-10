@@ -57,6 +57,9 @@ class RemoteHandlersTest : public testing::Test {
         c_file.insertSector(start, start + static_cast<off64_t>(data.size()));
     }
 
+    /// @brief The user and group of a file nobody has changed, as a message carries them
+    static std::string owner() { return std::to_string(getuid()) + " " + std::to_string(getgid()); }
+
     static RemoteRequest request(const int code, const std::string &content) {
         char prefix[6];
         snprintf(prefix, sizeof(prefix), "%04d ", code);
@@ -70,7 +73,7 @@ TEST_F(RemoteHandlersTest, AStatOfACommittedFileIsAnsweredAtOnce) {
 
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
-    EXPECT_EQ(sent->first, "0003 33 5 0 420 4294967295 4294967295 " + path);
+    EXPECT_EQ(sent->first, "0003 33 5 0 420 " + owner() + " " + path);
     EXPECT_EQ(sent->second, "peer");
 }
 
@@ -83,7 +86,7 @@ TEST_F(RemoteHandlersTest, AStatOfAFileBeingWrittenWaitsForItsCommit) {
     c_file.setCommitted();
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
-    EXPECT_EQ(sent->first, "0003 33 5 0 420 4294967295 4294967295 " + path);
+    EXPECT_EQ(sent->first, "0003 33 5 0 420 " + owner() + " " + path);
 }
 
 TEST_F(RemoteHandlersTest, AStatOfAFileNotCreatedYetWaitsForIt) {
@@ -93,7 +96,7 @@ TEST_F(RemoteHandlersTest, AStatOfAFileNotCreatedYetWaitsForIt) {
     storage_manager->get(path).setCommitted();
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
-    EXPECT_EQ(sent->first, "0003 33 0 0 420 4294967295 4294967295 " + path);
+    EXPECT_EQ(sent->first, "0003 33 0 0 420 " + owner() + " " + path);
 }
 
 TEST_F(RemoteHandlersTest, MalformedRequestsAreIgnored) {
@@ -116,14 +119,14 @@ TEST_F(RemoteHandlersTest, AnotherServerChangesTheAttributesOfAFileHeldHere) {
     CapioFile &c_file = file_with("12345", true);
     // mode 0700, user 7, the group left as it is
     remote_setattr_handler(request(CAPIO_SERVER_REQUEST_SETATTR, "448 7 4294967295 " + path));
-    EXPECT_EQ(c_file.getMode(), 0700);
-    EXPECT_EQ(c_file.getUid(), 7);
-    EXPECT_EQ(c_file.getGid(), CAPIO_ATTRIBUTE_UNCHANGED);
+    EXPECT_EQ(c_file.getMetadata().mode, 0700);
+    EXPECT_EQ(c_file.getMetadata().uid, 7);
+    EXPECT_EQ(c_file.getMetadata().gid, getgid());
 
     remote_stat_handler(request(CAPIO_SERVER_REQUEST_STAT, "33 " + path));
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
-    EXPECT_EQ(sent->first, "0003 33 5 0 448 7 4294967295 " + path);
+    EXPECT_EQ(sent->first, "0003 33 5 0 448 7 " + std::to_string(getgid()) + " " + path);
 }
 
 TEST_F(RemoteHandlersTest, AReadOfACommittedFileSendsItsData) {

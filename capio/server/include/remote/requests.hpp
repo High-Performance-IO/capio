@@ -33,11 +33,12 @@ inline std::string server_request(const int code, const std::filesystem::path &p
     return text;
 }
 
+/// @brief "<tid> <the fields of the metadata> <path>"
 inline void serve_remote_stat_request(const std::filesystem::path &path, int source_tid,
-                                      off64_t file_size, bool is_dir, mode_t mode, uid_t uid,
-                                      gid_t gid, const std::string &dest) {
-    const std::string message = server_request(CAPIO_SERVER_REQUEST_STAT_REPLY, path, source_tid,
-                                               file_size, is_dir, mode, uid, gid);
+                                      const FileMetadata &metadata, const std::string &dest) {
+    const std::string message =
+        server_request(CAPIO_SERVER_REQUEST_STAT_REPLY, path, source_tid, metadata.size,
+                       metadata.is_dir, metadata.mode, metadata.uid, metadata.gid);
     backend->send_request(message.c_str(), static_cast<int>(message.size()), dest);
 }
 

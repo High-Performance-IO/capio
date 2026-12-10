@@ -2,6 +2,7 @@
 #define CAPIO_POSIX_UTILS_REQUESTS_HPP
 
 #include "common/constants.hpp"
+#include "common/file_metadata.hpp"
 #include "common/requests.hpp"
 
 #include "calf/SyscallLogger.h"
@@ -235,18 +236,13 @@ inline void handshake_named_request(const long tid, const long pid, const std::s
     }
 }
 
-/// @brief Read the permissions and owner that follow the size and kind of a file found
-inline void read_stat_attributes(CPStatResponse_t &response) {
-    if (response.size < 0) {
-        return;
+/// @brief Read the answer of the server to a stat
+inline FileMetadata read_metadata() {
+    FileMetadata metadata;
+    for (const auto field : FILE_METADATA_FIELDS) {
+        buff_response->read(&(metadata.*field));
     }
-    off64_t mode, uid, gid;
-    buff_response->read(&mode);
-    buff_response->read(&uid);
-    buff_response->read(&gid);
-    response.mode = static_cast<mode_t>(mode);
-    response.uid  = static_cast<uid_t>(uid);
-    response.gid  = static_cast<gid_t>(gid);
+    return metadata;
 }
 
 /**
@@ -267,17 +263,13 @@ inline off64_t setattr_request(const int fd, const std::filesystem::path &path, 
     return res;
 }
 
-inline CPStatResponse_t fstat_request(const int fd, const long tid) {
+inline FileMetadata fstat_request(const int fd, const long tid) {
     START_LOG(capio_tid(), "call(fd=%ld, tid=%ld)", fd, tid);
     char req[CAPIO_REQ_MAX_SIZE];
     sprintf(req, "%04d %ld %d", CAPIO_REQUEST_FSTAT, tid, fd);
     LOG("req=%s", req);
     buf_requests->write(req, CAPIO_REQ_MAX_SIZE);
-    CPStatResponse_t response;
-    buff_response->read(&response.size);
-    buff_response->read(&response.is_dir);
-    read_stat_attributes(response);
-    return response;
+    return read_metadata();
 }
 
 inline off64_t mkdir_request(const std::filesystem::path &path, const long tid,
@@ -364,12 +356,7 @@ inline off64_t seek_end_request(const int fd, const long tid) {
     sprintf(req, "%04d %ld %d", CAPIO_REQUEST_SEEK_END, tid, fd);
     LOG("req=%s", req);
     buf_requests->write(req, CAPIO_REQ_MAX_SIZE);
-    // The server answers as to a stat
-    CPStatResponse_t response;
-    buff_response->read(&response.size);
-    buff_response->read(&response.is_dir);
-    read_stat_attributes(response);
-    return response.size;
+    return read_metadata().size; // the server answers as to a stat
 }
 
 inline off64_t seek_hole_request(const int fd, const off64_t offset, const long tid) {
@@ -394,21 +381,10 @@ inline off64_t seek_request(const int fd, const off64_t offset, const long tid) 
     return res;
 }
 
-inline CPStatResponse_t stat_request(const std::filesystem::path &path, const long tid) {
+inline FileMetadata stat_request(const std::filesystem::path &path, const long tid) {
     START_LOG(capio_tid(), "call(path=%s, tid=%ld)", path.c_str(), tid);
     path_request(CAPIO_REQUEST_STAT, tid, "", capio_virtual_path(path));
-    off64_t file_size;
-    buff_response->read(&file_size);
-    if (file_size == CAPIO_REPLY_EXCLUDED) {
-        return {CAPIO_REPLY_EXCLUDED, -1};
-    }
-    CPStatResponse_t response;
-    response.size = file_size;
-    LOG("Received file size = %d", file_size);
-    buff_response->read(&response.is_dir);
-    LOG("Received is_dir = %d", response.is_dir);
-    read_stat_attributes(response);
-    return response;
+    return read_metadata();
 }
 
 inline off64_t unlink_request(const std::filesystem::path &path, const long tid) {

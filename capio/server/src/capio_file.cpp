@@ -465,7 +465,7 @@ void CapioFile::stat(const int tid) {
     // A producer sees the file as it wrote it, even when another server holds it
     if (!home || isCommitted() || CapioCLEngine::get().isFirable(_path) ||
         client_manager->isProducer(tid, _path)) {
-        reply_stat_values(tid, getFileSize(), isDirectory(), getMode(), getUid(), getGid());
+        reply_metadata(tid, getMetadata());
         return;
     }
     createBuffer(_path, false);
@@ -482,15 +482,35 @@ void CapioFile::copyFileRange(const CSCopyFileRange_t &copy, const bool is_prod)
     handle_local_copy_file_range(copy, is_prod);
 }
 
+FileMetadata CapioFile::_newMetadata(const bool directory) {
+    FileMetadata metadata;
+    metadata.mode = directory ? 0755 : 0644;
+    metadata.uid  = getuid();
+    metadata.gid  = getgid();
+    return metadata;
+}
+
+FileMetadata CapioFile::getMetadata() const {
+    FileMetadata metadata;
+    {
+        const std::lock_guard lock(_mutex_metadata);
+        metadata = _metadata;
+    }
+    metadata.size   = getFileSize();
+    metadata.is_dir = isDirectory();
+    return metadata;
+}
+
 void CapioFile::storeAttributes(const mode_t mode, const uid_t uid, const gid_t gid) {
+    const std::lock_guard lock(_mutex_metadata);
     if (mode != CAPIO_ATTRIBUTE_UNCHANGED) {
-        _mode = mode & 07777;
+        _metadata.mode = mode & 07777;
     }
     if (uid != CAPIO_ATTRIBUTE_UNCHANGED) {
-        _uid = uid;
+        _metadata.uid = uid;
     }
     if (gid != CAPIO_ATTRIBUTE_UNCHANGED) {
-        _gid = gid;
+        _metadata.gid = gid;
     }
 }
 
@@ -500,18 +520,6 @@ void CapioFile::setAttributes(const mode_t mode, const uid_t uid, const gid_t gi
         CapioRemoteFile(_path, *home).setAttributes(mode, uid, gid);
     }
 }
-
-mode_t CapioFile::getMode() const {
-    const mode_t mode = _mode;
-    if (mode != CAPIO_ATTRIBUTE_UNCHANGED) {
-        return mode;
-    }
-    return isDirectory() ? 0755 : 0644;
-}
-
-uid_t CapioFile::getUid() const { return _uid; }
-
-gid_t CapioFile::getGid() const { return _gid; }
 
 bool CapioFile::claimCreation(const int tid) {
     if (!claimFirstWrite()) {
