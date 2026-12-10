@@ -61,6 +61,9 @@ inline void hook_clone_parent(long child_tid) {
     if (child_tid <= 0) {
         return;
     }
+    // A child process starts with no read cache and goes on from the offsets the server gives it,
+    // which must be the ones it sees
+    MEMORY_MODE({ read_cache->flush(); })
     clone_request(capio_tid(), child_tid);
 }
 

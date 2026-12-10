@@ -37,17 +37,20 @@ class ReadCacheCloseTest : public testing::Test {
         init_client(tid);
         initialize_data_queues(tid);
         fd_table->add(fd, "/capio/file_0.dat", 0, 0, O_RDONLY, false);
-        read_cache->_last_fd      = fd;
-        read_cache->_cache_offset = 100;
-        read_cache->_actual_size  = 0;
+        read_cache->_lines[0]   = {fd, nullptr, 200, 100, 0};
         // The pending flush() issues a seek_request(); supply the reply it awaits.
-        constexpr off64_t reply   = 0;
+        constexpr off64_t reply = 0;
         buff_response->write(&reply);
         return fd;
     }
 
     static bool ReadCacheHasPendingData(ReadCache &cache) {
-        return cache._actual_size != cache._cache_offset;
+        for (const auto &line : cache._lines) {
+            if (line.fd != -1) {
+                return true;
+            }
+        }
+        return false;
     }
 };
 

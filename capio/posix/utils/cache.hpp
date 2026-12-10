@@ -1,6 +1,10 @@
 #ifndef CAPIO_SERVER_UTILS_CACHE
 #define CAPIO_SERVER_UTILS_CACHE
 
+#include <algorithm>
+#include <array>
+#include <optional>
+
 #include "common/dirent.hpp"
 #include "common/queue.hpp"
 
@@ -10,58 +14,138 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 
+/// @brief Flush the write cache of this thread, which is defined after the read cache
+inline void flush_write_cache();
+
+/**
+ * What a thread reads of CAPIO files goes through this cache: a small read asks the server for a
+ * whole line, and the following ones are served from it.
+ *
+ * It keeps a line for each of up to MAX_LINES descriptors, so that a thread that reads several
+ * files in turn does not lose a line at every switch. A line is not copied: it stays in the slot of
+ * the queue where the server wrote it, until the server reuses the slot.
+ *
+ * The server's offset of a descriptor with a line is ahead of the client's by what was not read
+ * yet: dropping the line sends the server the client's offset.
+ */
 class ReadCache {
   private:
-    char *_cache;
+    /// The bytes data[offset, size) were prefetched for fd and not read yet. Free if fd is -1.
+    struct Line {
+        int fd           = -1;
+        const char *data = nullptr;
+        off64_t size     = 0;
+        off64_t offset   = 0;
+        uint64_t slot    = 0; ///< which of the slots received from the server holds it
+    };
+
+    static constexpr std::size_t MAX_LINES = 8;
+
     long _tid;
-    int _last_fd;
-    off64_t _max_line_size, _actual_size, _cache_offset;
+    off64_t _slots, _max_line_size;
+    uint64_t _received = 0; ///< slots of the queue received from the server so far
+    int _last_fd       = -1;
+    std::array<Line, MAX_LINES> _lines{};
     SPSCQueue _queue;
 
-    inline void _read(void *buffer, off64_t count) {
+    /// @brief Whether the slot of @p line still holds it: the server fills the slots in turn
+    [[nodiscard]] bool _isInQueue(const Line &line) const {
+        return _received - line.slot <= static_cast<uint64_t>(_slots);
+    }
+
+    [[nodiscard]] Line *_find(const int fd) {
+        for (auto &line : _lines) {
+            if (line.fd == fd) {
+                return &line;
+            }
+        }
+        return nullptr;
+    }
+
+    void _drop(Line &line) const {
+        if (fd_table->contains(line.fd)) {
+            seek_request(line.fd, fd_table->offset(line.fd), _tid);
+        }
+        line = Line{};
+    }
+
+    /// @brief A free line. If there is none, the oldest one is dropped: its slot is reused first.
+    Line &_freeLine() {
+        Line *oldest = &_lines.front();
+        for (auto &line : _lines) {
+            if (line.fd == -1) {
+                return line;
+            }
+            if (line.slot < oldest->slot) {
+                oldest = &line;
+            }
+        }
+        _drop(*oldest);
+        return *oldest;
+    }
+
+    /// @brief Copy @p count bytes of @p line to @p buffer, and free the line once it is all read
+    static void _read(Line &line, void *buffer, const off64_t count) {
         START_LOG(capio_tid(), "call(count=%ld)", count);
 
-        if (count > 0) {
-            memcpy(buffer, _cache + _cache_offset, count);
-            LOG("Read %ld. adding it to _cache_offset of value %ld", count, _cache_offset);
-            _cache_offset += count;
+        memcpy(buffer, line.data + line.offset, count);
+        line.offset += count;
+        if (line.offset == line.size) {
+            line = Line{};
         }
     }
 
   public:
     ReadCache(long tid, off64_t lines, off64_t line_size, const std::string &workflow_name)
-        : _cache(nullptr), _tid(tid), _last_fd(-1), _max_line_size(line_size), _actual_size(0),
-          _cache_offset(0),
+        : _tid(tid), _slots(lines), _max_line_size(line_size),
           _queue(SHM_SPSC_PREFIX_READ + std::to_string(tid), lines, line_size, workflow_name) {}
 
-    inline void flush() {
-        START_LOG(capio_tid(), "call()");
+    /// @brief Drop the lines of the file of @p fd, whichever descriptor read them: a write makes
+    /// them stale. With no @p fd, drop every line.
+    void flush(const int fd = -1) {
+        START_LOG(capio_tid(), "call(fd=%d)", fd);
 
-        if (_cache_offset != _actual_size) {
-            _actual_size = _cache_offset = 0;
-            seek_request(_last_fd, fd_table->offset(_last_fd), _tid);
+        std::optional<std::string> path; // looked up only if another descriptor has a line
+        for (auto &line : _lines) {
+            if (line.fd == -1) {
+                continue;
+            }
+            if (fd != -1 && line.fd != fd) {
+                if (!path) {
+                    path = fd_table->path(fd);
+                }
+                if (fd_table->findPath(line.fd) != path) {
+                    continue;
+                }
+            }
+            _drop(line);
         }
-    }
-
-    // Check whether this instance caches data from the file path associated with the given
-    // fd or not
-    [[nodiscard]] bool cachesFileOf(const int fd) const {
-        return fd == _last_fd ||
-               (fd_table->contains(_last_fd) && fd_table->path(fd) == fd_table->path(_last_fd));
     }
 
     inline off64_t read(int fd, void *buffer, off64_t count, bool is_getdents, bool is64bit) {
         START_LOG(capio_tid(), "call(fd=%d, count=%ld, is_getdents=%s, is64bit=%s)", fd, count,
                   is_getdents ? "true" : "false", is64bit ? "true" : "false");
 
+        // A copy of fd has the same offset on the server: drop its line before reading through fd
         if (_last_fd != fd) {
-            LOG("changed fd from %d to %d: flushing", _last_fd, fd);
-            flush();
+            for (auto &line : _lines) {
+                if (line.fd != -1 && line.fd != fd && fd_table->contains(line.fd) &&
+                    fd_table->sharesOffset(fd, line.fd)) {
+                    _drop(line);
+                }
+            }
             _last_fd = fd;
         }
 
-        off64_t remaining_bytes = _actual_size - _cache_offset;
-        off64_t file_offset     = fd_table->offset(fd);
+        Line *line = _find(fd);
+        if (line != nullptr && !_isInQueue(*line)) {
+            LOG("The server reused the slot of the line");
+            _drop(*line);
+            line = nullptr;
+        }
+
+        const off64_t remaining_bytes = line != nullptr ? line->size - line->offset : 0;
+        off64_t file_offset           = fd_table->offset(fd);
         off64_t bytes_read;
 
         if (is_getdents) {
@@ -74,11 +158,17 @@ class ReadCache {
 
         if (count <= remaining_bytes) {
             LOG("count %ld <= remaining_bytes %ld", count, remaining_bytes);
-            _read(buffer, count);
+            if (count > 0) {
+                _read(*line, buffer, count);
+            }
             bytes_read = count;
         } else {
             LOG("count %ld > remaining_bytes %ld", count, remaining_bytes);
-            _read(buffer, remaining_bytes);
+            // The server is asked, and may wait: it needs the data this thread wrote first
+            flush_write_cache();
+            if (remaining_bytes > 0) {
+                _read(*line, buffer, remaining_bytes);
+            }
             buffer = reinterpret_cast<char *>(buffer) + remaining_bytes;
 
             // NOTE: if getdents send a request for exactly the correct amount of data.
@@ -89,7 +179,9 @@ class ReadCache {
                                                   : read_request(fd, read_size, _tid);
                 // The server sends what follows the bytes taken from the cache, already copied
                 bytes_read          = end_of_read - file_offset;
-                _queue.read(reinterpret_cast<char *>(buffer), bytes_read - remaining_bytes);
+                const off64_t received = bytes_read - remaining_bytes;
+                _queue.read(reinterpret_cast<char *>(buffer), received);
+                _received += (received + _max_line_size - 1) / _max_line_size;
             } else {
                 LOG("count - remaining_bytes %ld <= _max_line_size %ld", read_size, _max_line_size);
                 LOG("Reading more to use pre fetching and caching");
@@ -97,21 +189,16 @@ class ReadCache {
                                           ? getdents_request(fd, _max_line_size, is64bit, _tid)
                                           : read_request(fd, _max_line_size, _tid);
                 LOG("request return value is %ld", end_of_read);
-                _actual_size = end_of_read - file_offset - remaining_bytes;
-                LOG("ReaderCache actual size, after requested read is: %ld bytes", _actual_size);
-                _cache_offset = 0;
-                if (_actual_size > 0) {
+                const off64_t size = end_of_read - file_offset - remaining_bytes;
+                LOG("ReaderCache actual size, after requested read is: %ld bytes", size);
+                bytes_read = remaining_bytes;
+                if (size > 0) {
                     LOG("Fetching data from shm _queue");
-                    _cache = _queue.fetch();
-                }
-                if (read_size < _actual_size) {
-                    LOG("count - remaining_bytes %ld < _actual_size %ld", read_size, _actual_size);
-                    _read(buffer, read_size);
-                    bytes_read = count;
-                } else {
-                    LOG("count - remaining_bytes %ld >= _actual_size %ld", read_size, _actual_size);
-                    _read(buffer, _actual_size);
-                    bytes_read = remaining_bytes + _actual_size;
+                    Line &fetched        = _freeLine();
+                    fetched              = Line{fd, _queue.fetch(), size, 0, _received++};
+                    const off64_t copied = std::min(read_size, size);
+                    _read(fetched, buffer, copied);
+                    bytes_read += copied;
                 }
             }
         }
@@ -259,5 +346,7 @@ inline thread_local WriteCache *write_cache;
 inline thread_local ReadCache *read_cache;
 inline thread_local ConsentRequestCache *consent_request_cache;
 inline thread_local ReadCacheFS *read_request_cache;
+
+inline void flush_write_cache() { write_cache->flush(); }
 
 #endif // CAPIO_SERVER_UTILS_CACHE
