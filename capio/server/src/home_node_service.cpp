@@ -1,10 +1,19 @@
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
+#include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/requests.hpp"
+#include "storage/manager.hpp"
+#include "utils/capiocl_adapter.hpp"
+#include "utils/filesystem.hpp"
 
 namespace {
 
@@ -19,42 +28,19 @@ std::vector<std::string> other_servers() {
     return servers;
 }
 
-/// @brief A request to another server: the code, the fields, and the path last, so that the path
-/// is the rest of the request and may hold spaces
-std::string location_request(const int code, const std::string &fields,
-                             const std::filesystem::path &path) {
-    char code_str[16];
-    snprintf(code_str, sizeof(code_str), "%04d ", code);
-    std::string message = code_str + fields + path.native();
-    // The backends send message_len bytes (MTCL) or message_len + 1 (MPI): end the message with
-    // a terminator of its own, so that both read only what the string holds.
-    message.push_back('\0');
-    return message;
-}
-
 } // namespace
+
+std::size_t HomeNodeService::_broadcast(const std::string &message) {
+    const auto servers = other_servers();
+    for (const auto &server : servers) {
+        backend->send_request(message.c_str(), static_cast<int>(message.size()), server);
+    }
+    return servers.size();
+}
 
 HomeNodeService::HomeNodeService(const std::chrono::milliseconds query_timeout,
                                  const std::chrono::milliseconds requery_interval)
     : _query_timeout(query_timeout), _requery_interval(requery_interval) {}
-
-void HomeNodeService::_send(const int code, const std::string &fields,
-                            const std::filesystem::path &path, const std::string &target) {
-    START_LOG(gettid(), "call(code=%d, fields=%s, path=%s, target=%s)", code, fields.c_str(),
-              path.c_str(), target.c_str());
-    const std::string message = location_request(code, fields, path);
-    backend->send_request(message.c_str(), static_cast<int>(message.size()), target);
-}
-
-std::size_t HomeNodeService::_broadcast(const int code, const std::string &fields,
-                                        const std::filesystem::path &path) {
-    START_LOG(gettid(), "call(code=%d, fields=%s, path=%s)", code, fields.c_str(), path.c_str());
-    const auto servers = other_servers();
-    for (const auto &server : servers) {
-        _send(code, fields, path, server);
-    }
-    return servers.size();
-}
 
 std::optional<std::string> HomeNodeService::getHome(const std::filesystem::path &path) const {
     START_LOG(gettid(), "call(path=%s)", path.c_str());
@@ -85,9 +71,9 @@ std::optional<std::string> HomeNodeService::lookup(const std::filesystem::path &
         _queries.emplace(query_id, Query{servers.size(), {}});
     }
 
-    const std::string fields = std::to_string(query_id) + " ";
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_LOCATION_QUERY, path, query_id);
     for (const auto &server : servers) {
-        _send(CAPIO_SERVER_REQUEST_LOCATION_QUERY, fields, path, server);
+        backend->send_request(message.c_str(), static_cast<int>(message.size()), server);
     }
 
     std::unique_lock lock(_mutex);
@@ -135,7 +121,87 @@ void HomeNodeService::setHome(const std::filesystem::path &path) {
         _homes[path] = backend->get_node_name();
     }
     _changed.notify_all();
-    _broadcast(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, "", path);
+    _broadcast(server_request(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, path));
+}
+
+std::optional<std::string> HomeNodeService::_designatedHome(const std::filesystem::path &path) {
+    const auto policy = CapioCLEngine::get().getHomeNodePolicy(path);
+    if (policy.empty() || policy == "create") {
+        return {};
+    }
+    return policy;
+}
+
+bool HomeNodeService::_waitForServer(const std::string &node) const {
+    const auto deadline = std::chrono::steady_clock::now() + _query_timeout;
+    while (backend->get_nodes().count(node) == 0) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+}
+
+bool HomeNodeService::claimHome(const std::filesystem::path &path) {
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
+    if (const auto home = getHome(path)) {
+        return *home == backend->get_node_name();
+    }
+    std::string home = backend->get_node_name();
+    if (const auto designated = _designatedHome(path); designated && *designated != home) {
+        if (_waitForServer(*designated)) {
+            home = *designated;
+        } else {
+            CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
+                             "Home node %s of %s is not connected: the file stays on this node",
+                             designated->c_str(), path.c_str());
+        }
+    }
+    bool inserted;
+    {
+        const std::lock_guard lg(_mutex);
+        const auto [it, added] = _homes.emplace(path, home);
+        inserted               = added;
+        home                   = it->second;
+    }
+    const bool is_here = home == backend->get_node_name();
+    if (inserted) {
+        _changed.notify_all();
+        if (is_here) {
+            _broadcast(server_request(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, path));
+        }
+    }
+    return is_here;
+}
+
+bool HomeNodeService::settleConflict(const std::filesystem::path &path, const std::string &other) {
+    START_LOG(gettid(), "call(path=%s, other=%s)", path.c_str(), other.c_str());
+    const auto designated = _designatedHome(path);
+    bool give_up;
+    {
+        const std::lock_guard lg(_mutex);
+        const auto it = _homes.find(path);
+        if (it == _homes.end() || it->second != backend->get_node_name()) {
+            return false;
+        }
+        give_up = designated && (*designated == other || *designated == it->second)
+                      ? *designated == other
+                      : other < it->second;
+        if (give_up) {
+            it->second = other;
+        }
+    }
+    if (give_up) {
+        _changed.notify_all();
+    } else {
+        _broadcast(server_request(CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE, path));
+    }
+    return give_up;
+}
+
+bool HomeNodeService::isHomeNode(const std::filesystem::path &path) const {
+    return getHome(path) == backend->get_node_name();
 }
 
 int HomeNodeService::remove(const std::filesystem::path &path) {
@@ -152,7 +218,7 @@ int HomeNodeService::remove(const std::filesystem::path &path) {
         _homes.erase(it);
     }
     if (was_home) {
-        _broadcast(CAPIO_SERVER_REQUEST_LOCATION_FORGET, "", path);
+        _broadcast(server_request(CAPIO_SERVER_REQUEST_LOCATION_FORGET, path));
     }
     return 1;
 }
@@ -178,12 +244,14 @@ void HomeNodeService::learn(const std::filesystem::path &path, const std::string
     _changed.notify_all();
 }
 
-void HomeNodeService::forget(const std::filesystem::path &path, const std::string &home) {
+bool HomeNodeService::forget(const std::filesystem::path &path, const std::string &home) {
     START_LOG(gettid(), "call(path=%s, home=%s)", path.c_str(), home.c_str());
     const std::lock_guard lg(_mutex);
     if (const auto it = _homes.find(path); it != _homes.end() && it->second == home) {
         _homes.erase(it);
+        return true;
     }
+    return false;
 }
 
 void HomeNodeService::answerQuery(const long query_id, const std::filesystem::path &path,
@@ -196,8 +264,9 @@ void HomeNodeService::answerQuery(const long query_id, const std::filesystem::pa
         const auto it = _homes.find(path);
         holds         = it != _homes.end() && it->second == backend->get_node_name();
     }
-    _send(CAPIO_SERVER_REQUEST_LOCATION_ANSWER,
-          std::to_string(query_id) + " " + (holds ? "1" : "0") + " ", path, source);
+    const std::string answer =
+        server_request(CAPIO_SERVER_REQUEST_LOCATION_ANSWER, path, query_id, holds ? 1 : 0);
+    backend->send_request(answer.c_str(), static_cast<int>(answer.size()), source);
 }
 
 void HomeNodeService::receiveAnswer(const long query_id, const bool holds,

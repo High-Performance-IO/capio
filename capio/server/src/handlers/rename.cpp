@@ -18,42 +18,16 @@ void handle_rename(int tid, const std::filesystem::path &oldpath,
                    const std::filesystem::path &newpath) {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, oldpath.c_str(),
               newpath.c_str());
-
-    // FIXME: this doesn't work if a node renames a file handled by another node
-    if (storage_manager->tryGet(oldpath)) {
-        storage_manager->rename(oldpath, newpath);
-        // The renaming process produced the file it renames: commit it under its new name.
-        if (const auto &produced = client_manager->getProducedFiles(tid);
-            produced.find(oldpath) != produced.end()) {
-            client_manager->removeProducedFile(tid, oldpath);
-            client_manager->registerProducedFile(tid, newpath);
-        }
-        // Drop the old name from its directory, and the entry of the file newpath replaces, if
-        // any: updateDirectory appends newpath's entry without checking for one already there.
-        storage_manager->removeFromDirectory(oldpath);
-        storage_manager->removeFromDirectory(newpath);
-        if (storage_manager->tryGet(get_parent_dir_path(newpath))) {
-            storage_manager->updateDirectory(tid, newpath);
-        }
-        home_node_service->rename(oldpath, newpath);
-        client_manager->replyToClient(tid, 0);
+    if (const auto c_file = storage_manager->resolve(oldpath)) {
+        c_file->get().rename(tid, newpath);
     } else {
-        client_manager->replyToClient(tid, 1);
+        client_manager->replyToClient(tid, 1); // no server holds it
     }
 }
 
 void handle_leave(int tid, const std::filesystem::path &oldpath) {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s)", tid, oldpath.c_str());
-    if (!storage_manager->tryGet(oldpath)) {
-        client_manager->replyToClient(tid, 1);
-        return;
-    }
-    static unsigned long left = 0; // the main thread handles every rename
-    storage_manager->rename(oldpath, "left:" + std::to_string(++left));
-    client_manager->removeProducedFile(tid, oldpath);
-    storage_manager->removeFromDirectory(oldpath);
-    home_node_service->remove(oldpath);
-    client_manager->replyToClient(tid, 0);
+    handle_rename(tid, oldpath, {});
 }
 
 void rename_handler(const char *const str) {

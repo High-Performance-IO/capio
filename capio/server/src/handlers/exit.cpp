@@ -45,8 +45,7 @@ void handle_exit_group(int tid) {
                 }
             } else {
                 LOG("Setting file %s to complete", path.c_str());
-                c_file.setCommitted();
-                c_file.dump();
+                c_file.commitOnTermination();
             }
             c_file.close();
         }

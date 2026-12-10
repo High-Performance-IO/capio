@@ -63,7 +63,14 @@ constexpr const int CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE     = 6;
 constexpr const int CAPIO_SERVER_REQUEST_LOCATION_FORGET       = 7;
 constexpr const int CAPIO_SERVER_REQUEST_LOCATION_QUERY        = 8;
 constexpr const int CAPIO_SERVER_REQUEST_LOCATION_ANSWER       = 9;
+constexpr const int CAPIO_SERVER_REQUEST_UNLINK                = 10;
+constexpr const int CAPIO_SERVER_REQUEST_UNLINK_REPLY          = 11;
+constexpr const int CAPIO_SERVER_REQUEST_RENAME                = 12;
+constexpr const int CAPIO_SERVER_REQUEST_RENAME_REPLY          = 13;
+constexpr const int CAPIO_SERVER_REQUEST_WRITE                 = 14;
+constexpr const int CAPIO_SERVER_REQUEST_CLOSE                 = 15;
+constexpr const int CAPIO_SERVER_REQUEST_CREATE                = 16;
 
-constexpr const int CAPIO_SERVER_NR_REQUEST = 10;
+constexpr const int CAPIO_SERVER_NR_REQUEST = 17;
 
 #endif // CAPIO_COMMON_REQUESTS_HPP

@@ -52,16 +52,6 @@ void close_handler(const char *str);
  */
 void handle_local_copy_file_range(const CSCopyFileRange_t &copy, const bool is_prod);
 
-/**
- * Copy from the input wherever it is stored, once its location is known.
- *
- * @param copy
- * @param is_prod whether the client is a producer of the input
- * @param home the input's home node; a producer copies locally and may not have one yet
- */
-void handle_copy_file_range(const CSCopyFileRange_t &copy, const bool is_prod,
-                            const std::optional<std::string> &home);
-
 void copy_file_range_handler(const char *const str);
 
 /* ---------------------------------------------------------------- dup */
@@ -75,10 +65,6 @@ void handle_exit_group(int tid);
 void exit_group_handler(const char *const str);
 
 /* ---------------------------------------------------------------- getdents */
-
-/// @brief Serve a getdents of a directory whose home is @p home, another server, from what this
-/// server has of it, or ask @p home for the entries
-void request_remote_getdents(int tid, int fd, off64_t count, const std::string &home);
 
 void handle_getdents(int tid, int fd, long int count);
 
@@ -120,8 +106,6 @@ void mkdir_handler(const char *const str);
 void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bool is_creat,
                           off64_t offset);
 
-void wait_for_file_creation(const std::filesystem::path &path, pid_t tid, int fd);
-
 void handle_create(int tid, int fd, const std::filesystem::path &path);
 
 void handle_create_exclusive(int tid, int fd, const std::filesystem::path &path);
@@ -154,12 +138,6 @@ void open_fs_handler(const char *const str);
 void handle_pending_read(int tid, int fd, long int process_offset, long int count);
 
 void handle_local_read(int tid, int fd, off64_t count, bool is_prod);
-
-/// @brief Serve a read of a file whose home is @p home, another server, from what this server has
-/// of it, or ask @p home for the data
-void request_remote_read(int tid, int fd, off64_t count, const std::string &home);
-
-void wait_for_file(const std::filesystem::path &path, int tid, int fd, off64_t count);
 
 void handle_read(int tid, int fd, off64_t count);
 
@@ -224,8 +202,6 @@ void seek_end_handler(const char *const str);
 void seek_hole_handler(const char *const str);
 
 /* ---------------------------------------------------------------- stat */
-
-void wait_for_file_completion(int tid, const std::filesystem::path &path);
 
 void reply_stat(int tid, const std::filesystem::path &path);
 

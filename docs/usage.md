@@ -51,6 +51,25 @@ Write a CAPIO-CL configuration file to inject streaming into your workflow. Refe
 
 Here `reader` can read `file0.dat` as soon as `writer` closes it, and `file1.dat` once `writer` terminates.
 
+### Home node of a file
+
+With several nodes, every file is held by one server, its home. By default (`create`) it is the server of the first
+producer. A CAPIO-CL 2.0 file can name the node instead:
+
+```yaml
+version: "2.0"
+name: my_workflow
+graph:
+  - result.dat:
+      type: file
+      producers: [writer]
+      storage:
+        home_node: node01   # the host name of a node running a CAPIO server
+```
+
+Producers on other nodes send the home what they write. If the named node is not connected after
+`capio.location.query_timeout_ms`, the file stays on the node that produces it, and the server prints a warning.
+
 ## 2. Launch the CAPIO servers
 
 Start one server per node. Put the settings in a YAML file, for example `capio.yaml`:

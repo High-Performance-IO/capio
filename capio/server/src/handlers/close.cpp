@@ -8,6 +8,7 @@
 #include "client-manager/client_manager.hpp"
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/requests.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -28,12 +29,16 @@ void handle_close(int tid, int fd) {
     c_file.close();
     LOG("File was closed", path.c_str());
 
+    // The home of a file produced here and held elsewhere counts the close, and keeps the file
+    if (!c_file.isDirectory() && client_manager->isProducer(tid, path)) {
+        c_file.close();
+    }
+
     if (CapioCLEngine::get().getCommitRule(path) == capiocl::commitRules::ON_CLOSE &&
         c_file.closed()) {
         LOG("Capio File %s is closed and commit rule is on_close. setting it to complete",
             path.c_str());
-        c_file.setCommitted();
-        c_file.dump();
+        c_file.commitOnClose();
     }
 
     LOG("Deleting capio file %s from tid=%d", path.c_str(), tid);

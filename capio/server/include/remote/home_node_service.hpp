@@ -15,26 +15,23 @@
 #include "utils/server_state.hpp"
 #include "utils/types.hpp"
 
+class CapioFile;
+
 /**
- * @brief Knows which server holds each CAPIO file: its home node.
+ * @brief Knows which server holds each file: its home node.
  *
- * Each server keeps a table of the files it has heard of and their home nodes. The table is kept
- * up to date over the communication backend, much like ARP keeps a table of addresses:
+ * Each server keeps a table of the files it has heard of and their homes, updated over the
+ * communication backend:
+ * - the server that creates a file is its home and announces it to the others (claimHome());
+ * - the home that removes a file tells the others to forget it (remove());
+ * - a server that does not know a file asks the others (lookup());
  *
- * - When a server creates a file, it becomes the file's home and announces it to every other
- *   server (setHome()).
- * - When it removes a file it is home of, it tells every other server to forget it (remove()).
- *   A migration, or a rename, is a removal followed by a creation.
- * - A server that does not know a file asks every other server (lookup()). The home answers
- *   that it holds the file; every other server answers that it does not, so a lookup of a file
- *   that no server holds ends as soon as every server has answered, without a timeout.
- * - A server that waits for a file to be created (waitForHome()) is woken by the announcement.
+ * The home follows the policy `storage.home_node` of CAPIO-CL: `create` (default) is the server of
+ * the first producer, a node name (manual) is that server. It does nothing else: what is done to a
+ * file once its home is known (data, unlink, rename) is up to the handlers.
  *
- * Only running servers are asked. A file whose producer and server ended before its readers
- * started is assumed to have been written to the file system, where the readers find it.
- *
- * Lookups and waits block until the other servers answer, which the remote listener thread
- * handles: never call them from that thread.
+ * Lookups and waits block until the other servers answer: never call them from the remote listener
+ * thread.
  */
 class HomeNodeService {
     /// @brief Protects every member below
@@ -46,135 +43,92 @@ class HomeNodeService {
 
     /// @brief A lookup waiting for the answers of the other servers
     struct Query {
-        /// @brief Answers still missing
-        std::size_t awaited;
-        /// @brief Home node, once a server has answered that it holds the file
-        std::optional<std::string> home;
+        std::size_t awaited;             ///< answers still missing
+        std::optional<std::string> home; ///< set when a server answers that it holds the file
     };
     /// @brief Lookups in progress, by identifier
     std::unordered_map<long, Query> _queries;
     /// @brief Identifier of the next lookup
     long _next_query_id = 0;
 
-    /// @brief How long a lookup waits for the other servers to answer
+    /// @brief How long a lookup waits for the other servers
     std::chrono::milliseconds _query_timeout;
-    /// @brief How often a wait for a file asks the other servers again, in case an announcement
-    /// was sent before this server could receive it
+    /// @brief How often waitForHome() asks again, in case an announcement was missed
     std::chrono::milliseconds _requery_interval;
 
-    /**
-     * @brief Send the same request to every other server the backend knows.
-     * @param code request code, one of the CAPIO_SERVER_REQUEST_LOCATION_* codes
-     * @param fields the request's fields before the path, each followed by a space; may be empty
-     * @param path the file the request is about, sent last so that it may hold spaces
-     * @return how many servers the request was sent to
-     */
-    static std::size_t _broadcast(int code, const std::string &fields,
-                                  const std::filesystem::path &path);
+    /// @brief Send a request, written by server_request(), to every other server
+    /// @return how many servers it was sent to
+    static std::size_t _broadcast(const std::string &message);
 
-    /**
-     * @brief Send a request to one server.
-     * @param code request code, one of the CAPIO_SERVER_REQUEST_LOCATION_* codes
-     * @param fields the request's fields before the path, each followed by a space; may be empty
-     * @param path the file the request is about, sent last so that it may hold spaces
-     * @param target the server to send it to, as the backend names it
-     */
-    static void _send(int code, const std::string &fields, const std::filesystem::path &path,
-                      const std::string &target);
+    /// @brief The node the manual policy gives @p path to, if any
+    static std::optional<std::string> _designatedHome(const std::filesystem::path &path);
+
+    /// @brief Whether the backend knows @p node, waiting up to the query timeout for it to connect
+    bool _waitForServer(const std::string &node) const;
 
   public:
-    /**
-     * @brief Create a service that knows no file yet. The server passes the values of
-     * RuntimeConfiguration, set with --location-query-timeout and --location-requery-interval.
-     * @param query_timeout how long lookup() waits for the other servers to answer
-     * @param requery_interval how often waitForHome() asks the other servers again
-     */
+    /// @brief A service that knows no file. The timeouts are the server's
+    /// --location-query-timeout and --location-requery-interval.
     HomeNodeService(std::chrono::milliseconds query_timeout,
                     std::chrono::milliseconds requery_interval);
 
     HomeNodeService(const HomeNodeService &)            = delete;
     HomeNodeService &operator=(const HomeNodeService &) = delete;
 
-    /**
-     * @brief Home node of a file, if this server knows it. Asks no other server.
-     * @param path the file
-     * @return the home node, or nothing if this server does not know @p path
-     */
+    /// @brief Home of a file, if this server knows it. Asks nobody.
     [[nodiscard]] std::optional<std::string> getHome(const std::filesystem::path &path) const;
 
-    /**
-     * @brief Home node of a file, asking every other server if this one does not know it, and
-     * recording the answer. Blocks until all of them have answered, one of them holds the file,
-     * or the query timeout passes.
-     * @param path the file
-     * @return the home node, or nothing if no server that answered in time holds @p path
-     */
+    /// @brief Home of a file, asking the other servers if this one does not know it. Blocks until
+    /// all answered, one holds the file, or the query timeout passes.
     std::optional<std::string> lookup(const std::filesystem::path &path);
 
-    /**
-     * @brief Wait until some server holds a file, however long that takes. Asks the other servers
-     * with lookup(), then again every requery interval, and wakes early when the file's creation
-     * is announced.
-     * @param path the file
-     * @return the home node
-     */
+    /// @brief Wait, as long as it takes, until some server holds a file. Wakes on the announcement.
     std::string waitForHome(const std::filesystem::path &path);
 
-    /**
-     * @brief Make this server the home of a file, and announce it to every other server.
-     * @param path the file, just created on this server
-     */
+    /// @brief Make this server the home of a file just created here, and announce it
     void setHome(const std::filesystem::path &path);
 
     /**
-     * @brief Forget a file. If this server was its home, tell every other server to forget it.
-     * @param path the file, just removed
-     * @return 1 if this server knew @p path, 2 otherwise, as rmdir replies to its clients
+     * @brief Give a file just produced here its home, if it has none: this server with the create
+     * policy, the designated node with the manual one. If that is another server, the caller sends
+     * it the file with forward_data(). A designated node that does not connect in time is ignored,
+     * with a warning.
+     * @return true if this server is the home
      */
+    [[nodiscard]] bool claimHome(const std::filesystem::path &path);
+
+    /**
+     * @brief Settle which server keeps a file that this one and @p other both created: the
+     * designated node if it is one of them, otherwise the one whose name sorts first.
+     * @return true if this server gave the file up
+     */
+    [[nodiscard]] bool settleConflict(const std::filesystem::path &path, const std::string &other);
+
+    /// @brief Forget a removed file, and tell the others if this server was its home.
+    /// @return 1 if this server knew the file, 2 otherwise, as rmdir replies
     int remove(const std::filesystem::path &path);
 
-    /**
-     * @brief Update the table after a rename done on this server: remove() the old path, then
-     * setHome() the new one unless this server already knows a home for it.
-     * @param oldpath the file's path before the rename
-     * @param newpath the file's path after it
-     */
+    /// @brief Update the table after a rename done here
     void rename(const std::filesystem::path &oldpath, const std::filesystem::path &newpath);
 
-    /**
-     * @brief Record that a server holds a file, without telling anyone: what another server's
-     * announcement does. A home this server has for itself is kept: another server announcing the
-     * same path, such as a directory both write into, does not take it away.
-     * @param path the file
-     * @param home the server that holds it
-     */
+    /// @brief Record that @p home holds a file, telling nobody. A home this server has for itself
+    /// is kept, so a directory both write into is not taken away.
     void learn(const std::filesystem::path &path, const std::string &home);
 
-    /**
-     * @brief Forget that a server holds a file, without telling anyone: what another server's
-     * removal does. A path whose recorded home is another server is kept: it moved there after
-     * @p home removed it.
-     * @param path the file
-     * @param home the server that removed it
-     */
-    void forget(const std::filesystem::path &path, const std::string &home);
+    /// @brief Forget that @p home holds a file, telling nobody. A path now held by another server
+    /// is kept.
+    /// @return true if the path was recorded as held by @p home
+    bool forget(const std::filesystem::path &path, const std::string &home);
 
-    /**
-     * @brief Answer another server's lookup: whether this server is the home of a file.
-     * @param query_id the asking server's identifier of its lookup, sent back with the answer
-     * @param path the file
-     * @param source the server that asked, which the answer goes to
-     */
+    /// @brief Whether this server is the home of a file. False if another server is, or if this
+    /// one does not know it.
+    [[nodiscard]] bool isHomeNode(const std::filesystem::path &path) const;
+
+    /// @brief Answer another server's lookup: whether this server is the home of the file
     void answerQuery(long query_id, const std::filesystem::path &path,
                      const std::string &source) const;
 
-    /**
-     * @brief Record another server's answer to one of this server's lookups. An answer to a lookup
-     * that already ended, by an earlier home or the timeout, is ignored.
-     * @param query_id this server's identifier of the lookup
-     * @param holds whether @p source is the file's home
-     * @param source the server that answered
-     */
+    /// @brief Record an answer to one of this server's lookups. One that already ended is ignored.
     void receiveAnswer(long query_id, bool holds, const std::string &source);
 };
 

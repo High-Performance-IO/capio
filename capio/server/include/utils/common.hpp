@@ -1,6 +1,7 @@
 #ifndef CAPIO_SERVER_UTILS_COMMON_HPP
 #define CAPIO_SERVER_UTILS_COMMON_HPP
 
+#include <functional>
 #include <iomanip>
 #include <string>
 #include <string_view>
@@ -12,12 +13,34 @@
 #include "client-manager/client_manager.hpp"
 #include "common/dirent.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/requests.hpp"
 #include "storage/capio_file.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 #include "utils/types.hpp"
+
+/// Run @p operation once the file has a home, on a thread that waits for it
+inline void after_home_is_known(const char *request, const std::filesystem::path &path, int tid,
+                                const char *reason, std::function<void()> operation) {
+    thread_manager().startWaiter(thread_name(request, path, tid, reason),
+                                 [path, operation = std::move(operation)] {
+                                     home_node_service->waitForHome(path);
+                                     operation();
+                                 });
+}
+
+/// Serve a client with @p operation(is_prod) on the file at @p path. A client that does not
+/// produce a file waits for it to have a home.
+inline void serve_when_file_exists(const char *request, const std::filesystem::path &path, int tid,
+                                   bool is_prod, std::function<void(bool)> operation) {
+    if (!is_prod && !home_node_service->getHome(path)) {
+        after_home_is_known(request, path, tid, "its creation", [operation] { operation(false); });
+        return;
+    }
+    operation(is_prod);
+}
 
 inline void wait_for_dirent_data(off64_t wait_size, int wait_tid, int wait_fd, int wait_count,
                                  CapioFile &wait_c_file);
@@ -97,8 +120,9 @@ inline bool is_int(const std::string &s) {
  * Record that @p tid wrote the bytes [@p offset, @p end_of_write) of @p path, once they are in the
  * buffer of @p c_file: the bytes become readable and wake the readers waiting for them, @p tid
  * becomes a producer of the file, and the first write publishes the location of the file and adds
- * it to its directory. Every handler that puts data into a file calls it, as write_handler and
- * copy_file_range_handler do. It does not move the file offset of the writer.
+ * it to its directory. If another server is the home, the data is sent to it. Every handler that
+ * puts data into a file calls it, as write_handler and copy_file_range_handler do. It does not move
+ * the file offset of the writer.
  *
  * @param tid thread that wrote the data
  * @param path path of the file written
@@ -114,12 +138,9 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
 
     client_manager->registerProducedFile(tid, path);
     c_file.insertSector(offset, end_of_write);
-    if (c_file.isFirstWrite()) {
-        c_file.registerFirstWrite();
-        home_node_service->setHome(path);
-        // TODO: it works only if there is one prod per file
-        storage_manager->updateDirectory(tid, path);
-    }
+    // A producer on another server than the home sends the home what it writes
+    (void) c_file.claimCreation(tid);
+    c_file.forwardData(offset, end_of_write);
 }
 
 /**
@@ -142,7 +163,7 @@ inline void copy_file_range_data(const CSCopyFileRange_t &copy) {
     if (bytes_copied > 0) {
         CapioFile &c_file_out      = storage_manager->get(copy.path_out);
         const off64_t end_of_write = copy.offset_out + bytes_copied;
-        c_file_out.createBuffer(copy.path_out, true);
+        c_file_out.createBuffer(copy.path_out, !c_file_out.remoteHome());
         if (end_of_write > c_file_out.getBufSize()) {
             c_file_out.expandBuffer(end_of_write);
         }

@@ -24,16 +24,9 @@ void unlink_handler(const char *const str) {
         client_manager->replyToClient(tid, CAPIO_REPLY_EXCLUDED);
         return;
     }
-    const auto c_file_opt = storage_manager->tryGet(path);
-    if (c_file_opt) { // TODO: it works only in the local case
-        CapioFile &c_file = c_file_opt->get();
-        if (c_file.deletable()) {
-            storage_manager->remove(path);
-            storage_manager->removeFromDirectory(path);
-            home_node_service->remove(path);
-        }
-        client_manager->replyToClient(tid, 0);
+    if (const auto c_file = storage_manager->resolve(path)) {
+        c_file->get().unlink(tid);
     } else {
-        client_manager->replyToClient(tid, -1);
+        client_manager->replyToClient(tid, -1); // no server holds it
     }
 }

@@ -1,3 +1,4 @@
+#include <atomic>
 #include <dirent.h>
 #include <filesystem>
 #include <list>
@@ -50,7 +51,12 @@ void StorageManager::addDirectoryEntry(const pid_t tid, const std::filesystem::p
     ld.d_reclen = sizeof(linux_dirent64);
 
     CapioFile &c_file = get(dir);
+    const std::lock_guard directories_lock(_mutex_directories);
     c_file.createBuffer(dir, true);
+    if (type == REGULAR_ENTRY && c_file.hasDirectoryEntry(file_name)) {
+        client_manager->registerProducedFile(tid, dir);
+        return;
+    }
     void *file_shm              = c_file.getBuffer();
     const off64_t file_size     = c_file.getStoredSize();
     const off64_t data_size     = file_size + ld.d_reclen;
@@ -170,6 +176,7 @@ void StorageManager::rename(const std::filesystem::path &oldpath,
     START_LOG(gettid(), "call(oldpath=%s, newpath=%s)", oldpath.c_str(), newpath.c_str());
 
     const std::lock_guard lg(_mutex_opened_fd_map);
+    const std::lock_guard storage_lock(_mutex_storage);
 
     for (auto &[thread_id, opened_files] : _opened_fd_map) {
         for (auto &[file_descriptor, capio_file_repr] : opened_files) {
@@ -181,7 +188,28 @@ void StorageManager::rename(const std::filesystem::path &oldpath,
 
     auto node  = _storage.extract(oldpath);
     node.key() = newpath;
+    node.mapped().setPath(newpath);
     _storage.insert(std::move(node));
+}
+
+std::string StorageManager::namelessKey() {
+    static std::atomic<unsigned long> count = 0;
+    return "left:" + std::to_string(++count);
+}
+
+std::optional<std::reference_wrapper<CapioFile>>
+StorageManager::resolve(const std::filesystem::path &path, const bool ask_servers) {
+    if (auto c_file = tryGet(path)) {
+        return c_file;
+    }
+    auto home = home_node_service->getHome(path);
+    if (!home && ask_servers) {
+        home = home_node_service->lookup(path);
+    }
+    if (!home) {
+        return {};
+    }
+    return addFile(path);
 }
 
 CapioFile &StorageManager::addFile(const std::filesystem::path &path, const size_t init_size) {
@@ -222,7 +250,11 @@ CapioFile &StorageManager::_add(const std::filesystem::path &path, bool is_dir, 
 
     {
         const std::lock_guard lg(_mutex_storage);
-        _storage.try_emplace(path, is_dir, n_file, permanent, init_size, n_close_count);
+        const auto [it, added] =
+            _storage.try_emplace(path, is_dir, n_file, permanent, init_size, n_close_count);
+        if (added) {
+            it->second.setPath(path);
+        }
     }
     return _storage[path];
 }
@@ -340,7 +372,6 @@ off64_t StorageManager::createDirectory(const pid_t tid, const std::filesystem::
         CapioFile &c_file = addDirectory(path);
         if (c_file.isFirstWrite()) {
             c_file.registerFirstWrite();
-            // TODO: it works only if there is one prod per file
             // "/", the CAPIO_DIR of the clients, is local to every server, and the registration of
             // parents stops there
             if (path == "/") {
@@ -361,6 +392,7 @@ off64_t StorageManager::createDirectory(const pid_t tid, const std::filesystem::
 void StorageManager::removeFromDirectory(const std::filesystem::path &file_path) {
     START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
     if (const auto dir = tryGet(get_parent_dir_path(file_path))) {
+        const std::lock_guard lock(_mutex_directories);
         dir->get().removeDirectoryEntry(file_path.filename());
     }
 }

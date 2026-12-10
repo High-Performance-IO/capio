@@ -12,6 +12,7 @@
 #include "client-manager/client_manager.hpp"
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/requests.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -29,20 +30,9 @@ void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bo
     CapioFile &c_file = c_file_opt ? c_file_opt->get() : storage_manager->addFile(path);
     storage_manager->addFileToTid(tid, fd, path, offset);
 
-    if (c_file.isFirstWrite() && is_creat) {
+    if (is_creat && c_file.claimCreation(tid)) {
         client_manager->registerProducedFile(tid, path);
-        c_file.registerFirstWrite();
-        home_node_service->setHome(path);
-        storage_manager->updateDirectory(tid, path);
     }
-}
-
-void wait_for_file_creation(const std::filesystem::path &path, pid_t tid, int fd) {
-    START_LOG(gettid(), "wait_for_file_creation(%s, %ld, %d)", path.c_str(), tid, fd);
-    home_node_service->waitForHome(path);
-    LOG("File %s exists. Allowing execution of posix client", path.c_str());
-    update_file_metadata(path, tid, fd, false, 0);
-    client_manager->replyToClient(tid, 0);
 }
 
 void handle_create(int tid, int fd, const std::filesystem::path &path) {
@@ -61,7 +51,7 @@ void handle_create(int tid, int fd, const std::filesystem::path &path) {
 void handle_create_exclusive(int tid, int fd, const std::filesystem::path &path) {
     START_LOG(gettid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
 
-    if (storage_manager->tryGet(path)) {
+    if (storage_manager->tryGet(path) || home_node_service->getHome(path)) {
         client_manager->replyToClient(tid, 1);
     } else {
         client_manager->replyToClient(tid, 0);
@@ -82,8 +72,10 @@ void handle_open(int tid, int fd, const std::filesystem::path &path) {
         client_manager->replyToClient(tid, 1);
     } else {
         LOG("File does not exist yet. Halting execution of POSIX client.");
-        thread_manager().startWaiter(thread_name("open", path, tid, "its creation"),
-                                     wait_for_file_creation, path, tid, fd);
+        after_home_is_known("open", path, tid, "its creation", [path, tid, fd] {
+            update_file_metadata(path, tid, fd, false, 0);
+            client_manager->replyToClient(tid, 0);
+        });
     }
 }
 
