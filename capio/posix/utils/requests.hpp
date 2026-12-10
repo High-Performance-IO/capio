@@ -3,7 +3,6 @@
 
 #include "common/constants.hpp"
 #include "common/requests.hpp"
-#include "common/stat_reply.hpp"
 
 #include "calf/SyscallLogger.h"
 #include "env.hpp"
@@ -238,12 +237,8 @@ inline void handshake_named_request(const long tid, const long pid, const std::s
 
 /// @brief Read the answer of the server to a stat
 inline struct stat read_stat() {
-    StatReply values;
-    for (off64_t &value : values) {
-        buff_response->read(&value);
-    }
     struct stat statbuf{};
-    memcpy(&statbuf, values.data(), sizeof(statbuf));
+    buff_response->read(reinterpret_cast<off_t *>(&statbuf), sizeof(statbuf));
     return statbuf;
 }
 

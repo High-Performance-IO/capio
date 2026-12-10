@@ -120,9 +120,7 @@ class CopyFileRangeHandlerTest : public testing::Test {
         struct stat statbuf{};
         statbuf.st_size = size;
         statbuf.st_mode = mode;
-        StatReply values;
-        std::memcpy(values.data(), &statbuf, sizeof(statbuf));
-        server_replies({values.begin(), values.end()});
+        buff_response->write(reinterpret_cast<const off_t *>(&statbuf), sizeof(statbuf));
     }
 
     int pending_requests() const {

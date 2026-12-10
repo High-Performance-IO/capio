@@ -66,7 +66,7 @@ inline void handle_remote_stat_reply(const std::filesystem::path &path, int sour
     if (const auto c_file = storage_manager->tryGet(path)) {
         c_file->get().storeAttributes(statbuf.st_mode, statbuf.st_uid, statbuf.st_gid);
     }
-    send_stat(source_tid, statbuf);
+    client_manager->replyToClient(source_tid, statbuf);
 }
 
 /// "<tid> <path>"

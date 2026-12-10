@@ -117,6 +117,18 @@ bool ClientManager::replyToClient(const pid_t tid, const off64_t offset) {
     return true;
 }
 
+bool ClientManager::replyToClient(const pid_t tid, const struct stat &statbuf) {
+    START_LOG(gettid(), "call(tid=%d, size=%ld)", tid, statbuf.st_size);
+    const std::shared_lock lock(responses_mutex);
+    const auto response = responses.find(tid);
+    if (response == responses.end()) {
+        LOG("Client %d is gone: reply dropped", tid);
+        return false;
+    }
+    response->second.write(reinterpret_cast<const off64_t *>(&statbuf), sizeof(statbuf));
+    return true;
+}
+
 void ClientManager::replyToClient(const int tid, const off64_t offset, char *buf,
                                   const off64_t count) {
     START_LOG(gettid(), "call(tid=%d, buf=0x%08x, offset=%ld, count=%ld)", tid, buf, offset, count);

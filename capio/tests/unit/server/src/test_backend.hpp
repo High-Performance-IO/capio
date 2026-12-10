@@ -5,7 +5,6 @@
 
 #include <chrono>
 #include <condition_variable>
-#include <cstring>
 #include <mutex>
 #include <optional>
 #include <semaphore.h>
@@ -16,7 +15,6 @@
 #include "client-manager/client_manager.hpp"
 #include "common/constants.hpp"
 #include "common/queue.hpp"
-#include "common/stat_reply.hpp"
 #include "remote/backend.hpp"
 #include "utils/capiocl_adapter.hpp"
 
@@ -145,16 +143,16 @@ class TestClient {
 
     /// @brief The next reply to a stat, or nullopt if it does not arrive
     std::optional<struct stat> statReply() {
-        StatReply values;
-        for (off64_t &value : values) {
-            const auto next = reply();
-            if (!next) {
+        constexpr int values = sizeof(struct stat) / sizeof(off_t);
+        const auto deadline  = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (pending() < values) {
+            if (std::chrono::steady_clock::now() > deadline) {
                 return std::nullopt;
             }
-            value = *next;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         struct stat statbuf{};
-        std::memcpy(&statbuf, values.data(), sizeof(statbuf));
+        responses->read(reinterpret_cast<off_t *>(&statbuf), sizeof(statbuf));
         return statbuf;
     }
 };

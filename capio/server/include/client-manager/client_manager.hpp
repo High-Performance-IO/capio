@@ -3,6 +3,7 @@
 
 #include <condition_variable>
 #include <shared_mutex>
+#include <sys/stat.h>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -111,6 +112,11 @@ class ClientManager {
      * @return false if the client is gone: the reply is dropped
      */
     bool replyToClient(pid_t tid, off64_t offset);
+
+    /// @brief Answer a stat of client @p tid. Only st_size, st_mode, st_uid and st_gid are set: a
+    /// st_size of -1 (no such file) or CAPIO_REPLY_EXCLUDED means the others are not.
+    /// @return false if the client is gone
+    bool replyToClient(pid_t tid, const struct stat &statbuf);
 
     /**
      * @brief Reply @p end_offset to @p tid, then send it the @p size bytes of @p data, as a read

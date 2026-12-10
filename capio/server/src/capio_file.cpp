@@ -465,7 +465,7 @@ void CapioFile::stat(const int tid) {
     // A producer sees the file as it wrote it, even when another server holds it
     if (!home || isCommitted() || CapioCLEngine::get().isFirable(_path) ||
         client_manager->isProducer(tid, _path)) {
-        send_stat(tid, getStat());
+        client_manager->replyToClient(tid, getStat());
         return;
     }
     createBuffer(_path, false);
