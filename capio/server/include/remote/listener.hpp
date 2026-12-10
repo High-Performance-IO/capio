@@ -41,6 +41,7 @@ build_server_request_handlers_table() {
     _server_request_handlers[CAPIO_SERVER_REQUEST_WRITE]           = remote_write_handler;
     _server_request_handlers[CAPIO_SERVER_REQUEST_CLOSE]           = remote_close_handler;
     _server_request_handlers[CAPIO_SERVER_REQUEST_CREATE]          = remote_create_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_SETATTR]         = remote_setattr_handler;
 
     return _server_request_handlers;
 }

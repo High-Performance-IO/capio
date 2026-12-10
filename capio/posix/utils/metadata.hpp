@@ -11,19 +11,16 @@
 #include "requests.hpp"
 
 /*
- * chmod, fchmodat, chown and fchownat. With AT_EMPTY_PATH and an empty path, the target is dirfd
- * itself. A path that is not a CAPIO one goes to the kernel.
+ * chmod, fchmodat, chown and fchownat: they set @p mode, @p uid and @p gid, of which those equal to
+ * CAPIO_ATTRIBUTE_UNCHANGED are left as they are. With AT_EMPTY_PATH and an empty path, the target
+ * is dirfd itself. A path that is not a CAPIO one goes to the kernel.
  *
  * In the FS variant the file is on the file system, so the kernel runs the call, once the file is
- * there.
- *
- * The memory variant keeps no permissions or owners, so these calls change nothing: the result is
- * 0 for a CAPIO path the server has a location for, and -ENOENT for one it has none for.
- *
- * TODO: keep the mode and owner of CAPIO files in the memory variant, so that these calls change
- * them and stat reports them.
+ * there. The memory variant tells the server, which keeps them and reports them to stat. It does
+ * not check them: every call on a CAPIO file is allowed.
  */
-inline CPResult_t capio_metadata_access(int dirfd, const char *pathname, int flags, long tid) {
+inline CPResult_t capio_change_metadata(int dirfd, const char *pathname, int flags, long tid,
+                                        const mode_t mode, const uid_t uid, const gid_t gid) {
     START_LOG(tid, "call(dirfd=%d, pathname=%s, flags=%X)", dirfd, pathname, flags);
 
     if (pathname[0] == '\0' && (flags & AT_EMPTY_PATH)) {
@@ -34,7 +31,7 @@ inline CPResult_t capio_metadata_access(int dirfd, const char *pathname, int fla
             consent_request_cache->consent_request(fd_table->path(dirfd), tid, __FUNCTION__);
             return CAPIO_TO_KERNEL;
         })
-        return 0;
+        return setattr_request(dirfd, {}, mode, uid, gid, tid) < 0 ? -ENOENT : 0;
     }
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname);
@@ -63,7 +60,7 @@ inline CPResult_t capio_metadata_access(int dirfd, const char *pathname, int fla
         return CAPIO_TO_KERNEL;
     })
 
-    const off64_t res = access_request(path, tid);
+    const off64_t res = setattr_request(-1, path, mode, uid, gid, tid);
     if (res == CAPIO_REPLY_EXCLUDED) {
         return CAPIO_TO_KERNEL;
     }
@@ -71,7 +68,6 @@ inline CPResult_t capio_metadata_access(int dirfd, const char *pathname, int fla
         LOG("The server has no location for CAPIO path %s", path.c_str());
         return -ENOENT;
     }
-    LOG("Path %s is a CAPIO file. Ignoring the operation", path.c_str());
     return 0;
 }
 

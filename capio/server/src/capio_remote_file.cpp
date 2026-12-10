@@ -51,6 +51,11 @@ void CapioRemoteFile::rename(const int tid, const std::filesystem::path &newpath
     backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
 }
 
+void CapioRemoteFile::setAttributes(const mode_t mode, const uid_t uid, const gid_t gid) const {
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_SETATTR, _path, mode, uid, gid);
+    backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
+}
+
 void CapioRemoteFile::publishCommit() const { CapioCLEngine::get().setCommitted(_path); }
 
 void CapioRemoteFile::read(CapioFile &file, const int tid, const int fd,

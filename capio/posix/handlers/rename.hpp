@@ -69,7 +69,7 @@ CPResult_t renameat2_handler(long arg0, long arg1, long arg2, long arg3, long ar
         if (is_prefix(old_path_abs, new_path_abs)) {
             // Into a directory's own subtree, or under a file, which is not a directory
             const bool old_is_dir =
-                !old_is_capio || stat_request(old_path_abs, capio_tid()).second == 1;
+                !old_is_capio || stat_request(old_path_abs, capio_tid()).is_dir == 1;
             return old_is_dir ? -EINVAL : -ENOTDIR;
         }
         if ((arg4 & RENAME_NOREPLACE) != 0 &&

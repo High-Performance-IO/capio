@@ -71,6 +71,32 @@ void stat_handler(const char *const str) {
     reply_stat(tid, path);
 }
 
+void setattr_handler(const char *const str) {
+    START_LOG(gettid(), "call(str=%s)", str);
+    int tid, fd, consumed = 0;
+    unsigned int mode, uid, gid;
+    if (sscanf(str, "%d %d %u %u %u%n", &tid, &fd, &mode, &uid, &gid, &consumed) != 5) {
+        return;
+    }
+    const std::string sent = request_text(tid, str, consumed);
+    const std::filesystem::path path =
+        fd < 0 ? std::filesystem::path(sent) : storage_manager->getPath(tid, fd);
+    if (fd < 0 && CapioCLEngine::get().isExcluded(path)) {
+        client_manager->replyToClient(tid, CAPIO_REPLY_EXCLUDED);
+        return;
+    }
+    // A file open here exists. A path exists if some server is its home.
+    const bool exists = !path.empty() && (fd >= 0 || home_node_service->getHome(path) ||
+                                          home_node_service->lookup(path));
+    const auto c_file = exists ? storage_manager->resolve(path) : std::nullopt;
+    if (!c_file) {
+        client_manager->replyToClient(tid, -1);
+        return;
+    }
+    c_file->get().setAttributes(mode, uid, gid);
+    client_manager->replyToClient(tid, 0);
+}
+
 void consent_handler(const char *const str) {
     int tid, consumed = 0;
     if (sscanf(str, "%d%n", &tid, &consumed) != 1) {

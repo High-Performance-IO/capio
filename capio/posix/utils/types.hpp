@@ -8,7 +8,14 @@
 
 #include "common/queue.hpp"
 
-typedef std::pair<off64_t, off64_t> CPStatResponse_t;
+/// What the server answers to stat: the rest is set only if size is not negative
+struct CPStatResponse_t {
+    off64_t size   = -1;
+    off64_t is_dir = -1;
+    mode_t mode    = 0; ///< permission bits
+    uid_t uid      = 0; ///< CAPIO_ATTRIBUTE_UNCHANGED if never set: the caller's
+    gid_t gid      = 0; ///< as uid
+};
 
 /**
  * What a system call handler, and each function it is made of, returns: the result of the call as

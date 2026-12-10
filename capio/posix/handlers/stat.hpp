@@ -16,22 +16,25 @@ inline blkcnt_t get_nblocks(off64_t file_size) {
     return (file_size % 4096 == 0) ? (file_size / 512) : (file_size / 512 + 8);
 }
 
-inline void fill_statbuf(struct stat *statbuf, off_t file_size, bool is_dir, ino_t inode) {
-    START_LOG(capio_tid(), "call(statbuf=0x%08x, file_size=%ld, is_dir=%s, inode=%ul)", statbuf,
-              file_size, is_dir ? "true" : "false", inode);
+inline void fill_statbuf(struct stat *statbuf, const CPStatResponse_t &file, ino_t inode) {
+    off64_t file_size = file.size;
+    START_LOG(capio_tid(), "call(statbuf=0x%08x, file_size=%ld, is_dir=%ld, inode=%ul)", statbuf,
+              file_size, file.is_dir, inode);
 
     timespec time{1, 1};
-    if (is_dir == 1) {
-        statbuf->st_mode = S_IFDIR | S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH;
+    if (file.is_dir == 1) {
+        statbuf->st_mode = S_IFDIR | file.mode;
         file_size        = 4096;
     } else {
-        statbuf->st_mode = S_IFREG | S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH;
+        statbuf->st_mode = S_IFREG | file.mode;
     }
-    statbuf->st_dev     = 100;
-    statbuf->st_ino     = inode;
-    statbuf->st_nlink   = 1;
-    statbuf->st_uid     = syscall_no_intercept(SYS_getuid);
-    statbuf->st_gid     = syscall_no_intercept(SYS_getgid);
+    statbuf->st_dev   = 100;
+    statbuf->st_ino   = inode;
+    statbuf->st_nlink = 1;
+    statbuf->st_uid =
+        file.uid == CAPIO_ATTRIBUTE_UNCHANGED ? syscall_no_intercept(SYS_getuid) : file.uid;
+    statbuf->st_gid =
+        file.gid == CAPIO_ATTRIBUTE_UNCHANGED ? syscall_no_intercept(SYS_getgid) : file.gid;
     statbuf->st_rdev    = 0;
     statbuf->st_size    = file_size;
     statbuf->st_blksize = 4096;
@@ -47,14 +50,14 @@ inline CPResult_t capio_fstat(int fd, struct stat *statbuf, long tid) {
     if (fd_table->contains(fd)) {
         MEMORY_MODE({
             write_cache->flush();
-            auto [file_size, is_dir] = fstat_request(fd, tid);
-            if (file_size == -1) {
+            const auto file = fstat_request(fd, tid);
+            if (file.size == -1) {
                 return -ENOENT;
             }
             if (statbuf == nullptr) { // the file is not on disk: the kernel cannot tell
                 return -EFAULT;
             }
-            fill_statbuf(statbuf, file_size, is_dir, std::hash<std::string>{}(fd_table->path(fd)));
+            fill_statbuf(statbuf, file, std::hash<std::string>{}(fd_table->path(fd)));
             return 0;
         })
         FS_MODE({
@@ -79,19 +82,19 @@ inline CPResult_t capio_lstat(const std::string_view &pathname, struct stat *sta
     if (is_capio_path(absolute_path)) {
         MEMORY_MODE({
             write_cache->flush();
-            auto [file_size, is_dir] = stat_request(absolute_path, tid);
-            if (file_size == -1) {
+            const auto file = stat_request(absolute_path, tid);
+            if (file.size == -1) {
                 return -ENOENT;
             }
 
-            if (file_size == CAPIO_REPLY_EXCLUDED) {
+            if (file.size == CAPIO_REPLY_EXCLUDED) {
                 return CAPIO_TO_KERNEL;
             }
 
             if (statbuf == nullptr) { // the file is not on disk: the kernel cannot tell
                 return -EFAULT;
             }
-            fill_statbuf(statbuf, file_size, is_dir, std::hash<std::string>{}(absolute_path));
+            fill_statbuf(statbuf, file, std::hash<std::string>{}(absolute_path));
             return 0;
         })
         FS_MODE({

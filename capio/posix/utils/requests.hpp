@@ -135,9 +135,12 @@ inline void rename_request_fs(const std::filesystem::path &old_path, const bool 
                  old_name + new_name);
 }
 
-inline off64_t create_request(const int fd, const std::filesystem::path &path, const long tid) {
-    START_LOG(capio_tid(), "call(fd=%ld, path=%s, tid=%ld)", fd, path.c_str(), tid);
-    path_request(CAPIO_REQUEST_CREATE, tid, std::to_string(fd) + " ", capio_virtual_path(path));
+/// @param mode the permissions of the file, if this creates it
+inline off64_t create_request(const int fd, const std::filesystem::path &path, const long tid,
+                              const mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED) {
+    START_LOG(capio_tid(), "call(fd=%ld, path=%s, tid=%ld, mode=%o)", fd, path.c_str(), tid, mode);
+    path_request(CAPIO_REQUEST_CREATE, tid, std::to_string(fd) + " " + std::to_string(mode) + " ",
+                 capio_virtual_path(path));
     off64_t res;
     buff_response->read(&res);
     return res;
@@ -161,10 +164,11 @@ inline void create_request_fs(const std::filesystem::path &path, const int fd, c
 }
 
 inline off64_t create_exclusive_request(const int fd, const std::filesystem::path &path,
-                                        const long tid) {
-    START_LOG(capio_tid(), "call(fd=%ld, path=%s, tid=%ld)", fd, path.c_str(), tid);
-    path_request(CAPIO_REQUEST_CREATE_EXCLUSIVE, tid, std::to_string(fd) + " ",
-                 capio_virtual_path(path));
+                                        const long tid,
+                                        const mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED) {
+    START_LOG(capio_tid(), "call(fd=%ld, path=%s, tid=%ld, mode=%o)", fd, path.c_str(), tid, mode);
+    path_request(CAPIO_REQUEST_CREATE_EXCLUSIVE, tid,
+                 std::to_string(fd) + " " + std::to_string(mode) + " ", capio_virtual_path(path));
     off64_t res;
     buff_response->read(&res);
     return res;
@@ -231,22 +235,55 @@ inline void handshake_named_request(const long tid, const long pid, const std::s
     }
 }
 
+/// @brief Read the permissions and owner that follow the size and kind of a file found
+inline void read_stat_attributes(CPStatResponse_t &response) {
+    if (response.size < 0) {
+        return;
+    }
+    off64_t mode, uid, gid;
+    buff_response->read(&mode);
+    buff_response->read(&uid);
+    buff_response->read(&gid);
+    response.mode = static_cast<mode_t>(mode);
+    response.uid  = static_cast<uid_t>(uid);
+    response.gid  = static_cast<gid_t>(gid);
+}
+
+/**
+ * @brief Change the permissions or the owner of a file: of the one open as @p fd, or of @p path if
+ * @p fd is -1. Values equal to CAPIO_ATTRIBUTE_UNCHANGED are left as they are.
+ * @return 0, -1 if there is no such file, or CAPIO_REPLY_EXCLUDED
+ */
+inline off64_t setattr_request(const int fd, const std::filesystem::path &path, const mode_t mode,
+                               const uid_t uid, const gid_t gid, const long tid) {
+    START_LOG(capio_tid(), "call(fd=%d, path=%s, mode=%o, uid=%u, gid=%u, tid=%ld)", fd,
+              path.c_str(), mode, uid, gid, tid);
+    path_request(CAPIO_REQUEST_SETATTR, tid,
+                 std::to_string(fd) + " " + std::to_string(mode) + " " + std::to_string(uid) + " " +
+                     std::to_string(gid) + " ",
+                 fd < 0 ? capio_virtual_path(path) : std::string{});
+    off64_t res;
+    buff_response->read(&res);
+    return res;
+}
+
 inline CPStatResponse_t fstat_request(const int fd, const long tid) {
     START_LOG(capio_tid(), "call(fd=%ld, tid=%ld)", fd, tid);
     char req[CAPIO_REQ_MAX_SIZE];
     sprintf(req, "%04d %ld %d", CAPIO_REQUEST_FSTAT, tid, fd);
     LOG("req=%s", req);
     buf_requests->write(req, CAPIO_REQ_MAX_SIZE);
-    off64_t file_size;
-    buff_response->read(&file_size);
-    off64_t is_dir;
-    buff_response->read(&is_dir);
-    return {file_size, is_dir};
+    CPStatResponse_t response;
+    buff_response->read(&response.size);
+    buff_response->read(&response.is_dir);
+    read_stat_attributes(response);
+    return response;
 }
 
-inline off64_t mkdir_request(const std::filesystem::path &path, const long tid) {
-    START_LOG(capio_tid(), "call(path=%s, tid=%ld)", path.c_str(), tid);
-    path_request(CAPIO_REQUEST_MKDIR, tid, "", capio_virtual_path(path));
+inline off64_t mkdir_request(const std::filesystem::path &path, const long tid,
+                             const mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED) {
+    START_LOG(capio_tid(), "call(path=%s, tid=%ld, mode=%o)", path.c_str(), tid, mode);
+    path_request(CAPIO_REQUEST_MKDIR, tid, std::to_string(mode) + " ", capio_virtual_path(path));
     off64_t res;
     buff_response->read(&res);
     return res;
@@ -327,10 +364,12 @@ inline off64_t seek_end_request(const int fd, const long tid) {
     sprintf(req, "%04d %ld %d", CAPIO_REQUEST_SEEK_END, tid, fd);
     LOG("req=%s", req);
     buf_requests->write(req, CAPIO_REQ_MAX_SIZE);
-    off64_t res, is_dir;
-    buff_response->read(&res);
-    buff_response->read(&is_dir);
-    return res;
+    // The server answers as to a stat
+    CPStatResponse_t response;
+    buff_response->read(&response.size);
+    buff_response->read(&response.is_dir);
+    read_stat_attributes(response);
+    return response.size;
 }
 
 inline off64_t seek_hole_request(const int fd, const off64_t offset, const long tid) {
@@ -363,11 +402,13 @@ inline CPStatResponse_t stat_request(const std::filesystem::path &path, const lo
     if (file_size == CAPIO_REPLY_EXCLUDED) {
         return {CAPIO_REPLY_EXCLUDED, -1};
     }
-    off64_t is_dir;
+    CPStatResponse_t response;
+    response.size = file_size;
     LOG("Received file size = %d", file_size);
-    buff_response->read(&is_dir);
-    LOG("Received is_dir = %d", is_dir);
-    return {file_size, is_dir};
+    buff_response->read(&response.is_dir);
+    LOG("Received is_dir = %d", response.is_dir);
+    read_stat_attributes(response);
+    return response;
 }
 
 inline off64_t unlink_request(const std::filesystem::path &path, const long tid) {

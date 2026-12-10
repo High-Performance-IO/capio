@@ -11,19 +11,17 @@ CPResult_t fchmod_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
     int fd = static_cast<int>(arg0);
     START_LOG(capio_tid(), "call(fd=%d)", fd);
 
-    // TODO: Handle mode provided bt arg1
-
     if (!fd_table->contains(fd)) {
         LOG("Syscall refers to file not handled by capio. Skipping it!");
         return CAPIO_TO_KERNEL;
     }
 
     MEMORY_MODE({
-        // Upon success fchmod shall return 0
-        // Since capio does not handle permission, we will be
-        // Upon the assumption that all the operations occurs with success
-        LOG("File is present in capio. Ignoring fchmod operation");
-        return 0;
+        const auto mode = static_cast<mode_t>(arg1) & 07777;
+        return setattr_request(fd, {}, mode, CAPIO_ATTRIBUTE_UNCHANGED, CAPIO_ATTRIBUTE_UNCHANGED,
+                               capio_tid()) < 0
+                   ? -ENOENT
+                   : 0;
     })
     FS_MODE({
         // The kernel runs it, once the file is there
@@ -33,13 +31,16 @@ CPResult_t fchmod_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
 }
 
 CPResult_t chmod_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    return capio_metadata_access(AT_FDCWD, reinterpret_cast<const char *>(arg0), 0, capio_tid());
+    return capio_change_metadata(AT_FDCWD, reinterpret_cast<const char *>(arg0), 0, capio_tid(),
+                                 static_cast<mode_t>(arg1) & 07777, CAPIO_ATTRIBUTE_UNCHANGED,
+                                 CAPIO_ATTRIBUTE_UNCHANGED);
 }
 
 CPResult_t fchmodat_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     // The kernel's fchmodat has no flags argument: fchmodat2 added it.
-    return capio_metadata_access(static_cast<int>(arg0), reinterpret_cast<const char *>(arg1), 0,
-                                 capio_tid());
+    return capio_change_metadata(static_cast<int>(arg0), reinterpret_cast<const char *>(arg1), 0,
+                                 capio_tid(), static_cast<mode_t>(arg2) & 07777,
+                                 CAPIO_ATTRIBUTE_UNCHANGED, CAPIO_ATTRIBUTE_UNCHANGED);
 }
 
 #endif // CAPIO_POSIX_HANDLERS_FCHMOD_HPP

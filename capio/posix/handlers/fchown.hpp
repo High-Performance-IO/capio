@@ -17,11 +17,10 @@ CPResult_t fchown_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
     }
 
     MEMORY_MODE({
-        // Upon success fchown shall return 0
-        // Since capio does not handle permission, we will be
-        // Upon the assumption that all the operations occurs with success
-        LOG("File is present in capio. Ignoring fchown operation");
-        return 0;
+        return setattr_request(fd, {}, CAPIO_ATTRIBUTE_UNCHANGED, static_cast<uid_t>(arg1),
+                               static_cast<gid_t>(arg2), capio_tid()) < 0
+                   ? -ENOENT
+                   : 0;
     })
     FS_MODE({
         // The kernel runs it, once the file is there
@@ -31,12 +30,15 @@ CPResult_t fchown_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
 }
 
 CPResult_t chown_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    return capio_metadata_access(AT_FDCWD, reinterpret_cast<const char *>(arg0), 0, capio_tid());
+    return capio_change_metadata(AT_FDCWD, reinterpret_cast<const char *>(arg0), 0, capio_tid(),
+                                 CAPIO_ATTRIBUTE_UNCHANGED, static_cast<uid_t>(arg1),
+                                 static_cast<gid_t>(arg2));
 }
 
 CPResult_t fchownat_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    return capio_metadata_access(static_cast<int>(arg0), reinterpret_cast<const char *>(arg1),
-                                 static_cast<int>(arg4), capio_tid());
+    return capio_change_metadata(static_cast<int>(arg0), reinterpret_cast<const char *>(arg1),
+                                 static_cast<int>(arg4), capio_tid(), CAPIO_ATTRIBUTE_UNCHANGED,
+                                 static_cast<uid_t>(arg2), static_cast<gid_t>(arg3));
 }
 
 #endif // CAPIO_POSIX_HANDLERS_FCHOWN_HPP

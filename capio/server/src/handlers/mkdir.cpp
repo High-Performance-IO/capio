@@ -15,9 +15,15 @@
 
 void mkdir_handler(const char *const str) {
     int tid, consumed = 0;
-    if (sscanf(str, "%d%n", &tid, &consumed) != 1) {
+    unsigned int mode;
+    if (sscanf(str, "%d %u%n", &tid, &mode, &consumed) != 2) {
         return;
     }
     const std::string pathname = request_text(tid, str, consumed);
-    client_manager->replyToClient(tid, storage_manager->createDirectory(tid, pathname));
+    const off64_t result       = storage_manager->createDirectory(tid, pathname);
+    if (result == 0) {
+        storage_manager->get(pathname).setAttributes(mode, CAPIO_ATTRIBUTE_UNCHANGED,
+                                                     CAPIO_ATTRIBUTE_UNCHANGED);
+    }
+    client_manager->replyToClient(tid, result);
 }

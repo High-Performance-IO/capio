@@ -465,8 +465,7 @@ void CapioFile::stat(const int tid) {
     // A producer sees the file as it wrote it, even when another server holds it
     if (!home || isCommitted() || CapioCLEngine::get().isFirable(_path) ||
         client_manager->isProducer(tid, _path)) {
-        client_manager->replyToClient(tid, getFileSize());
-        client_manager->replyToClient(tid, static_cast<int>(isDirectory() ? 1 : 0));
+        reply_stat_values(tid, getFileSize(), isDirectory(), getMode(), getUid(), getGid());
         return;
     }
     createBuffer(_path, false);
@@ -482,6 +481,37 @@ void CapioFile::copyFileRange(const CSCopyFileRange_t &copy, const bool is_prod)
     }
     handle_local_copy_file_range(copy, is_prod);
 }
+
+void CapioFile::storeAttributes(const mode_t mode, const uid_t uid, const gid_t gid) {
+    if (mode != CAPIO_ATTRIBUTE_UNCHANGED) {
+        _mode = mode & 07777;
+    }
+    if (uid != CAPIO_ATTRIBUTE_UNCHANGED) {
+        _uid = uid;
+    }
+    if (gid != CAPIO_ATTRIBUTE_UNCHANGED) {
+        _gid = gid;
+    }
+}
+
+void CapioFile::setAttributes(const mode_t mode, const uid_t uid, const gid_t gid) {
+    storeAttributes(mode, uid, gid);
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).setAttributes(mode, uid, gid);
+    }
+}
+
+mode_t CapioFile::getMode() const {
+    const mode_t mode = _mode;
+    if (mode != CAPIO_ATTRIBUTE_UNCHANGED) {
+        return mode;
+    }
+    return isDirectory() ? 0755 : 0644;
+}
+
+uid_t CapioFile::getUid() const { return _uid; }
+
+gid_t CapioFile::getGid() const { return _gid; }
 
 bool CapioFile::claimCreation(const int tid) {
     if (!claimFirstWrite()) {

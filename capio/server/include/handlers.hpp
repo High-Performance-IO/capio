@@ -104,11 +104,14 @@ void mkdir_handler(const char *const str);
 /* ---------------------------------------------------------------- open */
 
 void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bool is_creat,
-                          off64_t offset);
+                          off64_t offset, mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED);
 
-void handle_create(int tid, int fd, const std::filesystem::path &path);
+/// @brief @p mode: the permissions of the file, if this creates it
+void handle_create(int tid, int fd, const std::filesystem::path &path,
+                   mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED);
 
-void handle_create_exclusive(int tid, int fd, const std::filesystem::path &path);
+void handle_create_exclusive(int tid, int fd, const std::filesystem::path &path,
+                             mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED);
 
 void handle_open(int tid, int fd, const std::filesystem::path &path);
 
@@ -208,6 +211,11 @@ void reply_stat(int tid, const std::filesystem::path &path);
 void fstat_handler(const char *const str);
 
 void stat_handler(const char *const str);
+
+/// @brief chmod and chown of the memory variant: "tid fd mode uid gid path". The file is the one
+/// open as fd, or path if fd is -1. The reply is 0, -1 if there is no such file, or
+/// CAPIO_REPLY_EXCLUDED.
+void setattr_handler(const char *const str);
 
 /*
  * stat, access, chdir: wait for the path to exist, as open does, and then, for a declared path in

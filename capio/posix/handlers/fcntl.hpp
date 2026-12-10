@@ -122,9 +122,14 @@ CPResult_t fcntl_handler(long arg0, long arg1, long arg2, long arg3, long arg4, 
     case F_GETFD:
         return fd_table->cloexec(fd) ? FD_CLOEXEC : 0;
 
-    case F_SETFD:
-        fd_table->setCloexec(fd, (arg2 & FD_CLOEXEC) == FD_CLOEXEC);
-        return 0;
+    case F_SETFD: {
+        // The kernel too, which then closes the descriptor at an exec
+        const long res = syscall_no_intercept(SYS_fcntl, fd, cmd, arg2);
+        if (res == 0) {
+            fd_table->setCloexec(fd, (arg2 & FD_CLOEXEC) == FD_CLOEXEC);
+        }
+        return res;
+    }
 
     case F_GETFL:
         return fd_table->flags(fd);

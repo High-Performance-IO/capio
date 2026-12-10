@@ -34,9 +34,10 @@ inline std::string server_request(const int code, const std::filesystem::path &p
 }
 
 inline void serve_remote_stat_request(const std::filesystem::path &path, int source_tid,
-                                      off64_t file_size, bool is_dir, const std::string &dest) {
-    const std::string message =
-        server_request(CAPIO_SERVER_REQUEST_STAT_REPLY, path, source_tid, file_size, is_dir);
+                                      off64_t file_size, bool is_dir, mode_t mode, uid_t uid,
+                                      gid_t gid, const std::string &dest) {
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_STAT_REPLY, path, source_tid,
+                                               file_size, is_dir, mode, uid, gid);
     backend->send_request(message.c_str(), static_cast<int>(message.size()), dest);
 }
 

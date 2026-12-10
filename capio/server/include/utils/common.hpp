@@ -201,6 +201,16 @@ inline void path_part_handler(const char *const str) {
     }
 }
 
+/// @brief Answer a stat of client @p tid that found its file. The client reads the values in this
+/// order.
+inline void reply_stat_values(const int tid, const off64_t size, const bool is_dir,
+                              const mode_t mode, const uid_t uid, const gid_t gid) {
+    for (const off64_t value : {size, static_cast<off64_t>(is_dir), static_cast<off64_t>(mode),
+                                static_cast<off64_t>(uid), static_cast<off64_t>(gid)}) {
+        client_manager->replyToClient(tid, value);
+    }
+}
+
 /**
  * @brief The path of a request, exactly as the client sent it.
  *

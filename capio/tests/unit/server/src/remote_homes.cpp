@@ -134,6 +134,9 @@ TEST_F(RemoteHomeTest, AStatOfACommittedFileOfThePeerIsAnsweredHere) {
     reply_stat(TID, path);
     EXPECT_EQ(client.reply(), 4);
     EXPECT_EQ(client.reply(), 0);
+    EXPECT_EQ(client.reply(), 0644); // never changed
+    EXPECT_EQ(client.reply(), CAPIO_ATTRIBUTE_UNCHANGED);
+    EXPECT_EQ(client.reply(), CAPIO_ATTRIBUTE_UNCHANGED);
     EXPECT_EQ(recording.count(), 0);
 }
 
@@ -164,6 +167,9 @@ TEST_F(RemoteHomeTest, AStatOfAFileThatTurnsOutToBeHereIsAnsweredHere) {
     home_node_service->setHome(path);
     EXPECT_EQ(client.reply(), 3);
     EXPECT_EQ(client.reply(), 0);
+    EXPECT_EQ(client.reply(), 0644); // never changed
+    EXPECT_EQ(client.reply(), CAPIO_ATTRIBUTE_UNCHANGED);
+    EXPECT_EQ(client.reply(), CAPIO_ATTRIBUTE_UNCHANGED);
 }
 
 TEST_F(RemoteHomeTest, AStatOfAFileItsProducerHasNotCreatedFails) {
