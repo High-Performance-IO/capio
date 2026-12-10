@@ -26,7 +26,15 @@ target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_MEMORY_CHECKS_NONE)
 # Include files and directories
 #####################################
 # calf/StlLogger.h - START_LOG/LOG, compiled out when logging is off (calf_enable_log not called).
-target_include_directories(${TARGET_NAME} PRIVATE ${calf_SOURCE_DIR})
+if (DEFINED calf_SOURCE_DIR)
+    target_include_directories(${TARGET_NAME} PRIVATE ${calf_SOURCE_DIR})
+elseif (TARGET calf::headers)
+    get_target_property(_calf_inc calf::headers INTERFACE_INCLUDE_DIRECTORIES)
+    target_include_directories(${TARGET_NAME} PRIVATE ${_calf_inc})
+elseif (TARGET calf::stl)
+    get_target_property(_calf_inc calf::stl INTERFACE_INCLUDE_DIRECTORIES)
+    target_include_directories(${TARGET_NAME} PRIVATE ${_calf_inc})
+endif ()
 
 #####################################
 # Link libraries

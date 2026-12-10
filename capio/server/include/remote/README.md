@@ -1,25 +1,27 @@
 # How to add a new backend
 
 To implement a new backend for CAPIO, first create a new backend file inside the
-directory `CAPIO_ROOT_DIR/src/server/remote/backend/`. This file must be included inside the
-file `CAPIO_ROOT_DIR/src/server/remote/backend/include.hpp`.
+directory `capio/server/include/remote/backend/` (and its sources in
+`capio/server/src/`). This file must be included inside the
+file `capio/server/include/remote/backend/include.hpp`.
 
 ## Class requirement for the new backend.
 
-The newly created backend must extend the class `Backend` (defined in `CAPIO_ROOT_DIR/src/server/remote/backend.hpp`)
+The newly created backend must extend the class `Backend` (defined in `capio/server/include/remote/backend.hpp`)
 and implements its methods. More methods can be implemented, but CAPIO will only use the ones that are defined
 into the interface.
 
 ## Register a new backend inside capio
 
 Finally, to be able to use the newly created backend, the function `select_backend()`, defined inside the file
-`CAPIO_ROOT_DIR/src/server/remote/`, has to be modified. In particular, a new conditional branch should be added before
+`capio/server/include/remote/listener.hpp`, has to be modified. In particular, a new conditional branch should be added before
 the final return statement, comparing the new backend name with the one chosen by the user, returning an instance of the
 new backend if the names matches.
 
-The last thing to do, is to let the user know that your backend actually exists. To do this, you should change the
-constant `CAPIO_SERVER_ARG_PARSER_CONFIG_BACKEND_HELP`, defined in the
-file `CAPIO_ROOT_DIR/src/common/capio/constants.hpp`, to include the name of your backend.
+The last thing to do, is to let the user know that your backend actually exists. To do this, change the help of the
+option `capio.backend.selected` (`CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP` in `capio/common/constants.hpp`) to include the
+name of your backend. Backend-specific settings go in the option table of `capio/server/src/runtime_configuration.cpp`, under `capio.backend.<name>.*`, so that they are validated and
+documented by `capio_server --genconf`.
 
 # File locations
 
@@ -35,7 +37,13 @@ homes, through the communication backend, as ARP keeps a table of addresses:
 | `LOCATION_ANSWER <id> <0 or 1> <path>` | to the server that asked | whether the sender is the home of `path` |
 
 Every server answers a query, so a lookup of a file that no server holds ends as soon as all have
-answered. A server waiting for a file to be created is woken by its announcement, and asks again
+answered. A file has one home, chosen by its CAPIO-CL home node policy: the server of its first producer (`create`), or a
+named node (manual). If two servers announce a file they both created, the designated one keeps it, or else the one
+whose name sorts first. A server producing a file held elsewhere sends the home what it writes (`WRITE <offset>
+<size> <path>` and the data), its closes (`CLOSE <path>`) and its commit on termination (`COMMIT <path>`). Only the home unlinks or renames a file: the other servers send it the request
+(`UNLINK <tid> <path>`, `RENAME <tid> <old size> <old path><new path>`), and its reply answers the client.
+
+A server waiting for a file to be created is woken by its announcement, and asks again
 every 500 ms in case the announcement was sent before it could receive it, as with MTCL, whose
 servers connect as they discover each other. A rename or a migration is a removal followed by a
 creation; a `LOCATION_FORGET` removes a path only if the sender is still its recorded home, so it

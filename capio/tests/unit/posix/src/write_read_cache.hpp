@@ -34,8 +34,8 @@ class WriteReadCacheTest : public testing::Test {
     // bind the same numbers to other files.
     void TearDown() override {
         for (const int fd : {INPUT_FD, OUTPUT_FD}) {
-            if (exists_capio_fd(fd)) {
-                delete_capio_fd(fd);
+            if (fd_table->contains(fd)) {
+                fd_table->remove(fd);
             }
         }
     }
@@ -54,38 +54,33 @@ class WriteReadCacheTest : public testing::Test {
     static void PrepareReadCacheWithPrefetchedInput(const long tid, const char *input_path) {
         init_client(tid);
         initialize_data_queues(tid);
-        add_capio_fd(tid, input_path, INPUT_FD, 0, 0, O_RDONLY, false);
-        auto &line              = read_cache->_lines[INPUT_FD];
-        line.offset             = 8192;
-        line.size               = 256 * 1024;
+        fd_table->add(INPUT_FD, input_path, 0, 0, O_RDONLY, false);
+        read_cache->_lines[0]   = {INPUT_FD, nullptr, 256 * 1024, 8192, 0};
         // If the cache is flushed, flush() issues a seek_request(): supply the reply it awaits
         // so the test cannot block without a server.
         constexpr off64_t reply = 0;
         buff_response->write(&reply);
     }
 
-    static bool ReadCacheHasPrefetchedData() {
-        const auto it = read_cache->_lines.find(INPUT_FD);
-        return it != read_cache->_lines.end() && it->second.size != it->second.offset;
-    }
+    static bool ReadCacheHasPrefetchedData() { return read_cache->_lines[0].fd == INPUT_FD; }
 };
 
 TEST_F(WriteReadCacheTest, WriteToAnotherFileKeepsPrefetchedReadData) {
     PrepareReadCacheWithPrefetchedInput(/*tid*/ 11, "/capio/p0_0.dat");
-    add_capio_fd(11, "/capio/p1_0.dat", OUTPUT_FD, 0, 0, O_WRONLY, false);
+    fd_table->add(OUTPUT_FD, "/capio/p1_0.dat", 0, 0, O_WRONLY, false);
 
     const char data[8] = "payload";
     EXPECT_EQ(capio_write(OUTPUT_FD, data, sizeof(data), 11), static_cast<off64_t>(sizeof(data)));
 
     EXPECT_TRUE(ReadCacheHasPrefetchedData())
         << "a write to p1_0.dat dropped the prefetched bytes of p0_0.dat";
-    EXPECT_EQ(read_cache->_lines.at(INPUT_FD).offset, 8192);
+    EXPECT_EQ(read_cache->_lines[0].offset, 8192);
 }
 
 TEST_F(WriteReadCacheTest, WriteToTheCachedFileDropsPrefetchedReadData) {
     PrepareReadCacheWithPrefetchedInput(/*tid*/ 12, "/capio/inout_0.dat");
     // Another descriptor of the same file (as after dup() or a second open()).
-    add_capio_fd(12, "/capio/inout_0.dat", OUTPUT_FD, 0, 0, O_WRONLY, false);
+    fd_table->add(OUTPUT_FD, "/capio/inout_0.dat", 0, 0, O_WRONLY, false);
 
     const char data[8] = "payload";
     EXPECT_EQ(capio_write(OUTPUT_FD, data, sizeof(data), 12), static_cast<off64_t>(sizeof(data)));

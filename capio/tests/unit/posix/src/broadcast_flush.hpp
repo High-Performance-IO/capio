@@ -36,10 +36,8 @@ class ReadCacheCloseTest : public testing::Test {
         constexpr int fd = 2;
         init_client(tid);
         initialize_data_queues(tid);
-        add_capio_fd(tid, "/capio/file_0.dat", fd, 0, 0, O_RDONLY, false);
-        auto &line              = read_cache->_lines[fd];
-        line.offset             = 100;
-        line.size               = 0;
+        fd_table->add(fd, "/capio/file_0.dat", 0, 0, O_RDONLY, false);
+        read_cache->_lines[0]   = {fd, nullptr, 200, 100, 0};
         // The pending flush() issues a seek_request(); supply the reply it awaits.
         constexpr off64_t reply = 0;
         buff_response->write(&reply);
@@ -47,8 +45,8 @@ class ReadCacheCloseTest : public testing::Test {
     }
 
     static bool ReadCacheHasPendingData(ReadCache &cache) {
-        for (const auto &[fd, line] : cache._lines) {
-            if (line.size != line.offset) {
+        for (const auto &line : cache._lines) {
+            if (line.fd != -1) {
                 return true;
             }
         }
@@ -60,10 +58,9 @@ class ReadCacheCloseTest : public testing::Test {
 // flushed during close, so nothing survives to point at the removed descriptor.
 TEST_F(ReadCacheCloseTest, CloseFlushesPendingReadDataBeforeDeletingFd) {
     const int fd = PreparePendingReadCache(/*tid*/ 1);
-    long result  = 0;
 
-    EXPECT_NO_THROW(close_handler(fd, 0, 0, 0, 0, 0, &result));
-    EXPECT_FALSE(exists_capio_fd(fd));
+    EXPECT_NO_THROW(close_handler(fd, 0, 0, 0, 0, 0));
+    EXPECT_FALSE(fd_table->contains(fd));
     EXPECT_FALSE(ReadCacheHasPendingData(*read_cache));
 
     // A later teardown flush is then a no-op on the closed fd.

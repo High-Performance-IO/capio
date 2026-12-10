@@ -52,9 +52,9 @@ doxy/theme
 # Other
 debug
 build
-
+capiocl_logs
 .capio_tokens
-
+capio.yaml
 cmake_test_discovery*.json
 .devcontainer
 .DS_Store

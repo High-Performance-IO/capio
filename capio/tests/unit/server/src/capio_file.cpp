@@ -10,6 +10,7 @@ extern Backend *backend;
 
 #include <gtest/gtest.h>
 #include <thread>
+#include <vector>
 
 TEST(ServerTest, TestInsertSingleSector) {
     CapioFile c_file;
@@ -75,6 +76,89 @@ TEST(ServerTest, TestInsertTwoOverlappingSectorsNested) {
     auto &sectors = c_file.getSectors();
     EXPECT_EQ(sectors.size(), 1);
     EXPECT_NE(sectors.find({1L, 4L}), sectors.end());
+}
+
+namespace {
+
+using Sectors = std::vector<std::pair<long, long>>;
+
+/// @brief The sectors of @p file, in order
+Sectors sectorsOf(CapioFile &file) {
+    Sectors result;
+    for (const auto &[start, end] : file.getSectors()) {
+        result.emplace_back(start, end);
+    }
+    return result;
+}
+
+} // namespace
+
+TEST(ServerTest, TestInsertManyDisjointSectors) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(9, 11);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 3}, {5, 7}, {9, 11}}));
+}
+
+TEST(ServerTest, TestInsertSectorCoveringOneSector) {
+    CapioFile file;
+    file.insertSector(2, 3);
+    file.insertSector(1, 4);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 4}}));
+}
+
+TEST(ServerTest, TestInsertSectorCoveringTwoSectors) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(0, 10);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{0, 10}}));
+}
+
+TEST(ServerTest, TestInsertSectorOverlappingTwoSectors) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(2, 6);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 7}}));
+}
+
+TEST(ServerTest, TestInsertSectorFillingTheGapBetweenTwoSectors) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(3, 5);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 7}}));
+}
+
+TEST(ServerTest, TestInsertSectorAdjacentToThePreviousOne) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(3, 4);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 4}, {5, 7}}));
+}
+
+TEST(ServerTest, TestInsertSectorAdjacentToTheNextOne) {
+    CapioFile file;
+    file.insertSector(1, 3);
+    file.insertSector(5, 7);
+    file.insertSector(4, 5);
+    EXPECT_EQ(sectorsOf(file), (Sectors{{1, 3}, {4, 7}}));
+}
+
+TEST(ServerTest, TestGetSectorEndAroundTwoSectors) {
+    CapioFile file;
+    file.insertSector(2, 4);
+    EXPECT_EQ(file.getSectorEnd(1), CAPIO_SECTOR_NOT_FOUND);
+    EXPECT_EQ(file.getSectorEnd(2), 4);
+    EXPECT_EQ(file.getSectorEnd(5), CAPIO_SECTOR_NOT_FOUND);
+
+    file.insertSector(6, 8);
+    EXPECT_EQ(file.getSectorEnd(5), CAPIO_SECTOR_NOT_FOUND);
+    EXPECT_EQ(file.getSectorEnd(7), 8);
+    EXPECT_EQ(file.getSectorEnd(9), CAPIO_SECTOR_NOT_FOUND);
 }
 
 TEST(ServerTest, TestDestructionOfPermanentCapioFile) {
@@ -257,17 +341,49 @@ TEST(ServerTest, TestCloseCapioFile) {
     EXPECT_TRUE(file1.closed());
 }
 
+TEST(ServerTest, TestCloseWithoutOpenKeepsTheOpensAtZero) {
+    // A descriptor inherited by a clone is closed without having been counted as an open: the
+    // count of opens stays at zero, and the next open makes the file not deletable (#330)
+    CapioFile file(false, false, 0, 2);
+    EXPECT_TRUE(file.deletable());
+    file.close();
+    EXPECT_TRUE(file.deletable());
+    EXPECT_FALSE(file.closed());
+    file.open();
+    EXPECT_FALSE(file.deletable());
+    file.close();
+    EXPECT_TRUE(file.deletable());
+    EXPECT_TRUE(file.closed());
+    file.close(); // past the expected closes: no longer the expected count
+    EXPECT_FALSE(file.closed());
+}
+
+TEST(ServerTest, TestDirectoryEntryCount) {
+    CapioFile directory(true, 3, false, CAPIO_DEFAULT_DIR_INITIAL_SIZE, 0);
+    EXPECT_EQ(directory.getDirectoryExpectedFileCount(), 3U + 2U); // with "." and ".."
+    EXPECT_EQ(directory.getCurrentDirectoryFileCount(), 0U);
+    directory.incrementDirectoryFileCount();
+    directory.incrementDirectoryFileCount(4);
+    EXPECT_EQ(directory.getCurrentDirectoryFileCount(), 5U);
+    // Nothing listed: no entry is removed, and the count does not change
+    EXPECT_FALSE(directory.removeDirectoryEntry("missing"));
+    EXPECT_EQ(directory.getCurrentDirectoryFileCount(), 5U);
+}
+
 TEST(ServerTest, TestCapioFileSeekData) {
     CapioFile file;
 
     EXPECT_EQ(file.seekData(100), -1);
-    EXPECT_EQ(file.seekData(0), 0);
+    EXPECT_EQ(file.seekData(0), -1); // an empty file has no data
 
     file.insertSector(0, 1000);
+    EXPECT_EQ(file.seekData(0), 0);
     EXPECT_EQ(file.seekData(100), 100);
+    EXPECT_EQ(file.seekData(1000), -1); // the end of the file
     EXPECT_EQ(file.seekData(2000), -1);
+    EXPECT_EQ(file.seekData(-1), -1);
     file.insertSector(2000, 3000);
-    EXPECT_NE(file.seekData(1500), 1500); // return here the closest offset...
+    EXPECT_EQ(file.seekData(1500), 2000); // the data after the hole
 
     CapioFile file1;
     file1.insertSector(200, 300);
@@ -278,12 +394,15 @@ TEST(ServerTest, TestCapioFileSeekHole) {
     CapioFile file;
 
     EXPECT_EQ(file.seekHole(100), -1);
-    EXPECT_EQ(file.seekHole(0), 0);
+    EXPECT_EQ(file.seekHole(0), -1); // the end of an empty file
     file.insertSector(0, 1000);
+    EXPECT_EQ(file.seekHole(0), 1000); // a sector that starts at the offset
     EXPECT_EQ(file.seekHole(100), 1000);
+    EXPECT_EQ(file.seekHole(1000), -1);
     EXPECT_EQ(file.seekHole(2000), -1);
     file.insertSector(2000, 3000);
-    EXPECT_EQ(file.seekHole(1500), 1500); // return here the closest offset...
+    EXPECT_EQ(file.seekHole(1500), 1500); // in a hole
+    EXPECT_EQ(file.seekHole(2500), 3000);
 
     CapioFile file1;
     file1.insertSector(200, 300);
@@ -390,9 +509,8 @@ TEST_F(MockBackendTestFixture, TestSimulateDirectoryStreaming) {
     const std::filesystem::path CAPIO_DIR        = "/tmp";
     const std::filesystem::path stream_directory = CAPIO_DIR / "my_streaming_directory";
 
-    setenv("CAPIO_DIR", CAPIO_DIR.c_str(), 1);
-    storage_manager->addDirectory(1234, CAPIO_DIR);
-    storage_manager->addDirectory(1234, stream_directory);
+    storage_manager->createDirectory(1234, CAPIO_DIR);
+    storage_manager->createDirectory(1234, stream_directory);
 
     std::mutex mutex_continue;
 
@@ -437,4 +555,5 @@ TEST_F(MockBackendTestFixture, TestSimulateDirectoryStreaming) {
 
     storage_manager->remove(stream_directory);
     storage_manager->remove(CAPIO_DIR);
+    storage_manager->remove("/"); // registered as the parent of CAPIO_DIR
 }

@@ -3,7 +3,7 @@
 #####################################
 set(TARGET_NAME capio_server_unit_tests)
 
-FetchContent_MakeAvailable(capio_cl mtcl)
+capio_fetch_server_deps()
 
 set(TARGET_INCLUDE_FOLDER "${PROJECT_SOURCE_DIR}/capio/server")
 
@@ -22,6 +22,7 @@ file(GLOB_RECURSE TARGET_TEST_SOURCE
 # Target definition
 #####################################
 add_executable(${TARGET_NAME} ${TARGET_TEST_SOURCE} ${SERVER_SOURCES})
+capio_enable_sanitizers(${TARGET_NAME})
 
 #####################################
 # Include files and directories
@@ -36,9 +37,11 @@ target_sources(${TARGET_NAME} PRIVATE
 )
 target_include_directories(${TARGET_NAME} PRIVATE
         "${TARGET_INCLUDE_FOLDER}/include"
-        ${capio_cl_SOURCE_DIR}
 )
-target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${mtcl_SOURCE_DIR}/include)
+if (DEFINED capio_cl_SOURCE_DIR)
+    target_include_directories(${TARGET_NAME} PRIVATE ${capio_cl_SOURCE_DIR})
+endif ()
+target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${CAPIO_MTCL_INCLUDE_DIR})
 
 #####################################
 # set CALF logger component name
@@ -50,7 +53,7 @@ calf_set_default_log_dir(${TARGET_NAME} "./capio_logs")
 #####################################
 # Link libraries
 #####################################
-target_link_libraries(${TARGET_NAME} PRIVATE GTest::gtest_main rt libcapio_cl args)
+target_link_libraries(${TARGET_NAME} PRIVATE GTest::gtest_main rt ${CAPIO_CL_TARGET} ${CAPIO_YAML_CPP_TARGET})
 if (MPI_CXX_FOUND)
     target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_MPI)
     target_link_libraries(${TARGET_NAME} PRIVATE MPI::MPI_CXX)

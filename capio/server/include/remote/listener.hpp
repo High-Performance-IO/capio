@@ -34,6 +34,13 @@ build_server_request_handlers_table() {
     _server_request_handlers[CAPIO_SERVER_REQUEST_LOCATION_FORGET] = remote_location_forget_handler;
     _server_request_handlers[CAPIO_SERVER_REQUEST_LOCATION_QUERY]  = remote_location_query_handler;
     _server_request_handlers[CAPIO_SERVER_REQUEST_LOCATION_ANSWER] = remote_location_answer_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_UNLINK]          = remote_unlink_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_UNLINK_REPLY]    = remote_unlink_reply_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_RENAME]          = remote_rename_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_RENAME_REPLY]    = remote_rename_reply_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_WRITE]           = remote_write_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_CLOSE]           = remote_close_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_CREATE]          = remote_create_handler;
 
     return _server_request_handlers;
 }
@@ -91,11 +98,9 @@ inline Backend *select_backend(int argc, char *argv[]) {
     return new NoneBackend(argc, argv);
 }
 
-inline void capio_remote_listener(Semaphore &internal_server_sem) {
+inline void capio_remote_listener() {
     static const std::array<CComsHandler_t, CAPIO_SERVER_NR_REQUEST> server_request_handlers =
         build_server_request_handlers_table();
-
-    internal_server_sem.lock();
 
     if (typeid(*backend) == typeid(NoneBackend)) {
 

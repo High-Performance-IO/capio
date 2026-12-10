@@ -3,15 +3,30 @@
 
 #if defined(SYS_execve)
 
-#include "utils/snapshot.hpp"
+#include "utils/filesystem.hpp"
+#include "utils/tid.hpp"
+#include "utils/types.hpp"
 
-int execve_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5, long *result) {
-    long tid = syscall_no_intercept(SYS_gettid);
-    START_LOG(tid, "call()");
+CPResult_t execve_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
+    START_LOG(capio_tid(), "call()");
 
-    create_snapshot(tid);
+    FS_MODE({
+        // Nothing is closed before the exec works. The snapshot tells the program after it which
+        // descriptors the kernel closed (close-on-exec), and that program tells the server.
+        for (const int fd : fd_table->fds()) {
+            const long fd_flags = syscall_no_intercept(SYS_fcntl, fd, F_GETFD);
+            if (fd_flags < 0) { // closed by a call CAPIO does not handle yet
+                fd_table->remove(fd);
+            } else {
+                fd_table->setCloexec(fd, (fd_flags & FD_CLOEXEC) != 0);
+            }
+        }
+    })
+    // The program after the exec starts with no cache: the server needs the offsets it will see
+    MEMORY_MODE({ read_cache->flush(); })
+    fd_table->createSnapshot(capio_tid());
 
-    return CAPIO_POSIX_SYSCALL_SKIP;
+    return CAPIO_TO_KERNEL;
 }
 
 #endif // SYS_execve

@@ -8,11 +8,18 @@
 #include "calf/StlLogger.h"
 
 #include "../include/storage/file_buffer.hpp"
+#include "client-manager/client_manager.hpp"
+#include "handlers.hpp"
 #include "remote/backend.hpp"
+#include "remote/home_node_service.hpp"
 #include "server/include/utils/common.hpp"
+#include "storage/capio_remote_file.hpp"
+#include "storage/manager.hpp"
+#include "utils/capiocl_adapter.hpp"
+#include "utils/filesystem.hpp"
+#include "utils/fs_root.hpp"
+#include "utils/server_state.hpp"
 #include "utils/shared_mutex.hpp"
-
-extern Backend *backend;
 
 bool CapioFile::compareSectors::operator()(const std::pair<off64_t, off64_t> &lhs,
                                            const std::pair<off64_t, off64_t> &rhs) const {
@@ -22,7 +29,8 @@ bool CapioFile::compareSectors::operator()(const std::pair<off64_t, off64_t> &lh
 CapioFile::CapioFile() = default;
 
 CapioFile::CapioFile(const bool directory, const unsigned int n_files_expected,
-                     const bool permanent, const off64_t init_size, const int n_close_expected)
+                     const bool permanent, const off64_t init_size,
+                     const unsigned int n_close_expected)
     : _requested_size(init_size), _n_files_expected(n_files_expected + 2),
       _n_close_expected(n_close_expected), _directory(directory), _permanent(permanent) {}
 
@@ -34,6 +42,52 @@ CapioFile::CapioFile(const bool directory, const bool permanent, const off64_t i
 CapioFile::~CapioFile() {
     START_LOG(gettid(), "call()");
     LOG("Deleting capio_file");
+}
+
+const std::filesystem::path &CapioFile::path() const { return _path; }
+
+void CapioFile::setPath(const std::filesystem::path &path) { _path = path; }
+
+std::optional<std::string> CapioFile::remoteHome() const {
+    const auto home = home_node_service->getHome(_path);
+    if (home && *home != backend->get_node_name()) {
+        return home;
+    }
+    return {};
+}
+
+void CapioFile::forwardData(const off64_t offset, const off64_t end) const {
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).forwardData(*this, offset, end);
+    }
+}
+
+void CapioFile::create() const {
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).create();
+    }
+}
+
+void CapioFile::close() const {
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).close();
+    }
+}
+
+void CapioFile::commitOnClose() {
+    setCommitted();
+    if (!remoteHome()) {
+        dump();
+    }
+}
+
+void CapioFile::commitOnTermination() {
+    setCommitted();
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).publishCommit();
+    } else {
+        dump();
+    }
 }
 
 bool CapioFile::isCommitted() const {
@@ -75,11 +129,21 @@ void CapioFile::waitForCommit() const {
     _committed_cv.wait(lock, [this] { return _committed; });
 }
 
+namespace {
+/// @brief Decrement @p counter if it is above 0: these counters never go below zero
+void decrement_if_positive(std::atomic<unsigned int> &counter) {
+    unsigned int value = counter.load();
+    while (value > 0 && !counter.compare_exchange_weak(value, value - 1)) {
+    }
+}
+} // namespace
+
 void CapioFile::close() {
     START_LOG(gettid(), "call()");
     ++_n_close;
-    --_n_opens;
-    LOG("AFTER: _n_close=%d / _n_opens=%d", _n_close.load(), _n_opens.load());
+    // A descriptor inherited by a clone is closed without having been counted as an open
+    decrement_if_positive(_n_opens);
+    LOG("AFTER: _n_close=%u / _n_opens=%u", _n_close.load(), _n_opens.load());
 }
 
 void CapioFile::dump() {
@@ -99,16 +163,17 @@ void CapioFile::createBuffer(const std::filesystem::path &path, const bool home_
     if (std::visit([](const auto &buf) { return buf.empty(); }, _buffer)) {
         _home_node = home_node;
         if (_permanent && home_node) {
+            const auto real_path = fs_root().real(path);
             if (_directory) {
-                std::filesystem::create_directory(path);
-                std::filesystem::permissions(path, std::filesystem::perms::owner_all);
+                std::filesystem::create_directory(real_path);
+                std::filesystem::permissions(real_path, std::filesystem::perms::owner_all);
                 _buffer.emplace<HeapBuffer>().allocate(_requested_size);
             } else {
                 LOG("creating mem mapped file");
                 // switch the active backing to the mmap-backed buffer and map the real file
                 auto &mapped = _buffer.emplace<MappedBuffer>();
-                if (!mapped.allocate(path, _requested_size)) {
-                    ERR_EXIT("mmap %s CapioFile constructor", path.c_str());
+                if (!mapped.allocate(real_path, _requested_size)) {
+                    ERR_EXIT("mmap %s CapioFile constructor", real_path.c_str());
                 }
             }
         } else {
@@ -199,8 +264,9 @@ void CapioFile::insertSector(off64_t new_start, off64_t new_end) {
             }
         }
 
-        // First sector whose start > new_end (adjacent sectors included via +1)
-        const auto it_end = _sectors.upper_bound({new_end + 1, LLONG_MIN});
+        // First sector whose start > new_end. Sectors do not include their end, so one that starts
+        // at new_end is adjacent, and merged; the comparator only looks at the start
+        const auto it_end = _sectors.upper_bound({new_end, LLONG_MIN});
 
         // Absorb the right edge of the last overlapping sector if needed
         if (it_end != _sectors.begin()) {
@@ -219,11 +285,9 @@ void CapioFile::insertSector(off64_t new_start, off64_t new_end) {
     _data_avail_cv.notify_all();
 }
 
-bool CapioFile::closed() const {
-    return _n_close_expected == 0 || _n_close == static_cast<int>(_n_close_expected);
-}
+bool CapioFile::closed() const { return _n_close_expected == 0 || _n_close == _n_close_expected; }
 
-bool CapioFile::deletable() const { return _n_opens <= 0; }
+bool CapioFile::deletable() const { return _n_opens == 0; }
 
 bool CapioFile::isDirectory() const { return _directory; }
 
@@ -231,56 +295,35 @@ void CapioFile::open() { ++_n_opens; }
 
 off64_t CapioFile::seekData(off64_t offset) const {
     START_LOG(gettid(), "call(offset=%ld)", offset);
+    // As Linux: the first data at or after offset, or -1 (ENXIO) when there is none
     const shared_lock_guard slg(_mutex_sectors);
-    if (_sectors.empty()) {
-        if (offset == 0) {
-            return 0;
-        } else {
-            return -1;
+    if (offset < 0) {
+        return -1;
+    }
+    for (const auto &[start, end] : _sectors) {
+        if (offset < end) {
+            return std::max(offset, start);
         }
     }
-    auto it = _sectors.upper_bound(std::make_pair(offset, 0));
-    if (it == _sectors.begin()) {
-        return it->first;
-    }
-    --it;
-    if (offset <= it->second) {
-        return offset;
-    } else {
-        ++it;
-        if (it == _sectors.end()) {
-            return -1;
-        } else {
-            return it->first;
-        }
-    }
+    return -1;
 }
 
 off64_t CapioFile::seekHole(off64_t offset) const {
     START_LOG(gettid(), "call(offset=%ld)", offset);
+    // As Linux: the first hole at or after offset, the end of the file being one, or -1 (ENXIO)
+    // at or past the end
     const shared_lock_guard slg(_mutex_sectors);
-    if (_sectors.empty()) {
-        if (offset == 0) {
-            return 0;
-        } else {
-            return -1;
+    if (offset < 0 || _sectors.empty() || offset >= _sectors.rbegin()->second) {
+        return -1;
+    }
+    off64_t hole = offset;
+    for (const auto &[start, end] : _sectors) {
+        if (start > hole) {
+            break;
         }
+        hole = std::max(hole, end);
     }
-    auto it = _sectors.upper_bound(std::make_pair(offset, 0));
-    if (it == _sectors.begin()) {
-        return offset;
-    }
-    --it;
-    if (offset <= it->second) {
-        return it->second;
-    } else {
-        ++it;
-        if (it == _sectors.end()) {
-            return -1;
-        } else {
-            return offset;
-        }
-    }
+    return hole;
 }
 
 void CapioFile::removeFd(int tid, int fd) {
@@ -336,7 +379,27 @@ bool CapioFile::isFirstWrite() const { return this->_first_write; }
 
 void CapioFile::registerFirstWrite() { this->_first_write = false; }
 
-void CapioFile::incrementDirectoryFileCount(const int count) {
+bool CapioFile::claimFirstWrite() { return this->_first_write.exchange(false); }
+
+bool CapioFile::hasDirectoryEntry(const std::string &name) const {
+    START_LOG(gettid(), "call(name=%s)", name.c_str());
+    std::lock_guard lock(_mutex);
+    const shared_lock_guard sectors_lock(_mutex_sectors);
+    const auto end  = _sectors.empty() ? 0 : _sectors.rbegin()->second;
+    char *const buf = getBuffer();
+    if (buf == nullptr) {
+        return false;
+    }
+    constexpr off64_t record = sizeof(linux_dirent64);
+    for (off64_t offset = 0; offset + record <= end; offset += record) {
+        if (name == reinterpret_cast<const linux_dirent64 *>(buf + offset)->d_name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void CapioFile::incrementDirectoryFileCount(const unsigned int count) {
     this->_n_files += count;
     this->_data_avail_cv.notify_all();
 }
@@ -362,7 +425,7 @@ bool CapioFile::removeDirectoryEntry(const std::string &name) {
         if (end - record > 0) {
             _sectors.insert({0, end - record});
         }
-        --_n_files;
+        decrement_if_positive(_n_files);
         LOG("removed entry %s", name.c_str());
         return true;
     }
@@ -372,3 +435,149 @@ bool CapioFile::removeDirectoryEntry(const std::string &name) {
 unsigned int CapioFile::getCurrentDirectoryFileCount() const { return this->_n_files; }
 
 unsigned int CapioFile::getDirectoryExpectedFileCount() const { return this->_n_files_expected; }
+
+// The operations that answer a client with what the file holds. A producer sees the file it
+// wrote, so it is served here; for a file held by another server the copy kept here is used when
+// it has the data, and the home is asked otherwise.
+
+void CapioFile::read(const int tid, const int fd, const off64_t count, const bool is_prod) {
+    if (!is_prod) {
+        if (const auto home = remoteHome()) {
+            CapioRemoteFile(_path, *home).read(*this, tid, fd, count);
+            return;
+        }
+    }
+    handle_local_read(tid, fd, count, is_prod);
+}
+
+void CapioFile::getdents(const int tid, const int fd, const off64_t count, const bool is_prod) {
+    if (!is_prod) {
+        if (const auto home = remoteHome()) {
+            CapioRemoteFile(_path, *home).getdents(*this, tid, fd, count);
+            return;
+        }
+    }
+    send_dirent_to_client(tid, fd, *this, storage_manager->getFileOffset(tid, fd), count);
+}
+
+void CapioFile::stat(const int tid) {
+    const auto home = remoteHome();
+    // A producer sees the file as it wrote it, even when another server holds it
+    if (!home || isCommitted() || CapioCLEngine::get().isFirable(_path) ||
+        client_manager->isProducer(tid, _path)) {
+        client_manager->replyToClient(tid, getFileSize());
+        client_manager->replyToClient(tid, static_cast<int>(isDirectory() ? 1 : 0));
+        return;
+    }
+    createBuffer(_path, false);
+    CapioRemoteFile(_path, *home).stat(tid);
+}
+
+void CapioFile::copyFileRange(const CSCopyFileRange_t &copy, const bool is_prod) {
+    if (!is_prod) {
+        if (const auto home = remoteHome()) {
+            CapioRemoteFile(_path, *home).copyFileRange(copy);
+            return;
+        }
+    }
+    handle_local_copy_file_range(copy, is_prod);
+}
+
+bool CapioFile::claimCreation(const int tid) {
+    if (!claimFirstWrite()) {
+        return false;
+    }
+    if (home_node_service->claimHome(_path)) {
+        storage_manager->updateDirectory(tid, _path);
+    } else {
+        create();
+    }
+    return true;
+}
+
+void CapioFile::unlink(const int tid) {
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).unlink(tid);
+        return;
+    }
+    if (deletable()) {
+        const std::filesystem::path path = _path; // the removal destroys this file
+        storage_manager->remove(path);
+        storage_manager->removeFromDirectory(path);
+        home_node_service->remove(path);
+    }
+    if (tid >= 0) {
+        client_manager->replyToClient(tid, 0);
+    }
+}
+
+void CapioFile::rename(const int tid, const std::filesystem::path &newpath) {
+    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
+              newpath.c_str());
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).rename(tid, newpath);
+        return;
+    }
+    const std::filesystem::path oldpath = _path; // the rename changes the path of this file
+    if (newpath.empty()) {
+        storage_manager->rename(oldpath, StorageManager::namelessKey());
+        if (tid < 0) {
+            client_manager->forgetProducedFiles(oldpath);
+        } else {
+            client_manager->removeProducedFile(tid, oldpath);
+        }
+        storage_manager->removeFromDirectory(oldpath);
+        home_node_service->remove(oldpath);
+    } else if (oldpath != newpath) { // else it must not be dropped as the file it replaces
+        if (const auto replaced = storage_manager->resolve(newpath, false)) {
+            replaced->get().dropAsReplaced();
+        }
+        storage_manager->rename(oldpath, newpath);
+        // The renaming process produced the file it renames: commit it under its new name
+        if (tid < 0) {
+            client_manager->renameProducedFiles(oldpath, newpath);
+        } else if (const auto &produced = client_manager->getProducedFiles(tid);
+                   produced.find(oldpath) != produced.end()) {
+            client_manager->removeProducedFile(tid, oldpath);
+            client_manager->registerProducedFile(tid, newpath);
+        }
+        // Drop the old name from its directory: updateDirectory appends newpath's entry without
+        // checking for one already there.
+        storage_manager->removeFromDirectory(oldpath);
+        if (storage_manager->tryGet(get_parent_dir_path(newpath))) {
+            storage_manager->updateDirectory(tid, newpath);
+        }
+        home_node_service->rename(oldpath, newpath);
+    }
+    if (tid >= 0) {
+        client_manager->replyToClient(tid, 0);
+    }
+}
+
+void CapioFile::finishRename(const int tid, const long result,
+                             const std::filesystem::path &newpath) {
+    const std::filesystem::path oldpath = _path; // the rename changes the path of this file
+    if (result == 0 && !newpath.empty()) {
+        client_manager->renameProducedFiles(oldpath, newpath);
+        if (!storage_manager->tryGet(newpath)) {
+            storage_manager->rename(oldpath, newpath);
+        }
+    }
+    client_manager->replyToClient(tid, result);
+}
+
+void CapioFile::dropAsReplaced() {
+    const std::filesystem::path path = _path; // this may be destroyed by the removal
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(path, *home).unlink(-1);
+        home_node_service->forget(path, *home);
+    } else if (home_node_service->getHome(path)) {
+        home_node_service->remove(path);
+    }
+    if (deletable()) {
+        storage_manager->remove(path);
+    } else {
+        storage_manager->rename(path, StorageManager::namelessKey());
+    }
+    storage_manager->removeFromDirectory(path);
+}

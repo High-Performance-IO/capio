@@ -2,9 +2,13 @@
 #define CAPIO_FUNCTIONS_H
 #include <cerrno>
 #include <climits>
+#include <stdexcept>
+#include <string>
 #include <sys/auxv.h>
 
 #include "calf/SyscallLogger.h"
+#include "utils/tid.hpp"
+#include "utils/types.hpp"
 
 /**
  * Largest number of bytes a single read, write or copy system call moves, as in the kernel: the
@@ -19,15 +23,15 @@ inline off64_t capio_max_rw_count() {
     return max_count;
 }
 
-int posix_return_value(long res, long *result) {
-    START_LOG(capio_syscall(SYS_gettid), "cal(res=%ld)", res);
-    if (res != CAPIO_POSIX_SYSCALL_REQUEST_SKIP) {
-        *result = (res < 0 ? -errno : res);
-        LOG("SYSCALL handled by capio. errno is: %s", res < 0 ? strerror(-errno) : "none");
-        return CAPIO_POSIX_SYSCALL_SUCCESS;
-    }
-    LOG("SYSCALL delegated to the kernel");
-    return CAPIO_POSIX_SYSCALL_SKIP;
-}
+/// @brief Thrown by a system call on a CAPIO file that this variant of the library does not
+/// handle yet. The message names the system call and the variant.
+class CapioUnimplementedException : public std::logic_error {
+    static constexpr const char *variant = MEMORY_MODE("memory variant (libcapio_posix.so)")
+        FS_MODE("file system variant (libcapio_posix_fs.so)");
+
+  public:
+    explicit CapioUnimplementedException(const std::string &syscall)
+        : std::logic_error(syscall + " is not implemented yet by the " + variant) {}
+};
 
 #endif // CAPIO_FUNCTIONS_H

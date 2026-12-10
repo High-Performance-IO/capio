@@ -7,91 +7,37 @@ codebase. It has been proven to work with C/C++ binaries, Fortran, Java, Python,
 ![CI-Tests](https://github.com/High-Performance-IO/capio/actions/workflows/ci-tests.yaml/badge.svg)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://raw.githubusercontent.com/High-Performance-IO/capio/master/LICENSE)
 
-> [!TIP]
-> MPI is optional. CAPIO servers can communicate through MTCL, or run with no backend at all to only coordinate I/O
-> operations between workflow steps on a single node.
-
 Supported architectures:
 
 - ![x86_64](https://img.shields.io/badge/x86__64_/_amd64-supported-50C878.svg)
 - ![ARM64](https://img.shields.io/badge/ARM64_/_aarch64-supported-50C878.svg)
 - ![RISC-V](https://img.shields.io/badge/RISC--V_(riscv64)-in_progress-orange.svg)
 
-## Install with Spack
+## How it works
 
-CAPIO is available through the High Performance IO Spack repository. See
-[High-Performance-IO/hpio-spack](https://github.com/High-Performance-IO/hpio-spack) for instructions.
+One `capio_server` runs on each node. Each application is started with a CAPIO library preloaded, which catches the
+system calls on the files below `CAPIO_DIR`. A [CAPIO-CL](https://github.com/High-Performance-IO/CAPIO-CL) file says
+which step produces and consumes each file, and when its data can be consumed. The files are kept in the memory of the
+servers (`libcapio_posix.so`) or on a shared file system (`libcapio_posix_fs.so`).
 
-## Manual build and install
+## Installation
 
-### Dependencies
-
-Required: `cmake >= 3.15`, a `C++17` (or newer) compiler (CI tests GCC 12–16 and Clang 13–23), `pthreads`.
-
-Optional: MPI. When CMake finds it, CAPIO builds the `mpi` and `mpisync` server backends. Otherwise CAPIO builds
-without MPI support, and the `mtcl` backend remains available.
-
-Fetched and built during the CMake configuration:
-
-- [CAPIO-CL](https://github.com/High-Performance-IO/CAPIO-CL) parses CAPIO-CL configuration files and enforces
-  streaming directives.
-- [CALF](https://github.com/High-Performance-IO/calf) provides logging and CLI output.
-- [alpha-unito/syscall_intercept](https://github.com/alpha-unito/syscall_intercept) intercepts system calls (a fork of
-  `pmem/syscall_intercept` with aarch64 support).
-- [ParaGroup/MTCL](https://github.com/ParaGroup/MTCL) provides multi-protocol communication between CAPIO servers.
-- [Taywee/args](https://github.com/Taywee/args) parses the server command-line arguments.
-
-### Compile CAPIO
+With [Spack](https://github.com/High-Performance-IO/hpio-spack), with the
+[`alphaunito/capio`](https://hub.docker.com/r/alphaunito/capio) Docker image, or from source (Linux, CMake and a C++17
+compiler):
 
 ```bash
 git clone https://github.com/High-Performance-IO/capio.git capio && cd capio
-mkdir build && cd build
-cmake -DCMAKE_BUILD_TYPE=Release ..
-cmake --build . -j$(nproc)
-sudo cmake --install .
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+sudo cmake --install build
+sudo ldconfig
 ```
 
-### CMake options
+## Quick start
 
-| Option                                     | Default | Description                                                  |
-|--------------------------------------------|---------|--------------------------------------------------------------|
-| `-DCAPIO_LOG=TRUE`                         | `FALSE` | Enable logging. Only takes effect in `Debug` builds          |
-| `-DCAPIO_BUILD_TESTS=TRUE`                 | `FALSE` | Build the test suite                                         |
-| `-DCAPIO_BUILD_SERVER=FALSE`               | `TRUE`  | Skip building `capio_server`                                 |
-| `-DCAPIO_BUILD_POSIX=FALSE`                | `TRUE`  | Skip building `libcapio_posix.so`                            |
-| `-DCAPIO_MEMORY_CHECKS=<full\|fast\|none>` | `full`  | How the server checks node memory before allocating buffers |
-
-If a requested file buffer is larger than the memory reported by `CAPIO_MEMORY_CHECKS`, the allocation is capped to
-that memory, and a warning is printed when it is less than 10% of the requested size:
-
-- `full`: reads `MemAvailable` from `/proc/meminfo` (free memory plus reclaimable cache). This is the only way to know
-  the memory that is actually allocatable.
-- `fast`: reads only the free memory with `sysconf`, without file I/O. It ignores reclaimable cache, so allocations
-  may be capped more than needed.
-- `none`: disables the check.
-
-### Documentation
-
-The source code documentation can be generated with Doxygen, using the
-[doxygen-awesome-css](https://github.com/jothepro/doxygen-awesome-css) theme:
-
-```bash
-cd doxy
-git clone --depth 1 https://github.com/jothepro/doxygen-awesome-css.git theme
-doxygen Doxyfile
-```
-
-The HTML output is written to `doxy/html`.
-
-## Using CAPIO
-
-You don't need to modify your application code. Just follow these steps.
-
-### 1. Write a configuration file
-
-Write a CAPIO-CL configuration file to inject streaming into your workflow. Refer to the
-[CAPIO-CL repository](https://github.com/High-Performance-IO/CAPIO-CL) and the
-[CAPIO-CL docs](https://capio.hpc4ai.it/docs/coord-language/) for details. A minimal example:
+Describe the workflow in a CAPIO-CL file, `conf.json`. Here `reader` can read `file0.dat` as soon as `writer` closes
+it, and `file1.dat` once `writer` terminates:
 
 ```json
 {
@@ -115,109 +61,35 @@ Write a CAPIO-CL configuration file to inject streaming into your workflow. Refe
 }
 ```
 
-### 2. Launch the CAPIO servers
-
-Start one server per node. `CAPIO_DIR` is required and must be an existing directory: it is the CAPIO mount point.
+Start one server per node:
 
 ```bash
-CAPIO_DIR=your_capiodir capio_server -c conf.json
+capio_server -o capiocl.config_path=conf.json
 ```
 
-To start a server without a configuration file, pass `--no-config` instead of `-c`.
-
-### 3. Launch your application
-
-Set the environment variables and preload the `libcapio_posix.so` intercepting library:
+Then start each step with the library preloaded:
 
 ```bash
-CAPIO_DIR=your_capiodir      \
-CAPIO_WORKFLOW_NAME=wfname   \
-CAPIO_APP_NAME=appname       \
-LD_PRELOAD=libcapio_posix.so \
+CAPIO_DIR=your_capiodir          \
+CAPIO_WORKFLOW_NAME=my_workflow  \
+CAPIO_APP_NAME=writer            \
+LD_PRELOAD=libcapio_posix.so     \
 ./your_app <args>
 ```
 
-> [!WARNING]
-> If `CAPIO_DIR` is not set, the application runs without CAPIO intercepting its system calls. If
-> `CAPIO_WORKFLOW_NAME` and `CAPIO_APP_NAME` are not set, they default to `CAPIO` and `default_app`, which will not
-> match the steps described in your CAPIO-CL configuration file.
+> [!IMPORTANT]
+> CAPIO 2.0 is not a drop-in replacement for 1.0: see [upgrading](docs/limitations.md).
 
-To shut down a server, send it `SIGTERM` or `SIGINT` (e.g. `killall capio_server`). The server releases its resources
-and exits.
+## Documentation
 
-## Server options
+- [Installation](docs/installation.md): requirements, dependencies and build options
+- [Using CAPIO](docs/usage.md): configuration, servers, applications and file system streaming
+- [Configuration](docs/configuration.md): server options, backends and environment variables
+- [Upgrading and known limitations](docs/limitations.md)
+- [Development](docs/development.md): tests, code style, CI and releases
 
-| Option                            | Description                                                                         |
-|-----------------------------------|-------------------------------------------------------------------------------------|
-| `-c, --config FILE`               | CAPIO-CL configuration file                                                         |
-| `--no-config`                     | Start without a configuration file, using default settings                          |
-| `-r, --resolve-prefix PREFIX`     | Prefix used to resolve relative paths in the configuration file                     |
-| `--mem-only`                      | Store all files in memory, regardless of the configuration file                     |
-| `-b, --backend NAME`              | Communication backend (see below)                                                   |
-| `--backend-options OPTS`          | Backend-specific options (see below)                                                |
-| `--discovery mcast\|fs`           | How servers find each other: multicast (default) or token files on a shared filesystem |
-| `--mcast-addr ADDR`               | Multicast discovery address (default `224.0.0.2`)                                   |
-| `--mcast-port PORT`               | Multicast discovery port (default `22334`)                                          |
-| `--token-directory DIR`           | Token directory for `fs` discovery (default `.capio_tokens/`)                       |
-| `--location-query-timeout MS`     | How long a file lookup waits for the other servers to answer (default 5000)         |
-| `--location-requery-interval MS`  | How often a server waiting for a file to be created asks again (default 500)        |
-| `--continue-on-error`             | Try to keep running after a fatal error. Only for debugging: behaviour is undefined |
-
-### Backends
-
-| Backend   | Description                                                      |
-|-----------|------------------------------------------------------------------|
-| `none`    | Default. No communication between servers                        |
-| `mtcl`    | Communication through MTCL                                       |
-| `mpi`     | Communication through MPI (only if built with MPI)               |
-| `mpisync` | Like `mpi`, but with blocking receives (only if built with MPI)  |
-
-Use `--backend-options` to configure the MTCL backend. Its format is `PROTO:PORT@POLL_INTERVAL_US`, for example:
-
-```bash
-capio_server --no-config --backend mtcl --backend-options TCP:7600@1000000
-```
-
-If omitted, MTCL defaults to `TCP:7600@1000000`. See the [MTCL repository](https://github.com/ParaGroup/MTCL) for
-supported protocols and their requirements.
-
-## Environment variables
-
-### Server and application
-
-| Variable                | Description                                                                |
-|-------------------------|----------------------------------------------------------------------------|
-| `CAPIO_DIR`             | CAPIO mount point, shared by servers and applications                      |
-| `CAPIO_CACHE_LINES`     | Number of cache lines between application and server (default: 10)         |
-| `CAPIO_CACHE_LINE_SIZE` | Size of a cache line, in bytes (default: 256KB)                            |
-| `CALF_LOG_DIR`          | Directory for log files (default: `./capio_logs`). Needs `CAPIO_LOG`        |
-| `CALF_LOG_PREFIX`       | Log file name prefix. Needs `CAPIO_LOG`                                     |
-
-### Server only
-
-| Variable                   | Description                                                              |
-|----------------------------|--------------------------------------------------------------------------|
-| `CAPIO_FILE_INIT_SIZE`     | Bytes preallocated for each new file (default: 4GB)                      |
-| `CAPIO_PREFETCH_DATA_SIZE` | If set, data transfers between servers are at least this many bytes      |
-
-### Application only
-
-| Variable              | Description                                                          |
-|-----------------------|----------------------------------------------------------------------|
-| `CAPIO_WORKFLOW_NAME` | Must match the `"name"` field of the configuration file             |
-| `CAPIO_APP_NAME`      | Must match the `"name"` of the step in the configuration `IO_Graph` |
-
-## Examples
-
-[High-Performance-IO/IO-pattern-benchmarks](https://github.com/High-Performance-IO/IO-pattern-benchmarks) contains
-producer, consumer and producer-consumer applications that exercise different file access patterns and workflow
-topologies, with a CAPIO-CL configuration and a script to run them on CAPIO.
-More documentation is available at [https://capio.hpc4ai.it/docs](https://capio.hpc4ai.it/docs).
-
-## Report bugs and get help
-
-- [Create an issue](https://github.com/High-Performance-IO/capio/issues/new)
-- [Official documentation](https://capio.hpc4ai.it/docs)
+More is available at [capio.hpc4ai.it/docs](https://capio.hpc4ai.it/docs). To report a bug or ask for help,
+[open an issue](https://github.com/High-Performance-IO/capio/issues/new).
 
 ## CAPIO team
 

@@ -13,29 +13,24 @@ endif ()
 #####################################
 # External projects
 #####################################
-FetchContent_Declare(
-        args
-        GIT_REPOSITORY https://github.com/Taywee/args.git
-        GIT_TAG 6.4.7
-)
-
-set(ARGS_BUILD_EXAMPLE OFF CACHE INTERNAL "")
-set(ARGS_BUILD_UNITTESTS OFF CACHE INTERNAL "")
-
-FetchContent_MakeAvailable(args capio_cl mtcl)
+capio_fetch_server_deps()
 
 
 #####################################
 # CAPIOCL dependency compatibility
 #####################################
 if (TARGET libcapio_cl)
-    target_compile_options(libcapio_cl PRIVATE $<$<NOT:$<CONFIG:Debug>>:-UCALF_LOG>)
+    get_target_property(_capio_cl_imported libcapio_cl IMPORTED)
+    if (NOT _capio_cl_imported)
+        target_compile_options(libcapio_cl PRIVATE $<$<NOT:$<CONFIG:Debug>>:-UCALF_LOG>)
+    endif ()
 endif ()
 
 #####################################
 # Target definition
 #####################################
 add_executable(${TARGET_NAME} ${TARGET_SOURCES})
+capio_enable_sanitizers(${TARGET_NAME})
 
 #####################################
 # Memory checks Options
@@ -62,9 +57,11 @@ target_sources(${TARGET_NAME} PRIVATE
 )
 target_include_directories(${TARGET_NAME} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
-        ${capio_cl_SOURCE_DIR}
 )
-target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${mtcl_SOURCE_DIR}/include)
+if (DEFINED capio_cl_SOURCE_DIR)
+    target_include_directories(${TARGET_NAME} PRIVATE ${capio_cl_SOURCE_DIR})
+endif ()
+target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${CAPIO_MTCL_INCLUDE_DIR})
 
 #####################################
 # set CALF logger component name
@@ -76,7 +73,7 @@ calf_set_default_log_dir(${TARGET_NAME} "./capio_logs")
 #####################################
 # Link libraries
 #####################################
-target_link_libraries(${TARGET_NAME} PRIVATE pthread rt stdc++fs libcapio_cl args)
+target_link_libraries(${TARGET_NAME} PRIVATE pthread rt stdc++fs ${CAPIO_CL_TARGET} ${CAPIO_YAML_CPP_TARGET})
 if (MPI_CXX_FOUND)
     target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_MPI)
     target_link_libraries(${TARGET_NAME} PRIVATE MPI::MPI_CXX)

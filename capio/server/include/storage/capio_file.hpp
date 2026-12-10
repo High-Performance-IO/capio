@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <shared_mutex>
 #include <string>
@@ -16,6 +17,7 @@
 #include "common/constants.hpp"
 #include "common/queue.hpp"
 #include "file_buffer.hpp"
+#include "utils/types.hpp"
 
 /**
  * @class CapioFile
@@ -38,10 +40,9 @@ class CapioFile {
     std::variant<HeapBuffer, MappedBuffer> _buffer;
     off64_t _requested_size = 0; ///< Init size to allocate on createBuffer()
 
-    // TODO: check if it is possible to move from int to unsigned int
-    std::atomic<int> _n_close            = 0; ///< Current count of close() operations
-    std::atomic<int> _n_opens            = 0; ///< Current count of open() operations
-    std::atomic<int> _n_files            = 0; ///< Count of dirent64 stored (if directory)
+    std::atomic<unsigned int> _n_close   = 0; ///< Current count of close() operations
+    std::atomic<unsigned int> _n_opens   = 0; ///< Current count of open() operations
+    std::atomic<unsigned int> _n_files   = 0; ///< Count of dirent64 stored (if directory)
     const unsigned int _n_files_expected = 0; ///< Target dirent64 count (if directory)
     const unsigned int _n_close_expected = 0; ///< Target close() operations for commitment
 
@@ -51,6 +52,8 @@ class CapioFile {
     const bool _permanent = false; ///< True if file persists after server exit
 
     std::atomic<bool> _first_write = true; ///< True if no data has been written yet
+
+    std::filesystem::path _path; ///< Path of the file in CAPIO_DIR, empty if it is not stored
 
     /// @brief Set of [start, end] pairs representing valid data regions
     std::set<std::pair<off64_t, off64_t>, compareSectors> _sectors;
@@ -85,7 +88,7 @@ class CapioFile {
      * @param n_close_expected Expected number of close calls.
      */
     CapioFile(bool directory, unsigned int n_files_expected, bool permanent, off64_t init_size,
-              int n_close_expected);
+              unsigned int n_close_expected);
 
     /**
      * @brief Standard constructor for files.
@@ -101,6 +104,69 @@ class CapioFile {
 
     /** @brief Destructor. Cleans up allocated buffers and file descriptors. */
     ~CapioFile();
+
+    /// @brief The path of the file, empty if it is not stored by a StorageManager
+    [[nodiscard]] const std::filesystem::path &path() const;
+
+    /// @brief Set the path, when the file is stored or renamed
+    void setPath(const std::filesystem::path &path);
+
+    /// @brief The server that is the home of the file, if it is not this one. Nothing if this
+    /// server is the home, or does not know it.
+    [[nodiscard]] std::optional<std::string> remoteHome() const;
+
+    /// @brief Send the home the data [@p offset, @p end) written here, if it is another server:
+    /// see CapioRemoteFile::forwardData()
+    void forwardData(off64_t offset, off64_t end) const;
+
+    /// @brief Ask the home to create the file, if it is another server
+    void create() const;
+
+    /// @brief Tell the home that a producer here closed the file, if it is another server
+    void close() const;
+
+    /// @brief Read @p count bytes for client @p tid from descriptor @p fd, and answer it. A
+    /// producer reads the copy it has, wherever the home is; otherwise a file held elsewhere is
+    /// served from the copy kept here if it holds the data, and the home is asked if not.
+    void read(int tid, int fd, off64_t count, bool is_prod);
+
+    /// @brief As read(), for the entries of a directory
+    void getdents(int tid, int fd, off64_t count, bool is_prod);
+
+    /// @brief Answer client @p tid with the size and kind of the file: from the copy kept here
+    /// if the file is committed or held here, and from the home otherwise
+    void stat(int tid);
+
+    /// @brief Copy from this file, the input of @p copy: as read()
+    void copyFileRange(const CSCopyFileRange_t &copy, bool is_prod);
+
+    /// @brief Unlink the file: here if this server is the home, otherwise on the home, whose answer
+    /// completes the request. @p tid is the client to answer, or -1 if another server asked. A
+    /// file still open is kept. The file must not be used afterwards.
+    void unlink(int tid);
+
+    /// @brief Rename the file, as unlink(). An empty @p newpath makes it leave CAPIO_DIR: its name
+    /// goes, the file stays for the descriptors open on it. A file already named @p newpath is
+    /// replaced.
+    void rename(int tid, const std::filesystem::path &newpath);
+
+    /// @brief The home answered the rename requested by client @p tid: @p result is 0 if it renamed
+    /// the file to @p newpath. The copy kept here follows it, with the files produced and the
+    /// descriptors open, and the client is answered.
+    void finishRename(int tid, long result, const std::filesystem::path &newpath);
+
+    /// @brief Drop the file because another one is renamed onto its name, wherever its home is.
+    /// A file still open here keeps its data, under a nameless key. The file must not be used
+    /// afterwards.
+    void dropAsReplaced();
+
+    /// @brief The close rule is met: commit the file. A file held here is also dumped; the home of
+    /// a file held elsewhere counts the closes itself.
+    void commitOnClose();
+
+    /// @brief The producer ended: commit the file. A file held here is also dumped; a file held
+    /// elsewhere is committed in CAPIO-CL, where the home watches for it.
+    void commitOnTermination();
 
     /** @return True if the file is committed and read-only. */
     [[nodiscard]] bool isCommitted() const;
@@ -152,7 +218,10 @@ class CapioFile {
     /** @brief Increments the internal open counter. */
     void open();
 
-    /** @brief Increments the _n_close counter, while decrementing the _n_open counter. */
+    /**
+     * @brief Increments the _n_close counter, while decrementing the _n_open counter. The open
+     * counter stops at 0: a descriptor inherited by a clone is closed without having been opened.
+     */
     void close();
 
     /**
@@ -214,16 +283,32 @@ class CapioFile {
     void registerFirstWrite();
 
     /**
+     * @brief Mark the first write, if it has not happened yet, in one step: among the threads that
+     * write a file at the same time, only one gets true.
+     * @return true if the caller made the first write
+     */
+    [[nodiscard]] bool claimFirstWrite();
+
+    /// @brief The first write of the file, made by client @p tid (-1 if another server's): the
+    /// caller that makes it decides the home of the file. If this server becomes the home it lists
+    /// the file in its directory, and otherwise it asks the home to create the file.
+    /// @return true if the caller made the first write
+    [[nodiscard]] bool claimCreation(int tid);
+
+    /**
      * @brief Increases the count of files contained in this directory.
      * @param count the number to increase the internal counter
      */
-    void incrementDirectoryFileCount(int count = 1);
+    void incrementDirectoryFileCount(unsigned int count = 1);
 
     /**
      * @brief Removes the entry called @p name from this directory's listing.
      * @return true if the directory listed it.
      */
     bool removeDirectoryEntry(const std::string &name);
+
+    /** @return true if this directory lists an entry called @p name. */
+    [[nodiscard]] bool hasDirectoryEntry(const std::string &name) const;
 
     /** @return Pointer to the raw memory buffer. */
     char *getBuffer() const;

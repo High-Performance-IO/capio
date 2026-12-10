@@ -7,8 +7,14 @@ cmake_minimum_required(VERSION 3.15)
 project(capio
         LANGUAGES CXX
         DESCRIPTION "Cross-Application Programmable I/O"
-        VERSION 1.0.0
+        VERSION 2.0.0
 )
+
+# Pre-release suffix of the version; empty for a release. CMake versions are only
+# numbers, so the suffix lives here. A suffix makes release.yml publish a pre-release on GitHub, and
+# no Docker image.
+set(CAPIO_VERSION_SUFFIX "-alpha.2")
+set(CAPIO_FULL_VERSION "${CMAKE_PROJECT_VERSION}${CAPIO_VERSION_SUFFIX}")
 
 # Set required C++ standard
 set(CMAKE_CXX_STANDARD 17)
@@ -34,6 +40,9 @@ set(CAPIO_MEMORY_CHECKS "full" CACHE STRING
         "Memory checks for CapioFile buffers: full (MemAvailable from /proc/meminfo), fast (free memory via sysconf), none")
 set_property(CACHE CAPIO_MEMORY_CHECKS PROPERTY STRINGS full fast none)
 
+set(CAPIO_SANITIZERS "" CACHE STRING
+        "Sanitizers for the server and the unit tests, as -fsanitize takes them (e.g. address,undefined). The client libraries are left out: they are preloaded, and a sanitizer runtime must be loaded first")
+
 #####################################
 # CMake module imports
 #####################################
@@ -54,7 +63,7 @@ find_package(Threads REQUIRED)
 #####################################
 # Definitions
 #####################################
-add_compile_definitions(CAPIO_VERSION="${CMAKE_PROJECT_VERSION}")
+add_compile_definitions(CAPIO_VERSION="${CAPIO_FULL_VERSION}")
 
 set(CAPIO_LOG_ENABLED FALSE)
 IF (CAPIO_LOG AND CMAKE_BUILD_TYPE STREQUAL "Debug")
@@ -70,6 +79,19 @@ ELSEIF (CAPIO_LOG)
     message(WARNING "CAPIO logger is only available in Debug builds; logging is disabled")
 ENDIF ()
 
+# capio_enable_sanitizers(target): build and link target with CAPIO_SANITIZERS, if any. Any error
+# they find ends the program, so that a test that finds one fails.
+function(capio_enable_sanitizers target)
+    IF (CAPIO_SANITIZERS)
+        target_compile_options(${target} PRIVATE
+                -fsanitize=${CAPIO_SANITIZERS} -fno-sanitize-recover=all -fno-omit-frame-pointer)
+        target_link_options(${target} PRIVATE -fsanitize=${CAPIO_SANITIZERS})
+    ENDIF ()
+endfunction()
+IF (CAPIO_SANITIZERS)
+    message(STATUS "Sanitizers for the server and the unit tests: ${CAPIO_SANITIZERS}")
+ENDIF ()
+
 #####################################
 # Include files and directories
 #####################################
@@ -82,18 +104,21 @@ ENDIF ()
 
 
 #####################################
-# Global required dependencies
+# External dependency versions
 #####################################
-FetchContent_Declare(
-        capio_cl
-        GIT_REPOSITORY https://github.com/High-Performance-IO/CAPIO-CL.git
-        GIT_TAG v2.0.3
-)
-
+# Every FetchContent dependency is declared here, so that repositories and tags are updated in one
+# place. A declaration downloads nothing: only FetchContent_MakeAvailable does, and it is called
+# only for the dependencies that are not found pre-installed.
 FetchContent_Declare(
         calf
         GIT_REPOSITORY https://github.com/High-Performance-IO/calf.git
-        GIT_TAG v0.3.1
+        GIT_TAG v0.3.2
+)
+
+FetchContent_Declare(
+        capio_cl
+        GIT_REPOSITORY https://github.com/High-Performance-IO/CAPIO-CL.git
+        GIT_TAG v2.2.0
 )
 
 FetchContent_Declare(
@@ -102,7 +127,87 @@ FetchContent_Declare(
         GIT_TAG 2d534f7c1d594717e7081d88f1ac90c8b30758b1
 )
 
-FetchContent_MakeAvailable(calf)
+FetchContent_Declare(
+        yaml-cpp
+        GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
+        GIT_TAG yaml-cpp-0.9.0
+)
+set(YAML_CPP_BUILD_TESTS OFF CACHE INTERNAL "")
+set(YAML_CPP_BUILD_TOOLS OFF CACHE INTERNAL "")
+set(YAML_CPP_BUILD_CONTRIB OFF CACHE INTERNAL "")
+set(YAML_CPP_INSTALL OFF CACHE INTERNAL "")
+
+FetchContent_Declare(
+        googletest
+        GIT_REPOSITORY https://github.com/google/googletest.git
+        GIT_TAG v1.14.0
+)
+
+#####################################
+# Global required dependencies
+#####################################
+set(CAPIO_USE_EXTERNAL_CALF FALSE)
+find_package(CALF CONFIG QUIET)
+if (CALF_FOUND AND COMMAND calf_enable_log)
+    set(CAPIO_USE_EXTERNAL_CALF TRUE)
+    message(STATUS "Using pre-installed CALF")
+else ()
+    FetchContent_MakeAvailable(calf)
+endif ()
+
+set(CAPIO_USE_EXTERNAL_CAPIOCL FALSE)
+set(CAPIO_CL_TARGET libcapio_cl)
+find_package(CAPIO-CL CONFIG QUIET)
+if (TARGET CAPIO-CL::libcapio_cl)
+    set(CAPIO_USE_EXTERNAL_CAPIOCL TRUE)
+    set(CAPIO_CL_TARGET CAPIO-CL::libcapio_cl)
+elseif (TARGET libcapio_cl)
+    set(CAPIO_USE_EXTERNAL_CAPIOCL TRUE)
+    set(CAPIO_CL_TARGET libcapio_cl)
+endif ()
+if (CAPIO_USE_EXTERNAL_CAPIOCL)
+    message(STATUS "Using pre-installed CAPIO-CL (${CAPIO_CL_TARGET})")
+endif ()
+
+set(CAPIO_USE_EXTERNAL_MTCL FALSE)
+find_path(MTCL_INCLUDE_DIR NAMES mtcl.hpp PATH_SUFFIXES include)
+if (MTCL_INCLUDE_DIR)
+    set(CAPIO_USE_EXTERNAL_MTCL TRUE)
+    set(CAPIO_MTCL_INCLUDE_DIR "${MTCL_INCLUDE_DIR}")
+    message(STATUS "Using pre-installed MTCL (${CAPIO_MTCL_INCLUDE_DIR})")
+endif ()
+
+set(CAPIO_USE_EXTERNAL_YAML_CPP FALSE)
+set(CAPIO_YAML_CPP_TARGET yaml-cpp::yaml-cpp)
+find_package(yaml-cpp QUIET)
+if (TARGET yaml-cpp::yaml-cpp)
+    set(CAPIO_USE_EXTERNAL_YAML_CPP TRUE)
+elseif (TARGET yaml-cpp)
+    set(CAPIO_USE_EXTERNAL_YAML_CPP TRUE)
+    set(CAPIO_YAML_CPP_TARGET yaml-cpp)
+endif ()
+if (CAPIO_USE_EXTERNAL_YAML_CPP)
+    message(STATUS "Using pre-installed yaml-cpp (${CAPIO_YAML_CPP_TARGET})")
+endif ()
+
+macro(capio_fetch_server_deps)
+    set(_capio_server_fetch_deps)
+    if (NOT CAPIO_USE_EXTERNAL_YAML_CPP)
+        list(APPEND _capio_server_fetch_deps yaml-cpp)
+    endif ()
+    if (NOT CAPIO_USE_EXTERNAL_CAPIOCL)
+        list(APPEND _capio_server_fetch_deps capio_cl)
+    endif ()
+    if (NOT CAPIO_USE_EXTERNAL_MTCL)
+        list(APPEND _capio_server_fetch_deps mtcl)
+    endif ()
+    if (_capio_server_fetch_deps)
+        FetchContent_MakeAvailable(${_capio_server_fetch_deps})
+    endif ()
+    if (NOT CAPIO_USE_EXTERNAL_MTCL AND DEFINED mtcl_SOURCE_DIR)
+        set(CAPIO_MTCL_INCLUDE_DIR "${mtcl_SOURCE_DIR}/include")
+    endif ()
+endmacro()
 #####################################
 # Targets
 #####################################
