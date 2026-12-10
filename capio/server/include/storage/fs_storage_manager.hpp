@@ -165,7 +165,7 @@ class FsStorageManager {
      * on_n_files directory in no_update mode before the commit: it is sent up to @p count bytes of
      * entries from @p offset, as linux_dirent64 records, as they appear. A consumer in update mode
      * is let list once the directory is committed. Waits run on a thread of their own, which reads
-     * the directory again every 100 ms: the request thread never waits for a directory.
+     * the directory again after a PollBackoff: the request thread never waits for a directory.
      */
     void list(pid_t tid, pid_t pid, int fd, off64_t offset, off64_t count);
 
