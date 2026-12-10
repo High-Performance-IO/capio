@@ -62,7 +62,7 @@ class ReadCache {
         return nullptr;
     }
 
-    inline void _drop(Line &line) {
+    void _drop(Line &line) const {
         if (fd_table->contains(line.fd)) {
             seek_request(line.fd, fd_table->offset(line.fd), _tid);
         }
@@ -70,7 +70,7 @@ class ReadCache {
     }
 
     /// @brief A free line. If there is none, the oldest one is dropped: its slot is reused first.
-    inline Line &_freeLine() {
+    Line &_freeLine() {
         Line *oldest = &_lines.front();
         for (auto &line : _lines) {
             if (line.fd == -1) {
@@ -85,7 +85,7 @@ class ReadCache {
     }
 
     /// @brief Copy @p count bytes of @p line to @p buffer, and free the line once it is all read
-    static inline void _read(Line &line, void *buffer, const off64_t count) {
+    static void _read(Line &line, void *buffer, const off64_t count) {
         START_LOG(capio_tid(), "call(count=%ld)", count);
 
         memcpy(buffer, line.data + line.offset, count);
@@ -102,7 +102,7 @@ class ReadCache {
 
     /// @brief Drop the line of @p fd, and those of its copies (dup), which share its offset. With
     /// no @p fd, drop every line.
-    inline void flush(const int fd = -1) {
+    void flush(const int fd = -1) {
         START_LOG(capio_tid(), "call(fd=%d)", fd);
 
         for (auto &line : _lines) {
@@ -115,7 +115,7 @@ class ReadCache {
     }
 
     /// @brief Drop the lines of every descriptor of the file of @p fd, which a write makes stale
-    inline void flushFileOf(const int fd) {
+    void flushFileOf(const int fd) {
         START_LOG(capio_tid(), "call(fd=%d)", fd);
 
         std::optional<std::string> path; // looked up only if another descriptor has a line
