@@ -100,22 +100,9 @@ class ReadCache {
         : _tid(tid), _slots(lines), _max_line_size(line_size),
           _queue(SHM_SPSC_PREFIX_READ + std::to_string(tid), lines, line_size, workflow_name) {}
 
-    /// @brief Drop the line of @p fd, and those of its copies (dup), which share its offset. With
-    /// no @p fd, drop every line.
+    /// @brief Drop the lines of the file of @p fd, whichever descriptor read them: a write makes
+    /// them stale. With no @p fd, drop every line.
     void flush(const int fd = -1) {
-        START_LOG(capio_tid(), "call(fd=%d)", fd);
-
-        for (auto &line : _lines) {
-            if (line.fd != -1 &&
-                (fd == -1 || line.fd == fd ||
-                 (fd_table->contains(line.fd) && fd_table->sharesOffset(fd, line.fd)))) {
-                _drop(line);
-            }
-        }
-    }
-
-    /// @brief Drop the lines of every descriptor of the file of @p fd, which a write makes stale
-    void flushFileOf(const int fd) {
         START_LOG(capio_tid(), "call(fd=%d)", fd);
 
         std::optional<std::string> path; // looked up only if another descriptor has a line
@@ -123,7 +110,7 @@ class ReadCache {
             if (line.fd == -1) {
                 continue;
             }
-            if (line.fd != fd) {
+            if (fd != -1 && line.fd != fd) {
                 if (!path) {
                     path = fd_table->path(fd);
                 }

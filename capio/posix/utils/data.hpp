@@ -48,7 +48,7 @@ inline off64_t capio_cached_read(const int fd, void *buffer, const off64_t count
  * @param count
  */
 inline void capio_cached_write(const int fd, const void *buffer, const off64_t count) {
-    read_cache->flushFileOf(fd);
+    read_cache->flush(fd);
     write_cache->write(fd, buffer, count);
 }
 
