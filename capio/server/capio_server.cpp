@@ -73,6 +73,7 @@ int main(int argc, char **argv) {
     }
 
     RuntimeConfiguration::initialize(argc, argv);
+    thread_manager().setMaxPollInterval(RuntimeConfiguration::get().getMaxPollInterval());
 
     START_LOG(gettid(), "call()");
     capio_cl_engine = RuntimeConfiguration::get().createCapioClEngine();

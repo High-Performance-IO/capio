@@ -32,6 +32,8 @@ warning.
 - `capio.discovery.config.fs.token_directory`: Token directory for `fs` discovery (default `.capio_tokens/`).
 - `capio.location.query_timeout_ms`: How long a file lookup waits for the other servers to answer (default 5000).
 - `capio.location.requery_interval_ms`: How often a server waiting for a file to be created asks again (default 500).
+- `capio.polling.max_interval_ms`: Longest pause between two checks of a server waiting for a file, its data or its
+  commit (default 100). The pause starts at 1 ms and doubles up to this.
 - `capio.cache.lines`, `.line_size`: Cache lines shared with each application, and their size (`CAPIO_CACHE_LINES`,
   `CAPIO_CACHE_LINE_SIZE`).
 - `capio.storage.file_initial_size`, `.prefetch_data_size`: `CAPIO_FILE_INIT_SIZE`, `CAPIO_PREFETCH_DATA_SIZE`.

@@ -11,7 +11,6 @@
 #include "remote/requests.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
-#include "utils/poll_backoff.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 
@@ -201,7 +200,7 @@ inline void watch_commit(const std::filesystem::path &path) {
                                      // CAPIO-CL tells nothing when a file is committed: it is
                                      // asked, until the file is committed, removed, or the server
                                      // stops
-                                     PollBackoff backoff;
+                                     auto backoff = thread_manager().pollBackoff();
                                      while (!thread_manager().stopped()) {
                                          const auto c_file = storage_manager->tryGet(path);
                                          if (!c_file) {

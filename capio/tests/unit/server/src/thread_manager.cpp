@@ -149,3 +149,13 @@ TEST(ThreadManagerTest, AWaiterIsNamedAfterItsRequest) {
     EXPECT_EQ(thread_name("read", "/a/b", std::string("node1"), "its data"),
               "read of /a/b for node1: its data");
 }
+
+TEST(PollBackoffTest, ThePauseDoublesUpToTheMaximum) {
+    ThreadManager manager;
+    manager.setMaxPollInterval(std::chrono::milliseconds(5));
+    auto backoff = manager.pollBackoff();
+    for (const int expected : {1, 2, 4, 5, 5}) {
+        EXPECT_EQ(backoff.delay(), std::chrono::milliseconds(expected));
+        backoff.wait();
+    }
+}

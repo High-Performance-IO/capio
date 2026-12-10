@@ -20,7 +20,6 @@
 #include "common/path.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/poll_backoff.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
@@ -385,7 +384,7 @@ void FsStorageManager::list(const pid_t tid, const pid_t pid, const int fd, cons
 void FsStorageManager::serveListing(const pid_t tid, const std::pair<pid_t, int> key,
                                     const std::string &path, const off64_t offset,
                                     const off64_t count, const bool as_it_grows) {
-    PollBackoff backoff;
+    auto backoff = thread_manager().pollBackoff();
     for (bool first_pass = true;; first_pass = false) {
         if (!first_pass) {
             backoff.wait();
@@ -436,7 +435,7 @@ bool FsStorageManager::nextEntries(const std::pair<pid_t, int> key, const std::s
 
 void FsStorageManager::waitForCreation(const std::filesystem::path &path) const {
     std::error_code error;
-    PollBackoff backoff;
+    auto backoff = thread_manager().pollBackoff();
     while (!std::filesystem::exists(fs_root().real(path), error)) {
         backoff.wait();
     }
@@ -457,7 +456,7 @@ std::optional<off64_t> FsStorageManager::readable(const std::filesystem::path &p
 
 off64_t FsStorageManager::waitForData(const std::filesystem::path &path,
                                       const off64_t end_of_read) const {
-    PollBackoff backoff;
+    auto backoff = thread_manager().pollBackoff();
     for (;;) {
         if (const auto size = readable(path, end_of_read)) {
             return *size;
@@ -471,7 +470,7 @@ off64_t FsStorageManager::waitForData(const std::filesystem::path &path,
 
 off64_t FsStorageManager::waitForConsent(const std::filesystem::path &path) const {
     const auto &engine = CapioCLEngine::get();
-    PollBackoff backoff;
+    auto backoff       = thread_manager().pollBackoff();
     for (;;) {
         if (std::error_code error; std::filesystem::exists(fs_root().real(path), error)) {
             // Directories are never committed, except those with an on_n_files rule
