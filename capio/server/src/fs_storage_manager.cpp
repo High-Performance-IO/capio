@@ -384,9 +384,10 @@ void FsStorageManager::list(const pid_t tid, const pid_t pid, const int fd, cons
 void FsStorageManager::serveListing(const pid_t tid, const std::pair<pid_t, int> key,
                                     const std::string &path, const off64_t offset,
                                     const off64_t count, const bool as_it_grows) {
+    auto backoff = thread_manager().pollBackoff();
     for (bool first_pass = true;; first_pass = false) {
         if (!first_pass) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            backoff.wait();
         }
         const bool committed = is_directory_committed(path);
         // A committed directory no longer changes: the kernel lists it, unless the server is half
@@ -434,8 +435,9 @@ bool FsStorageManager::nextEntries(const std::pair<pid_t, int> key, const std::s
 
 void FsStorageManager::waitForCreation(const std::filesystem::path &path) const {
     std::error_code error;
+    auto backoff = thread_manager().pollBackoff();
     while (!std::filesystem::exists(fs_root().real(path), error)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        backoff.wait();
     }
 }
 
@@ -454,6 +456,7 @@ std::optional<off64_t> FsStorageManager::readable(const std::filesystem::path &p
 
 off64_t FsStorageManager::waitForData(const std::filesystem::path &path,
                                       const off64_t end_of_read) const {
+    auto backoff = thread_manager().pollBackoff();
     for (;;) {
         if (const auto size = readable(path, end_of_read)) {
             return *size;
@@ -461,12 +464,13 @@ off64_t FsStorageManager::waitForData(const std::filesystem::path &path,
         if (CapioCLEngine::get().isCommitted(path)) {
             return -1;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        backoff.wait();
     }
 }
 
 off64_t FsStorageManager::waitForConsent(const std::filesystem::path &path) const {
     const auto &engine = CapioCLEngine::get();
+    auto backoff       = thread_manager().pollBackoff();
     for (;;) {
         if (std::error_code error; std::filesystem::exists(fs_root().real(path), error)) {
             // Directories are never committed, except those with an on_n_files rule
@@ -480,6 +484,6 @@ off64_t FsStorageManager::waitForConsent(const std::filesystem::path &path) cons
                 return 1;
             }
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        backoff.wait();
     }
 }

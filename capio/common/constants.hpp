@@ -23,6 +23,7 @@ constexpr int CAPIO_MTCL_DEFAULT_POLL_INTERVAL      = 1000000;
 // CAPIO file location service constants, in milliseconds
 constexpr long CAPIO_LOCATION_QUERY_TIMEOUT_DEFAULT_MS    = 5000;
 constexpr long CAPIO_LOCATION_REQUERY_INTERVAL_DEFAULT_MS = 500;
+constexpr long CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS         = 100;
 
 // CAPIO available discovery service
 constexpr char CAPIO_MCAST_PROTO_FLAG[]           = "mcast";
@@ -185,6 +186,10 @@ constexpr char CAPIO_SERVER_CONFIG_LOCATION_QUERY_TIMEOUT_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_LOCATION_REQUERY_INTERVAL_HELP[] =
     "How often, in milliseconds, a server that waits for a file to be created asks the other "
     "servers again.";
+constexpr char CAPIO_SERVER_CONFIG_POLL_MAX_INTERVAL_HELP[] =
+    "Longest pause, in milliseconds, between two checks of a server that waits for a file, its "
+    "data or its commit. The pause starts at 1 ms and doubles up to this. A higher value loads "
+    "a shared file system less, and ends long waits later.";
 constexpr char CAPIO_SERVER_CONFIG_CL_CONFIG_PATH_HELP[] =
     "CAPIO-CL JSON file that describes the workflow. Leave empty to run without a workflow "
     "description. File names inside it are paths of the virtual file system: 'd/f' and '/d/f' "
@@ -243,6 +248,7 @@ constexpr char CAPIO_SERVER_CONFIG_TITLE_CACHE[]     = "Cache shared with the ap
 constexpr char CAPIO_SERVER_CONFIG_TITLE_DISCOVERY[] = "Finding the other servers";
 constexpr char CAPIO_SERVER_CONFIG_TITLE_BACKEND[]   = "Talking to the other servers";
 constexpr char CAPIO_SERVER_CONFIG_TITLE_LOCATION[]  = "Locating files across servers";
+constexpr char CAPIO_SERVER_CONFIG_TITLE_POLLING[]   = "Waiting for files";
 constexpr char CAPIO_SERVER_CONFIG_TITLE_DEBUG[]     = "Debugging";
 constexpr char CAPIO_SERVER_CONFIG_TITLE_CAPIOCL[]   = "CAPIO-CL";
 

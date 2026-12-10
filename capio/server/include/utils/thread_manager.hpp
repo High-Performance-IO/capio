@@ -1,6 +1,8 @@
 #ifndef CAPIO_SERVER_UTILS_THREAD_MANAGER_HPP
 #define CAPIO_SERVER_UTILS_THREAD_MANAGER_HPP
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -16,6 +18,8 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include "common/constants.hpp"
 
 /**
  * @brief Masks the termination signals (SIGTERM, SIGINT, SIGQUIT, SIGPIPE) in the calling thread
@@ -96,6 +100,28 @@ class ThreadManager {
         std::chrono::steady_clock::time_point since;
     };
 
+    /**
+     * @brief The pause between two checks of a condition that nothing notifies, such as a file on
+     * the file system or a CAPIO-CL commit. It starts short, so that a short wait ends soon after
+     * its condition holds, and doubles up to a maximum, so that a long wait costs little. A waiter
+     * gets one from pollBackoff().
+     */
+    class PollBackoff {
+        std::chrono::milliseconds _delay{1};
+        const std::chrono::milliseconds _max;
+
+      public:
+        explicit PollBackoff(const std::chrono::milliseconds max) : _max(max) {}
+
+        /// @brief How long the next call to wait() sleeps
+        [[nodiscard]] std::chrono::milliseconds delay() const { return std::min(_delay, _max); }
+
+        void wait() {
+            std::this_thread::sleep_for(delay());
+            _delay = std::min(delay() * 2, _max);
+        }
+    };
+
     ThreadManager()                                 = default;
     ThreadManager(const ThreadManager &)            = delete;
     ThreadManager &operator=(const ThreadManager &) = delete;
@@ -128,6 +154,12 @@ class ThreadManager {
                      std::forward<Args>(args)...);
     }
 
+    /// @brief The pauses of one wait, up to the maximum set with setMaxPollInterval()
+    [[nodiscard]] PollBackoff pollBackoff() const { return PollBackoff(_max_poll_interval.load()); }
+
+    /// @brief Set the longest pause of the PollBackoffs made from now on
+    void setMaxPollInterval(const std::chrono::milliseconds max) { _max_poll_interval = max; }
+
     /**
      * @brief For the shutdown: start no more threads, wait at most @p timeout for the tasks
      * running, then log every thread still running. The waiters are not waited for. Called from a
@@ -149,6 +181,8 @@ class ThreadManager {
     std::uint64_t _next_id = 1;
     int _tasks             = 0;
     bool _stopped          = false;
+    std::atomic<std::chrono::milliseconds> _max_poll_interval{
+        std::chrono::milliseconds(CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS)};
 
     /// @brief Whether the calling thread is a task of a manager: stop() does not wait for itself
     static inline thread_local bool _in_task = false;

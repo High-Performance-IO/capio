@@ -120,6 +120,12 @@ const std::vector<Option> &options() {
          nullptr,
          {},
          1},
+        {"capio.polling.max_interval_ms",
+         static_cast<long long>(CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS),
+         CAPIO_SERVER_CONFIG_POLL_MAX_INTERVAL_HELP,
+         nullptr,
+         {},
+         1},
         {"capio.continue_on_error", false, CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP},
 
         // CAPIO-CL. These keys are forwarded to CAPIO-CL only when set; the others take the CAPIO
@@ -557,6 +563,10 @@ std::chrono::milliseconds RuntimeConfiguration::getLocationRequeryInterval() con
     return std::chrono::milliseconds(value<long long>("capio.location.requery_interval_ms"));
 }
 
+std::chrono::milliseconds RuntimeConfiguration::getMaxPollInterval() const {
+    return std::chrono::milliseconds(value<long long>("capio.polling.max_interval_ms"));
+}
+
 bool RuntimeConfiguration::hasConfig() const {
     const auto dynamic = capioClValue("capiocl.dynamic_api.enabled");
     const auto path    = capioClValue("capiocl.config_path");
@@ -635,6 +645,7 @@ void RuntimeConfiguration::writeTemplate(std::ostream &output) {
         {"capio.discovery.selected", CAPIO_SERVER_CONFIG_TITLE_DISCOVERY},
         {"capio.backend.selected", CAPIO_SERVER_CONFIG_TITLE_BACKEND},
         {"capio.location.query_timeout_ms", CAPIO_SERVER_CONFIG_TITLE_LOCATION},
+        {"capio.polling.max_interval_ms", CAPIO_SERVER_CONFIG_TITLE_POLLING},
         {"capio.continue_on_error", CAPIO_SERVER_CONFIG_TITLE_DEBUG},
         {"capiocl.config_path", CAPIO_SERVER_CONFIG_TITLE_CAPIOCL}};
 
