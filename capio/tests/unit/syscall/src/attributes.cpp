@@ -78,3 +78,34 @@ TEST(AttributesTest, ChownKeepsTheOwner) {
     }
     EXPECT_EQ(unlink("attributes_chown"), 0);
 }
+
+TEST(AttributesTest, StatReportsWhenAFileWasCreatedAndModified) {
+    // The file system stamps files with a clock that may lag by a few milliseconds
+    const time_t before = time(nullptr) - 1;
+    write_file("attributes_times", "data");
+    struct stat created{};
+    ASSERT_EQ(stat("attributes_times", &created), 0);
+    EXPECT_GE(created.st_mtime, before);
+    EXPECT_LE(created.st_mtime, time(nullptr) + 1);
+    EXPECT_GE(created.st_ctime, before);
+
+    usleep(50000);
+    const int fd = open("attributes_times", O_WRONLY | O_APPEND);
+    ASSERT_NE(fd, -1);
+    EXPECT_EQ(write(fd, "more", 4), 4);
+    EXPECT_EQ(close(fd), 0);
+    struct stat modified{};
+    ASSERT_EQ(stat("attributes_times", &modified), 0);
+    EXPECT_TRUE(modified.st_mtim.tv_sec > created.st_mtim.tv_sec ||
+                (modified.st_mtim.tv_sec == created.st_mtim.tv_sec &&
+                 modified.st_mtim.tv_nsec > created.st_mtim.tv_nsec));
+
+    struct statx extended{};
+    ASSERT_EQ(statx(AT_FDCWD, "attributes_times", 0, STATX_BASIC_STATS | STATX_BTIME, &extended),
+              0);
+    if (extended.stx_mask & STATX_BTIME) {
+        EXPECT_GE(extended.stx_btime.tv_sec, before);
+        EXPECT_LE(extended.stx_btime.tv_sec, created.st_mtime + 1);
+    }
+    EXPECT_EQ(unlink("attributes_times"), 0);
+}

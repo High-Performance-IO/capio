@@ -33,12 +33,23 @@ inline std::string server_request(const int code, const std::filesystem::path &p
     return text;
 }
 
-/// @brief "<tid> <size> <mode> <uid> <gid> <path>"
+/// @brief A time as one number, as messages between servers carry it
+inline long long to_nanoseconds(const timespec &time) {
+    return time.tv_sec * 1000000000LL + time.tv_nsec;
+}
+
+inline timespec from_nanoseconds(const long long time) {
+    return {time / 1000000000LL, time % 1000000000LL};
+}
+
+/// @brief "<tid> <size> <mode> <uid> <gid> <access time> <modification time> <change time> <path>",
+/// the times in nanoseconds
 inline void serve_remote_stat_request(const std::filesystem::path &path, int source_tid,
                                       const struct stat &statbuf, const std::string &dest) {
-    const std::string message =
-        server_request(CAPIO_SERVER_REQUEST_STAT_REPLY, path, source_tid, statbuf.st_size,
-                       statbuf.st_mode, statbuf.st_uid, statbuf.st_gid);
+    const std::string message = server_request(
+        CAPIO_SERVER_REQUEST_STAT_REPLY, path, source_tid, statbuf.st_size, statbuf.st_mode,
+        statbuf.st_uid, statbuf.st_gid, to_nanoseconds(statbuf.st_atim),
+        to_nanoseconds(statbuf.st_mtim), to_nanoseconds(statbuf.st_ctim));
     backend->send_request(message.c_str(), static_cast<int>(message.size()), dest);
 }
 

@@ -11,7 +11,9 @@ inline void fill_statxbuf(struct statx *statxbuf, const struct stat &file, ino_t
     START_LOG(capio_tid(), "call(filesize=%ld, mode=%o, inode=%d, mask=%d)", file_size,
               file.st_mode, inode, mask);
 
-    statx_timestamp time{1, 1};
+    const auto time = [](const timespec &from) {
+        return statx_timestamp{from.tv_sec, static_cast<__u32>(from.tv_nsec), 0};
+    };
     statxbuf->stx_mode            = file.st_mode;
     statxbuf->stx_mask            = STATX_BASIC_STATS | STATX_BTIME;
     statxbuf->stx_attributes_mask = 0;
@@ -22,10 +24,10 @@ inline void fill_statxbuf(struct statx *statxbuf, const struct stat &file, ino_t
     statxbuf->stx_ino             = inode;
     statxbuf->stx_size            = file_size;
     statxbuf->stx_blocks          = (file_size < 4096) ? 8 : get_nblocks(file_size);
-    statxbuf->stx_atime           = time;
-    statxbuf->stx_btime           = time;
-    statxbuf->stx_ctime           = time;
-    statxbuf->stx_mtime           = time;
+    statxbuf->stx_atime           = time(file.st_atim);
+    statxbuf->stx_btime           = time(file.st_atim); // the server never updates the access time
+    statxbuf->stx_ctime           = time(file.st_ctim);
+    statxbuf->stx_mtime           = time(file.st_mtim);
 }
 
 inline CPResult_t capio_statx(int dirfd, const std::string_view &pathname, int flags, int mask,

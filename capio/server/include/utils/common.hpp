@@ -140,6 +140,7 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
     c_file.insertSector(offset, end_of_write);
     // A producer on another server than the home sends the home what it writes
     (void) c_file.claimCreation(tid);
+    c_file.markModified();
     c_file.forwardData(offset, end_of_write);
 }
 

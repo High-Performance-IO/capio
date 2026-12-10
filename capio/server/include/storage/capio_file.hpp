@@ -63,12 +63,13 @@ class CapioFile {
 
     std::atomic<off64_t> _real_file_size = 0; ///< Total logical size of the file
 
-    /// Kind, permissions and owner. getStat() fills in the size
+    /// Kind, permissions, owner and times. getStat() fills in the size. The access time is never
+    /// updated, so it is also when the file was created.
     struct stat _stat = _newStat(_directory);
     mutable std::mutex _mutex_stat; ///< Mutex to access _stat
 
     /// @brief The _stat of a file nobody has changed: rw-r--r--, or rwxr-xr-x for a directory,
-    /// owned by the user of the server
+    /// owned by the user of the server, created now
     static struct stat _newStat(bool directory);
 
     /// @brief List of {Thread ID, FD} pairs associated with this file
@@ -154,8 +155,14 @@ class CapioFile {
     /// @brief As setAttributes(), here only
     void storeAttributes(mode_t mode, uid_t uid, gid_t gid);
 
-    /// @return The size, kind, permissions and owner of the file: the other fields are zero
+    /// @return The size, kind, permissions, owner and times of the file: the other fields are zero
     [[nodiscard]] struct stat getStat() const;
+
+    /// @brief Replace what getStat() returns, but the size, with what the home of the file says
+    void storeStat(const struct stat &statbuf);
+
+    /// @brief The data of the file, or the entries of the directory, changed now
+    void markModified();
 
     /// @brief Copy from this file, the input of @p copy: as read()
     void copyFileRange(const CSCopyFileRange_t &copy, bool is_prod);

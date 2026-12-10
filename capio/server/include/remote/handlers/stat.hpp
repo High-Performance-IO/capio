@@ -64,7 +64,7 @@ inline void handle_remote_stat_reply(const std::filesystem::path &path, int sour
 
     // The copy kept here may answer the next stat
     if (const auto c_file = storage_manager->tryGet(path)) {
-        c_file->get().storeAttributes(statbuf.st_mode, statbuf.st_uid, statbuf.st_gid);
+        c_file->get().storeStat(statbuf);
     }
     client_manager->replyToClient(source_tid, statbuf);
 }
@@ -78,13 +78,14 @@ inline void remote_stat_handler(const RemoteRequest &request) {
     handle_remote_stat(tid, request.get_content() + path_start, request.get_source());
 }
 
-/// "<tid> <size> <mode> <uid> <gid> <path>"
+/// "<tid> <size> <mode> <uid> <gid> <access time> <modification time> <change time> <path>"
 inline void remote_stat_reply_handler(const RemoteRequest &request) {
     off64_t size;
     unsigned int mode, uid, gid;
+    long long atime, mtime, ctime;
     int source_tid, path_start = 0;
-    if (sscanf(request.get_content(), "%d %ld %u %u %u %n", &source_tid, &size, &mode, &uid, &gid,
-               &path_start) < 5 ||
+    if (sscanf(request.get_content(), "%d %ld %u %u %u %lld %lld %lld %n", &source_tid, &size,
+               &mode, &uid, &gid, &atime, &mtime, &ctime, &path_start) < 8 ||
         path_start == 0) {
         return;
     }
@@ -93,6 +94,9 @@ inline void remote_stat_reply_handler(const RemoteRequest &request) {
     statbuf.st_mode = mode;
     statbuf.st_uid  = uid;
     statbuf.st_gid  = gid;
+    statbuf.st_atim = from_nanoseconds(atime);
+    statbuf.st_mtim = from_nanoseconds(mtime);
+    statbuf.st_ctim = from_nanoseconds(ctime);
     handle_remote_stat_reply(request.get_content() + path_start, source_tid, statbuf);
 }
 

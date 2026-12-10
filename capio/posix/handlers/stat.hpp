@@ -20,8 +20,7 @@ inline void fill_statbuf(struct stat *statbuf, const struct stat &file, ino_t in
     START_LOG(capio_tid(), "call(statbuf=0x%08x, file_size=%ld, mode=%o, inode=%ul)", statbuf,
               file.st_size, file.st_mode, inode);
 
-    timespec time{1, 1};
-    *statbuf = file; // size, kind, permissions and owner
+    *statbuf = file; // size, kind, permissions, owner and times
     if (S_ISDIR(file.st_mode)) {
         statbuf->st_size = 4096;
     }
@@ -31,9 +30,6 @@ inline void fill_statbuf(struct stat *statbuf, const struct stat &file, ino_t in
     statbuf->st_rdev    = 0;
     statbuf->st_blksize = 4096;
     statbuf->st_blocks  = (statbuf->st_size < 4096) ? 8 : get_nblocks(statbuf->st_size);
-    statbuf->st_atim    = time;
-    statbuf->st_mtim    = time;
-    statbuf->st_ctim    = time;
 }
 
 inline CPResult_t capio_fstat(int fd, struct stat *statbuf, long tid) {
