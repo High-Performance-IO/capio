@@ -33,14 +33,13 @@ CPResult_t fchmod_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
 }
 
 CPResult_t chmod_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    return capio_metadata_access(AT_FDCWD, reinterpret_cast<const char *>(arg0), 0,
-                                 capio_tid());
+    return capio_metadata_access(AT_FDCWD, reinterpret_cast<const char *>(arg0), 0, capio_tid());
 }
 
 CPResult_t fchmodat_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     // The kernel's fchmodat has no flags argument: fchmodat2 added it.
-    return capio_metadata_access(static_cast<int>(arg0),
-                                 reinterpret_cast<const char *>(arg1), 0, capio_tid());
+    return capio_metadata_access(static_cast<int>(arg0), reinterpret_cast<const char *>(arg1), 0,
+                                 capio_tid());
 }
 
 #endif // CAPIO_POSIX_HANDLERS_FCHMOD_HPP

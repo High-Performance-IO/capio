@@ -31,14 +31,12 @@ CPResult_t fchown_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
 }
 
 CPResult_t chown_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    return capio_metadata_access(AT_FDCWD, reinterpret_cast<const char *>(arg0), 0,
-                                 capio_tid());
+    return capio_metadata_access(AT_FDCWD, reinterpret_cast<const char *>(arg0), 0, capio_tid());
 }
 
 CPResult_t fchownat_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    return capio_metadata_access(static_cast<int>(arg0),
-                                 reinterpret_cast<const char *>(arg1), static_cast<int>(arg4),
-                                 capio_tid());
+    return capio_metadata_access(static_cast<int>(arg0), reinterpret_cast<const char *>(arg1),
+                                 static_cast<int>(arg4), capio_tid());
 }
 
 #endif // CAPIO_POSIX_HANDLERS_FCHOWN_HPP
