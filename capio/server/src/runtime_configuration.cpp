@@ -79,7 +79,11 @@ const std::vector<Option> &options() {
          std::string{CAPIO_MCAST_PROTO_FLAG},
          CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP,
          nullptr,
+#ifdef CAPIO_HAS_TAILNET
          {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG, CAPIO_HEADSCALE_PROTO_FLAG}},
+#else
+         {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG}},
+#endif
         {"capio.discovery.config.mcast.address", std::string{CAPIO_MCAST_ADV_DEFAULT_ADDR},
          CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP},
         {"capio.discovery.config.mcast.port",
@@ -91,10 +95,12 @@ const std::vector<Option> &options() {
          65535},
         {"capio.discovery.config.fs.token_directory", std::string{CAPIO_FS_DEFAULT_TOKEN_DIRECTORY},
          CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP},
+#ifdef CAPIO_HAS_TAILNET
         {"capio.discovery.config.headscale.url", std::string{},
          CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP},
         {"capio.discovery.config.headscale.name_prefix", std::string{"capio-"},
          CAPIO_SERVER_CONFIG_HEADSCALE_PREFIX_HELP},
+#endif
         {"capio.backend.selected", std::string{"none"}, CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP},
         {"capio.backend.config.mtcl.protocol", std::string{CAPIO_MTCL_DEFAULT_PROTOCOL},
          CAPIO_SERVER_CONFIG_MTCL_PROTOCOL_HELP},
@@ -112,6 +118,7 @@ const std::vector<Option> &options() {
          {},
          1,
          INT_MAX},
+#ifdef CAPIO_HAS_TAILNET
         {"capio.backend.config.tailnet.control_url", std::string{},
          CAPIO_SERVER_CONFIG_TAILNET_URL_HELP},
         {"capio.backend.config.tailnet.hostname", std::string{},
@@ -125,6 +132,7 @@ const std::vector<Option> &options() {
          65535},
         {"capio.backend.config.tailnet.state_dir", std::string{".capio_tailnet"},
          CAPIO_SERVER_CONFIG_TAILNET_STATE_DIR_HELP},
+#endif
         {"capio.location.query_timeout_ms",
          static_cast<long long>(CAPIO_LOCATION_QUERY_TIMEOUT_DEFAULT_MS),
          CAPIO_SERVER_CONFIG_LOCATION_QUERY_TIMEOUT_HELP,
@@ -556,6 +564,7 @@ const std::string &RuntimeConfiguration::getFsDiscoveryTokenDirectory() const {
     return value<std::string>("capio.discovery.config.fs.token_directory");
 }
 
+#ifdef CAPIO_HAS_TAILNET
 const std::string &RuntimeConfiguration::getHeadscaleUrl() const {
     return value<std::string>("capio.discovery.config.headscale.url");
 }
@@ -563,6 +572,7 @@ const std::string &RuntimeConfiguration::getHeadscaleUrl() const {
 const std::string &RuntimeConfiguration::getHeadscaleNamePrefix() const {
     return value<std::string>("capio.discovery.config.headscale.name_prefix");
 }
+#endif
 
 const std::string &RuntimeConfiguration::getBackendName() const {
     return value<std::string>("capio.backend.selected");
@@ -580,6 +590,7 @@ int RuntimeConfiguration::getMtclPollInterval() const {
     return value<long long>("capio.backend.config.mtcl.poll_interval_us");
 }
 
+#ifdef CAPIO_HAS_TAILNET
 const std::string &RuntimeConfiguration::getTailnetControlUrl() const {
     return value<std::string>("capio.backend.config.tailnet.control_url");
 }
@@ -595,6 +606,7 @@ int RuntimeConfiguration::getTailnetPort() const {
 const std::string &RuntimeConfiguration::getTailnetStateDir() const {
     return value<std::string>("capio.backend.config.tailnet.state_dir");
 }
+#endif
 
 std::chrono::milliseconds RuntimeConfiguration::getLocationQueryTimeout() const {
     return std::chrono::milliseconds(value<long long>("capio.location.query_timeout_ms"));
