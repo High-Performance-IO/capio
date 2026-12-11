@@ -51,7 +51,8 @@ void handle_pending_read(int tid, int fd, long int process_offset, long int coun
     // The offset is set before the reply: this runs outside the thread that serves the client
     // requests, so once the client has its answer it may close fd before the offset is stored.
     storage_manager->setFileOffset(tid, fd, process_offset + bytes_read);
-    client_manager->replyToClient(tid, process_offset, c_file.getBuffer(), bytes_read);
+    client_manager->replyToClientWithData(tid, process_offset + bytes_read,
+                                          c_file.getBuffer() + process_offset, bytes_read);
 }
 
 void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
@@ -110,7 +111,8 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
     LOG("Requested read within end of sector, and data is available. Serving %ld bytes", read_size);
 
     c_file.createBuffer(path, false);
-    client_manager->replyToClient(tid, process_offset, c_file.getBuffer(), read_size);
+    client_manager->replyToClientWithData(tid, process_offset + read_size,
+                                          c_file.getBuffer() + process_offset, read_size);
     storage_manager->setFileOffset(tid, fd, process_offset + read_size);
 }
 

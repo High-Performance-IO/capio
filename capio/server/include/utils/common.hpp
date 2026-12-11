@@ -140,6 +140,7 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
     c_file.insertSector(offset, end_of_write);
     // A producer on another server than the home sends the home what it writes
     (void) c_file.claimCreation(tid);
+    c_file.markModified();
     c_file.forwardData(offset, end_of_write);
 }
 
@@ -199,6 +200,14 @@ inline void path_part_handler(const char *const str) {
     if (sscanf(str, "%d%n", &tid, &consumed) == 1 && str[consumed] == ' ') {
         path_parts[tid] += str + consumed + 1;
     }
+}
+
+/// @brief Answer a stat of client @p tid that has no file to describe: @p reason is -1 or
+/// CAPIO_REPLY_EXCLUDED
+inline void send_no_stat(const int tid, const off64_t reason) {
+    struct stat statbuf{};
+    statbuf.st_size = reason;
+    client_manager->replyToClient(tid, statbuf);
 }
 
 /**

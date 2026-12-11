@@ -6,6 +6,7 @@
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
+#include "utils/umask.hpp"
 
 inline CPResult_t capio_mkdirat(int dirfd, const std::string_view &pathname, mode_t mode,
                                 long tid) {
@@ -40,7 +41,7 @@ inline CPResult_t capio_mkdirat(int dirfd, const std::string_view &pathname, mod
             if (fd_table->containsPath(path)) {
                 return -EEXIST;
             }
-            const off64_t res = mkdir_request(path, tid);
+            const off64_t res = mkdir_request(path, tid, capio_creation_mode(mode));
             if (res == 1) { // the server has the directory already
                 return -EEXIST;
             }

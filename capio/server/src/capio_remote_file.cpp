@@ -51,6 +51,11 @@ void CapioRemoteFile::rename(const int tid, const std::filesystem::path &newpath
     backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
 }
 
+void CapioRemoteFile::setAttributes(const mode_t mode, const uid_t uid, const gid_t gid) const {
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_SETATTR, _path, mode, uid, gid);
+    backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
+}
+
 void CapioRemoteFile::publishCommit() const { CapioCLEngine::get().setCommitted(_path); }
 
 void CapioRemoteFile::read(CapioFile &file, const int tid, const int fd,
@@ -68,7 +73,8 @@ void CapioRemoteFile::read(CapioFile &file, const int tid, const int fd,
     } else if (end_of_read <= end_of_sector) {
         LOG("Data is present locally and can be served to client");
         file.createBuffer(_path, false);
-        client_manager->replyToClient(tid, offset, file.getBuffer(), count);
+        client_manager->replyToClientWithData(tid, offset + count, file.getBuffer() + offset,
+                                              count);
         storage_manager->setFileOffset(tid, fd, offset + count);
     } else {
         LOG("Delegating to backend remote read");
@@ -90,7 +96,8 @@ void CapioRemoteFile::getdents(CapioFile &file, const int tid, const int fd,
         send_dirent_to_client(tid, fd, file, offset, count);
     } else if (end_of_read <= end_of_sector) {
         file.createBuffer(_path, false);
-        client_manager->replyToClient(tid, offset, file.getBuffer(), count);
+        client_manager->replyToClientWithData(tid, offset + count, file.getBuffer() + offset,
+                                              count);
         storage_manager->setFileOffset(tid, fd, offset + count);
     } else {
         LOG("Delegating to backend remote read");

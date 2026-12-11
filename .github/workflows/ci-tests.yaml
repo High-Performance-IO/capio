@@ -158,13 +158,11 @@ jobs:
           sleep 5
 
           # Left out: what only holds for files in memory (synthetic sizes of directories, refused
-          # splice, sendfile, leases and seals), copies to another file system (EXDEV), and chmod,
-          # fchmodat, chown and fchownat of CAPIO files, which the FS variant does not implement
-          # yet.
+          # splice, sendfile, leases and seals), and copies to another file system (EXDEV).
           echo "Run CAPIO syscall Unit tests, FS variant"
           LD_PRELOAD=libcapio_posix_fs.so \
           capio_syscall_unit_tests \
-            --gtest_filter='-*tat*OnDirectory*:*FcntlLease*:*FcntlSeals*:*FromAPosixFileIntoACapioFile:*FromACapioFileIntoAPosixFile:*SpliceFromACapioFile*:*SpliceIntoACapioFile*:*SendfileFromACapioFile*:*TestChmodAndChownByPath*' \
+            --gtest_filter='-*tat*OnDirectory*:*FcntlLease*:*FcntlSeals*:*FromAPosixFileIntoACapioFile:*FromACapioFileIntoAPosixFile:*SpliceFromACapioFile*:*SpliceIntoACapioFile*:*SendfileFromACapioFile*' \
             --gtest_break_on_failure \
             --gtest_print_time=1
 
@@ -294,7 +292,7 @@ jobs:
             sh -c 'jq -n --arg pwd "$PWD" "$1" > test_config.json && \
                { capio_server -o capiocl.config_path=test_config.json & sleep 5; } && \
                LD_PRELOAD=libcapio_posix_fs.so capio_syscall_unit_tests \
-                 --gtest_filter="-*tat*OnDirectory*:*FcntlLease*:*FcntlSeals*:*FromAPosixFileIntoACapioFile:*FromACapioFileIntoAPosixFile:*SpliceFromACapioFile*:*SpliceIntoACapioFile*:*SendfileFromACapioFile*:*TestChmodAndChownByPath*" \
+                 --gtest_filter="-*tat*OnDirectory*:*FcntlLease*:*FcntlSeals*:*FromAPosixFileIntoACapioFile:*FromACapioFileIntoAPosixFile:*SpliceFromACapioFile*:*SpliceIntoACapioFile*:*SendfileFromACapioFile*" \
                  --gtest_break_on_failure \
                  --gtest_print_time=1' sh \
               '{name: "CAPIO", IO_Graph: [], exclude: ["/aNonExistingFile", "/"]}'
@@ -523,7 +521,7 @@ jobs:
           for library in libcapio_posix.so libcapio_posix_fs.so; do
             filter='*'
             if [ "$library" = libcapio_posix_fs.so ]; then
-              filter='-*tat*OnDirectory*:*FcntlLease*:*FcntlSeals*:*FromAPosixFileIntoACapioFile:*FromACapioFileIntoAPosixFile:*SpliceFromACapioFile*:*SpliceIntoACapioFile*:*SendfileFromACapioFile*:*TestChmodAndChownByPath*'
+              filter='-*tat*OnDirectory*:*FcntlLease*:*FcntlSeals*:*FromAPosixFileIntoACapioFile:*FromACapioFileIntoAPosixFile:*SpliceFromACapioFile*:*SpliceIntoACapioFile*:*SendfileFromACapioFile*'
             fi
             capio_server -o capiocl.config_path="$CONFIG_PATH" &
             SERVER=$!

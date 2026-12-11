@@ -92,7 +92,7 @@ constexpr char SHM_SEM_EMPTY[]         = "_sem_num_empty_";
 constexpr char SHM_SPSC_PREFIX_WRITE[] = "capio_write_tid_";
 constexpr char SHM_SPSC_PREFIX_READ[]  = "capio_read_tid_";
 
-// The snapshot of the descriptors of a thread that execs, followed by its tid
+// The snapshot of the descriptors of a process that execs, followed by its pid
 constexpr char SHM_SNAPSHOT_PREFIX[] = "/dev/shm/capio_snapshot_";
 
 // CAPIO common - shared channel by client and server

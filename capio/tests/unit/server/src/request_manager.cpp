@@ -79,8 +79,8 @@ TEST_F(ClientRequestDispatchTest, ARequestGoesToItsHandler) {
         ClientRequestManager::handle(CAPIO_REQUEST_ACCESS, request(client.tid, directory).c_str()));
     EXPECT_EQ(client.reply(), -1);
 
-    EXPECT_TRUE(
-        ClientRequestManager::handle(CAPIO_REQUEST_MKDIR, request(client.tid, directory).c_str()));
+    EXPECT_TRUE(ClientRequestManager::handle(CAPIO_REQUEST_MKDIR,
+                                             request(client.tid, "493 " + directory).c_str()));
     EXPECT_EQ(client.reply(), 0);
     EXPECT_TRUE(
         ClientRequestManager::handle(CAPIO_REQUEST_ACCESS, request(client.tid, directory).c_str()));
@@ -101,7 +101,7 @@ TEST_F(ClientRequestDispatchTest, TheBeginningOfALongPathComesInPathParts) {
                                              request(client.tid, "/request_manager_").c_str()));
     EXPECT_EQ(client.pending(), 0); // no reply to a part
     EXPECT_TRUE(ClientRequestManager::handle(CAPIO_REQUEST_MKDIR,
-                                             request(client.tid, "long_path").c_str()));
+                                             request(client.tid, "493 long_path").c_str()));
     EXPECT_EQ(client.reply(), 0);
     EXPECT_TRUE(storage_manager->tryGet("/request_manager_long_path"));
 }

@@ -119,9 +119,6 @@ TEST(SystemCallTest, TestChdirAndFchdirIntoADirectoryOfCapioDir) {
 }
 
 TEST(SystemCallTest, TestChmodAndChownRelativeToADirectory) {
-    if (!memory_variant() && std::getenv("LD_PRELOAD") != nullptr) {
-        GTEST_SKIP() << "the FS variant does not implement chmod and chown of CAPIO files yet";
-    }
     EXPECT_EQ(mkdir("paths_mode", S_IRWXU), 0);
     write_file("paths_mode/file", "AB");
     const int dirfd = open("paths_mode", O_RDONLY | O_DIRECTORY);

@@ -6,6 +6,7 @@
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
+#include "utils/umask.hpp"
 
 inline CPResult_t capio_openat(int dirfd, const std::string_view &pathname, int flags, mode_t mode,
                                long tid) {
@@ -40,8 +41,9 @@ inline CPResult_t capio_openat(int dirfd, const std::string_view &pathname, int 
 
     if (is_capio_path(path)) {
         MEMORY_MODE({
-            int fd =
-                static_cast<int>(syscall_no_intercept(SYS_openat, AT_FDCWD, "/dev/null", O_RDONLY));
+            // Close-on-exec in the kernel too, which then closes it at an exec
+            int fd = static_cast<int>(syscall_no_intercept(SYS_openat, AT_FDCWD, "/dev/null",
+                                                           O_RDONLY | (flags & O_CLOEXEC)));
             if (fd < 0) {
                 ERR_EXIT("capio_open, /dev/null opening");
             }
@@ -49,7 +51,8 @@ inline CPResult_t capio_openat(int dirfd, const std::string_view &pathname, int 
             bool excl   = (flags & O_EXCL) == O_EXCL;
             if (excl) {
                 LOG("excl");
-                off64_t return_code = create_exclusive_request(fd, path, tid);
+                off64_t return_code =
+                    create_exclusive_request(fd, path, tid, capio_creation_mode(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);
@@ -60,7 +63,7 @@ inline CPResult_t capio_openat(int dirfd, const std::string_view &pathname, int 
                 }
             } else if (create) {
                 LOG("create");
-                off64_t return_code = create_request(fd, path, tid);
+                off64_t return_code = create_request(fd, path, tid, capio_creation_mode(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);

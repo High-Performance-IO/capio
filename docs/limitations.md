@@ -19,10 +19,11 @@ CAPIO 2.0 is not a drop-in replacement for 1.0. Check your launch scripts:
   ([#337](https://github.com/High-Performance-IO/capio/issues/337)).
 - Paths that reach `CAPIO_DIR` through a symbolic link are not recognised as CAPIO paths
   ([#324](https://github.com/High-Performance-IO/capio/issues/324)).
-- `chmod` and `chown` of CAPIO files have no effect with `libcapio_posix.so`, and are not supported by
-  `libcapio_posix_fs.so` ([#320](https://github.com/High-Performance-IO/capio/issues/320)).
+- `libcapio_posix.so` does not update the access time of CAPIO files, which stays the time of their creation, and
+  does not support setting times (`utime`, `touch` on an existing file).
+- `libcapio_posix.so` keeps the permissions and owner of CAPIO files, but does not enforce them. With several nodes,
+  a server that already holds a copy of a file may report the ones from before a change made through another server.
 - With `libcapio_posix.so`, a file renamed out of `CAPIO_DIR` is not written to the file system
-  ([#343](https://github.com/High-Performance-IO/capio/issues/343)), and close-on-exec descriptors are not closed in
-  the server across an `exec` ([#314](https://github.com/High-Performance-IO/capio/issues/314)).
+  ([#343](https://github.com/High-Performance-IO/capio/issues/343)).
 
 See the [open issues](https://github.com/High-Performance-IO/capio/issues) for the full list.

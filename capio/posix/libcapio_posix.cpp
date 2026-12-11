@@ -179,6 +179,9 @@ static constexpr long CAPIO_NR_SYSCALLS = 1 + std::max({
 #ifdef SYS_sync_file_range2
                                                   SYS_sync_file_range2,
 #endif
+#ifdef SYS_umask
+                                                  SYS_umask,
+#endif
 #ifdef SYS_unlink
                                                   SYS_unlink,
 #endif
@@ -365,6 +368,9 @@ static constexpr std::array<CPHandler_t, CAPIO_NR_SYSCALLS> build_syscall_table(
 #ifdef SYS_sync_file_range2
     _syscallTable[SYS_sync_file_range2] = sync_file_range_handler;
 #endif
+#ifdef SYS_umask
+    _syscallTable[SYS_umask] = umask_handler;
+#endif
 #ifdef SYS_unlink
     _syscallTable[SYS_unlink] = unlink_handler;
 #endif
@@ -479,6 +485,7 @@ static __attribute__((constructor)) void init() {
         return;
     }
 
+    capio_read_umask();
     FileDescriptorTable::protectAcrossFork();
     // After the handlers of the table, so that the child has a free lock
     FS_MODE({ pthread_atfork(nullptr, nullptr, announce_inherited_descriptors_fs); })
@@ -496,12 +503,12 @@ static __attribute__((constructor)) void init() {
                               writes ? CAPIO_FS_PRODUCED_IF_NO_PRODUCER : CAPIO_FS_NOT_PRODUCED,
                               capio_tid());
         }
-        // Counted only now, so that a failed exec closes nothing: the server still has them, as
-        // the process is the same
-        for (const int fd : fd_table->closedByExec()) {
-            close_request(fd, capio_tid());
-        }
     })
+    // The descriptors that an exec closed (close-on-exec). Counted only now, so that a failed exec
+    // closes nothing: the server still has them, as the process is the same
+    for (const int fd : fd_table->closedByExec()) {
+        close_request(fd, capio_tid());
+    }
 
     intercept_hook_point_clone_child  = hook_clone_child;
     intercept_hook_point_clone_parent = hook_clone_parent;

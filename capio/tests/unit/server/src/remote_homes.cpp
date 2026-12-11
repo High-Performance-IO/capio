@@ -132,8 +132,12 @@ TEST_F(RemoteHomeTest, AStatOfACommittedFileOfThePeerIsAnsweredHere) {
     c_file.setCommitted();
     home_node_service->learn(path, PEER);
     reply_stat(TID, path);
-    EXPECT_EQ(client.reply(), 4);
-    EXPECT_EQ(client.reply(), 0);
+    const auto statbuf = client.statReply();
+    ASSERT_TRUE(statbuf.has_value());
+    EXPECT_EQ(statbuf->st_size, 4);
+    EXPECT_EQ(statbuf->st_mode, static_cast<mode_t>(S_IFREG | 0644)); // never changed
+    EXPECT_EQ(statbuf->st_uid, getuid());
+    EXPECT_EQ(statbuf->st_gid, getgid());
     EXPECT_EQ(recording.count(), 0);
 }
 
@@ -162,16 +166,21 @@ TEST_F(RemoteHomeTest, AStatOfAFileThatTurnsOutToBeHereIsAnsweredHere) {
     reply_stat(TID, path);
     EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
     home_node_service->setHome(path);
-    EXPECT_EQ(client.reply(), 3);
-    EXPECT_EQ(client.reply(), 0);
+    const auto statbuf = client.statReply();
+    ASSERT_TRUE(statbuf.has_value());
+    EXPECT_EQ(statbuf->st_size, 3);
+    EXPECT_EQ(statbuf->st_mode, static_cast<mode_t>(S_IFREG | 0644)); // never changed
+    EXPECT_EQ(statbuf->st_uid, getuid());
+    EXPECT_EQ(statbuf->st_gid, getgid());
 }
 
 TEST_F(RemoteHomeTest, AStatOfAFileItsProducerHasNotCreatedFails) {
     std::string app_name = client_manager->getAppName(TID);
     capio_cl_engine->addProducer(path, app_name); // the path is new to every test
     reply_stat(TID, path);
-    EXPECT_EQ(client.reply(), -1);
-    EXPECT_EQ(client.reply(), -1);
+    const auto statbuf = client.statReply();
+    ASSERT_TRUE(statbuf.has_value());
+    EXPECT_EQ(statbuf->st_size, -1);
 }
 
 TEST_F(RemoteHomeTest, AListingOfEntriesThisServerHasIsServedHere) {

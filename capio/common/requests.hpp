@@ -31,8 +31,12 @@ constexpr const int CAPIO_REQUEST_CREATE_FS        = 26;
 constexpr const int CAPIO_REQUEST_OPEN_FS          = 27;
 constexpr const int CAPIO_REQUEST_RENAME_FS        = 28;
 constexpr const int CAPIO_REQUEST_PATH_PART        = 29;
+constexpr const int CAPIO_REQUEST_SETATTR          = 30;
 
-constexpr const int CAPIO_NR_REQUESTS = 30;
+constexpr const int CAPIO_NR_REQUESTS = 31;
+
+/* A MODE, USER OR GROUP OF A FILE THAT IS NOT GIVEN: chown(2) takes -1 to leave one as it is */
+constexpr const unsigned int CAPIO_ATTRIBUTE_UNCHANGED = static_cast<unsigned int>(-1);
 
 /* WHETHER A DESCRIPTOR OF CAPIO_REQUEST_CREATE_FS MAKES ITS CLIENT A PRODUCER */
 constexpr const int CAPIO_FS_NOT_PRODUCED            = 0; ///< read-only, or inherited with fork
@@ -70,7 +74,8 @@ constexpr const int CAPIO_SERVER_REQUEST_RENAME_REPLY          = 13;
 constexpr const int CAPIO_SERVER_REQUEST_WRITE                 = 14;
 constexpr const int CAPIO_SERVER_REQUEST_CLOSE                 = 15;
 constexpr const int CAPIO_SERVER_REQUEST_CREATE                = 16;
+constexpr const int CAPIO_SERVER_REQUEST_SETATTR               = 17;
 
-constexpr const int CAPIO_SERVER_NR_REQUEST = 17;
+constexpr const int CAPIO_SERVER_NR_REQUEST = 18;
 
 #endif // CAPIO_COMMON_REQUESTS_HPP

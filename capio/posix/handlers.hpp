@@ -27,6 +27,7 @@
 #include "handlers/statfs.hpp"
 #include "handlers/statx.hpp"
 #include "handlers/sync_file_range.hpp"
+#include "handlers/umask.hpp"
 #include "handlers/unlink.hpp"
 #include "handlers/write.hpp"
 

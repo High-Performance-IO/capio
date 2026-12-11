@@ -11,7 +11,8 @@ extern ClientManager *client_manager;
 
 TEST(ClientManagerTestEnvironment, testReplyToNonClient) {
     char buffer[1024];
-    EXPECT_THROW(client_manager->replyToClient(-1, 0, buffer, 0), std::runtime_error);
+    // A reply to a client that is gone is dropped
+    EXPECT_NO_THROW(client_manager->replyToClientWithData(-1, 0, buffer, 0));
 }
 
 TEST(ClientManagerTestEnvironment, testGetNumberOfConnectedClients) {

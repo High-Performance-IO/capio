@@ -109,10 +109,12 @@ template <class T, class Mutex> class Queue {
         size_t r        = num_bytes % _elem_size;
 
         for (int i = 0; i < n_reads; i++) {
-            _read(buff_rcv + i * _elem_size, _elem_size);
+            _read(reinterpret_cast<T *>(reinterpret_cast<char *>(buff_rcv) + i * _elem_size),
+                  _elem_size);
         }
         if (r) {
-            _read(buff_rcv + n_reads * _elem_size, r);
+            _read(reinterpret_cast<T *>(reinterpret_cast<char *>(buff_rcv) + n_reads * _elem_size),
+                  r);
         }
     }
 
@@ -142,10 +144,14 @@ template <class T, class Mutex> class Queue {
         size_t r         = num_bytes % _elem_size;
 
         for (int i = 0; i < n_writes; i++) {
-            _write(data + i * _elem_size, _elem_size);
+            _write(
+                reinterpret_cast<const T *>(reinterpret_cast<const char *>(data) + i * _elem_size),
+                _elem_size);
         }
         if (r) {
-            _write(data + n_writes * _elem_size, r);
+            _write(reinterpret_cast<const T *>(reinterpret_cast<const char *>(data) +
+                                               n_writes * _elem_size),
+                   r);
         }
     }
 

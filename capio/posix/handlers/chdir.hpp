@@ -56,7 +56,7 @@ CPResult_t chdir_handler(long arg0, long arg1, long arg2, long arg3, long arg4, 
             if (res < 0) {
                 return -ENOENT;
             }
-            if (stat_request(path, capio_tid()).second != 1) {
+            if (!S_ISDIR(stat_request(path, capio_tid()).st_mode)) {
                 return -ENOTDIR;
             }
             set_current_dir(path);

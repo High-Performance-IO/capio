@@ -6,33 +6,28 @@
 #include "utils/common.hpp"
 #include "utils/tid.hpp"
 
-inline void fill_statxbuf(struct statx *statxbuf, off_t file_size, bool is_dir, ino_t inode,
-                          int mask) {
-    START_LOG(capio_tid(), "call(filesize=%ld, is_dir=%s, inode=%d, mask=%d)", file_size,
-              is_dir ? "true" : "false", mask);
+inline void fill_statxbuf(struct statx *statxbuf, const struct stat &file, ino_t inode, int mask) {
+    const off64_t file_size = S_ISDIR(file.st_mode) ? 4096 : file.st_size;
+    START_LOG(capio_tid(), "call(filesize=%ld, mode=%o, inode=%d, mask=%d)", file_size,
+              file.st_mode, inode, mask);
 
-    statx_timestamp time{1, 1};
-    if (is_dir == 1) {
-        LOG("Filling statx struct for file entry");
-        statxbuf->stx_mode = S_IFDIR | S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH;
-        file_size          = 4096;
-    } else {
-        LOG("Filling statx struct for directory entry");
-        statxbuf->stx_mode = S_IFREG | S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH;
-    }
+    const auto time = [](const timespec &from) {
+        return statx_timestamp{from.tv_sec, static_cast<__u32>(from.tv_nsec), 0};
+    };
+    statxbuf->stx_mode            = file.st_mode;
     statxbuf->stx_mask            = STATX_BASIC_STATS | STATX_BTIME;
     statxbuf->stx_attributes_mask = 0;
     statxbuf->stx_blksize         = 4096;
     statxbuf->stx_nlink           = 1;
-    statxbuf->stx_uid             = syscall_no_intercept(SYS_getuid);
-    statxbuf->stx_gid             = syscall_no_intercept(SYS_getgid);
+    statxbuf->stx_uid             = file.st_uid;
+    statxbuf->stx_gid             = file.st_gid;
     statxbuf->stx_ino             = inode;
     statxbuf->stx_size            = file_size;
     statxbuf->stx_blocks          = (file_size < 4096) ? 8 : get_nblocks(file_size);
-    statxbuf->stx_atime           = time;
-    statxbuf->stx_btime           = time;
-    statxbuf->stx_ctime           = time;
-    statxbuf->stx_mtime           = time;
+    statxbuf->stx_atime           = time(file.st_atim);
+    statxbuf->stx_btime           = time(file.st_atim); // the server never updates the access time
+    statxbuf->stx_ctime           = time(file.st_ctim);
+    statxbuf->stx_mtime           = time(file.st_mtim);
 }
 
 inline CPResult_t capio_statx(int dirfd, const std::string_view &pathname, int flags, int mask,
@@ -89,14 +84,14 @@ inline CPResult_t capio_statx(int dirfd, const std::string_view &pathname, int f
 
     MEMORY_MODE({
         write_cache->flush();
-        auto [file_size, is_dir] = stat_request(path, tid);
-        if (file_size == -1) {
+        const auto file = stat_request(path, tid);
+        if (file.st_size == -1) {
             return -ENOENT;
         }
-        if (file_size == CAPIO_REPLY_EXCLUDED) {
+        if (file.st_size == CAPIO_REPLY_EXCLUDED) {
             return CAPIO_TO_KERNEL;
         }
-        fill_statxbuf(statxbuf, file_size, is_dir, std::hash<std::string>{}(path), mask);
+        fill_statxbuf(statxbuf, file, std::hash<std::string>{}(path), mask);
         return 0;
     })
     FS_MODE({

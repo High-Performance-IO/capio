@@ -53,9 +53,6 @@ TEST(SystemCallTest, TestChainedExec) {
 }
 
 TEST(SystemCallTest, TestCloseOnExecDescriptorsAreClosedByExec) {
-    if (memory_variant()) {
-        GTEST_SKIP() << "#314: the memory variant leaves them open on /dev/null";
-    }
     const int status = run_in_child([] {
         const int fd = open("exec_cloexec", O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600);
         if (fd < 0) {
@@ -73,10 +70,6 @@ TEST(SystemCallTest, TestCloseOnExecDescriptorsAreClosedByExec) {
 }
 
 TEST(SystemCallTest, TestExecFromAnotherThreadKeepsTheDescriptors) {
-    if (memory_variant()) {
-        GTEST_SKIP() << "#314: the snapshot is named after the thread, the new program reads it "
-                        "under the process id";
-    }
     write_file("exec_thread", "AB");
     const int status = run_in_child([] {
         const int fd = open("exec_thread", O_RDONLY);
@@ -93,6 +86,23 @@ TEST(SystemCallTest, TestExecFromAnotherThreadKeepsTheDescriptors) {
     });
     EXPECT_EQ(status, 0);
     EXPECT_EQ(unlink("exec_thread"), 0);
+}
+
+TEST(SystemCallTest, TestFcntlSetfdClosesTheDescriptorAtExec) {
+    const int status = run_in_child([] {
+        const int fd = open("exec_setfd", O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        if (fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || write(fd, "AB", 2) != 2) {
+            return 90;
+        }
+        const std::string command =
+            "[ /proc/self/fd/" + std::to_string(fd) + " -ef exec_setfd ] && exit 1; exit 0";
+        execlp("bash", "bash", "--norc", "-c", command.c_str(), nullptr);
+        return 91;
+    });
+    EXPECT_EQ(status, 0);
+    // What was written before the exec is in the file
+    EXPECT_EQ(read_file("exec_setfd"), "AB");
+    EXPECT_EQ(unlink("exec_setfd"), 0);
 }
 
 // The server removes the queues of a client that exits (#319)

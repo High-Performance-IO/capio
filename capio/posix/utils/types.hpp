@@ -8,8 +8,6 @@
 
 #include "common/queue.hpp"
 
-typedef std::pair<off64_t, off64_t> CPStatResponse_t;
-
 /**
  * What a system call handler, and each function it is made of, returns: the result of the call as
  * the kernel gives it (its value, or the negated error), or CAPIO_TO_KERNEL if CAPIO does not

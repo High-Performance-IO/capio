@@ -27,6 +27,9 @@ TEST(HookTest, ASystemCallNumberPastTheTableGoesToTheKernel) {
 TEST(HookTest, AnExceptionInAHandlerEndsTheProcess) {
     // A call that CAPIO does not implement on a CAPIO file throws in its handler: the hook prints
     // a report and exits with EXIT_FAILURE, instead of letting the exception unwind into libc
+    if (!memory_variant()) {
+        GTEST_SKIP() << "the FS variant implements every call it intercepts";
+    }
     constexpr const char *PATHNAME = "hook_unimplemented.txt";
     write_file(PATHNAME, "data");
     const int status = run_in_child([PATHNAME] {
@@ -34,11 +37,7 @@ TEST(HookTest, AnExceptionInAHandlerEndsTheProcess) {
         if (fd < 0) {
             return 2;
         }
-        if (memory_variant()) {
-            sync_file_range(fd, 0, 0, SYNC_FILE_RANGE_WRITE);
-        } else {
-            chmod(PATHNAME, S_IRUSR | S_IWUSR);
-        }
+        sync_file_range(fd, 0, 0, SYNC_FILE_RANGE_WRITE);
         return 0; // not reached
     });
     EXPECT_EQ(status, EXIT_FAILURE);

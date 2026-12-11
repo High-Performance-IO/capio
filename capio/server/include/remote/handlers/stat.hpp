@@ -6,6 +6,7 @@
 #include "remote/backend.hpp"
 #include "remote/requests.hpp"
 #include "storage/manager.hpp"
+#include "utils/common.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 
@@ -14,10 +15,7 @@ inline void serve_remote_stat(const std::filesystem::path &path, const std::stri
     START_LOG(gettid(), "call(path=%s, dest=%s, source_tid%d)", path.c_str(), dest.c_str(),
               source_tid);
 
-    const CapioFile &c_file = storage_manager->get(path);
-    off64_t file_size       = c_file.getFileSize();
-    bool is_dir             = c_file.isDirectory();
-    serve_remote_stat_request(path, source_tid, file_size, is_dir, dest);
+    serve_remote_stat_request(path, source_tid, storage_manager->get(path).getStat(), dest);
 }
 
 inline void wait_for_completion(const std::filesystem::path &path, int source_tid,
@@ -60,12 +58,15 @@ inline void handle_remote_stat(int source_tid, const std::filesystem::path &path
 }
 
 inline void handle_remote_stat_reply(const std::filesystem::path &path, int source_tid,
-                                     off64_t size, bool dir) {
-    START_LOG(gettid(), "call(path=%s, source_tid=%d, size=%ld, dir=%s)", path.c_str(), source_tid,
-              size, dir ? "true" : "false");
+                                     const struct stat &statbuf) {
+    START_LOG(gettid(), "call(path=%s, source_tid=%d, size=%ld)", path.c_str(), source_tid,
+              statbuf.st_size);
 
-    client_manager->replyToClient(source_tid, size);
-    client_manager->replyToClient(source_tid, static_cast<off64_t>(dir));
+    // The copy kept here may answer the next stat
+    if (const auto c_file = storage_manager->tryGet(path)) {
+        c_file->get().storeStat(statbuf);
+    }
+    client_manager->replyToClient(source_tid, statbuf);
 }
 
 /// "<tid> <path>"
@@ -77,15 +78,43 @@ inline void remote_stat_handler(const RemoteRequest &request) {
     handle_remote_stat(tid, request.get_content() + path_start, request.get_source());
 }
 
-/// "<tid> <size> <1 if a directory> <path>"
+/// "<tid> <size> <mode> <uid> <gid> <access time> <modification time> <change time> <path>"
 inline void remote_stat_reply_handler(const RemoteRequest &request) {
     off64_t size;
-    int dir, source_tid, path_start = 0;
-    if (sscanf(request.get_content(), "%d %ld %d %n", &source_tid, &size, &dir, &path_start) < 3 ||
+    unsigned int mode, uid, gid;
+    long long atime, mtime, ctime;
+    int source_tid, path_start = 0;
+    if (sscanf(request.get_content(), "%d %ld %u %u %u %lld %lld %lld %n", &source_tid, &size,
+               &mode, &uid, &gid, &atime, &mtime, &ctime, &path_start) < 8 ||
         path_start == 0) {
         return;
     }
-    handle_remote_stat_reply(request.get_content() + path_start, source_tid, size, dir);
+    struct stat statbuf{};
+    statbuf.st_size = size;
+    statbuf.st_mode = mode;
+    statbuf.st_uid  = uid;
+    statbuf.st_gid  = gid;
+    statbuf.st_atim = from_nanoseconds(atime);
+    statbuf.st_mtim = from_nanoseconds(mtime);
+    statbuf.st_ctim = from_nanoseconds(ctime);
+    handle_remote_stat_reply(request.get_content() + path_start, source_tid, statbuf);
+}
+
+/// Another server changed the permissions or the owner of a file this one holds: "<mode> <uid>
+/// <gid> <path>"
+inline void remote_setattr_handler(const RemoteRequest &request) {
+    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+              request.get_content());
+    unsigned int mode, uid, gid;
+    int path_start = 0;
+    if (sscanf(request.get_content(), "%u %u %u %n", &mode, &uid, &gid, &path_start) < 3 ||
+        path_start == 0) {
+        LOG("malformed setattr");
+        return;
+    }
+    if (const auto c_file = storage_manager->tryGet(request.get_content() + path_start)) {
+        c_file->get().storeAttributes(mode, uid, gid);
+    }
 }
 
 #endif // CAPIO_SERVER_REMOTE_HANDLERS_STAT_HPP

@@ -257,6 +257,7 @@ inline void remote_write_handler(const RemoteRequest &request) {
     c_file.readFromNode(request.get_source(), offset, nbytes);
     c_file.insertSector(offset, offset + nbytes);
     remote_file_created(path, c_file);
+    c_file.markModified();
 }
 
 /// A producer on another server closed a file this server holds, which counts the close and

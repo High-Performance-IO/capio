@@ -465,8 +465,7 @@ void CapioFile::stat(const int tid) {
     // A producer sees the file as it wrote it, even when another server holds it
     if (!home || isCommitted() || CapioCLEngine::get().isFirable(_path) ||
         client_manager->isProducer(tid, _path)) {
-        client_manager->replyToClient(tid, getFileSize());
-        client_manager->replyToClient(tid, static_cast<int>(isDirectory() ? 1 : 0));
+        client_manager->replyToClient(tid, getStat());
         return;
     }
     createBuffer(_path, false);
@@ -483,9 +482,72 @@ void CapioFile::copyFileRange(const CSCopyFileRange_t &copy, const bool is_prod)
     handle_local_copy_file_range(copy, is_prod);
 }
 
+namespace {
+timespec now() {
+    timespec time{};
+    clock_gettime(CLOCK_REALTIME, &time);
+    return time;
+}
+} // namespace
+
+struct stat CapioFile::_newStat(const bool directory) {
+    struct stat statbuf{};
+    statbuf.st_mode = directory ? S_IFDIR | 0755 : S_IFREG | 0644;
+    statbuf.st_uid  = getuid();
+    statbuf.st_gid  = getgid();
+    statbuf.st_atim = statbuf.st_mtim = statbuf.st_ctim = now();
+    return statbuf;
+}
+
+void CapioFile::storeStat(const struct stat &statbuf) {
+    const std::lock_guard lock(_mutex_stat);
+    _stat = statbuf;
+}
+
+void CapioFile::markModified() {
+    const std::lock_guard lock(_mutex_stat);
+    _stat.st_mtim = _stat.st_ctim = now();
+}
+
+struct stat CapioFile::getStat() const {
+    struct stat statbuf{};
+    {
+        const std::lock_guard lock(_mutex_stat);
+        statbuf = _stat;
+    }
+    statbuf.st_size = getFileSize();
+    return statbuf;
+}
+
+void CapioFile::storeAttributes(const mode_t mode, const uid_t uid, const gid_t gid) {
+    const std::lock_guard lock(_mutex_stat);
+    _stat.st_ctim = now();
+    if (mode != CAPIO_ATTRIBUTE_UNCHANGED) {
+        _stat.st_mode = (_stat.st_mode & S_IFMT) | (mode & 07777);
+    }
+    if (uid != CAPIO_ATTRIBUTE_UNCHANGED) {
+        _stat.st_uid = uid;
+    }
+    if (gid != CAPIO_ATTRIBUTE_UNCHANGED) {
+        _stat.st_gid = gid;
+    }
+}
+
+void CapioFile::setAttributes(const mode_t mode, const uid_t uid, const gid_t gid) {
+    storeAttributes(mode, uid, gid);
+    if (const auto home = remoteHome()) {
+        CapioRemoteFile(_path, *home).setAttributes(mode, uid, gid);
+    }
+}
+
 bool CapioFile::claimCreation(const int tid) {
     if (!claimFirstWrite()) {
         return false;
+    }
+    {
+        // This object may be older than the file: it is made for whoever waits for the file
+        const std::lock_guard lock(_mutex_stat);
+        _stat.st_atim = _stat.st_mtim = _stat.st_ctim = now();
     }
     if (home_node_service->claimHome(_path)) {
         storage_manager->updateDirectory(tid, _path);
