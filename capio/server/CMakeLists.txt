@@ -74,6 +74,10 @@ calf_set_default_log_dir(${TARGET_NAME} "./capio_logs")
 # Link libraries
 #####################################
 target_link_libraries(${TARGET_NAME} PRIVATE pthread rt stdc++fs ${CAPIO_CL_TARGET} ${CAPIO_YAML_CPP_TARGET})
+if (CURL_FOUND)
+    target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_CURL)
+    target_link_libraries(${TARGET_NAME} PRIVATE CURL::libcurl)
+endif ()
 if (MPI_CXX_FOUND)
     target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_MPI)
     target_link_libraries(${TARGET_NAME} PRIVATE MPI::MPI_CXX)

@@ -25,11 +25,13 @@ warning.
   `CAPIO_METADATA_DIR`).
 - `capio.backend.selected`: Communication backend (see [Backends](#backends)).
 - `capio.backend.config.mtcl.protocol`, `.port`, `.poll_interval_us`: MTCL options (see [Backends](#backends)).
-- `capio.discovery.selected`: How servers find each other: `mcast` (default) or `fs` (token files on a shared
-  filesystem).
+- `capio.discovery.selected`: How servers find each other: `mcast` (default), `fs` (token files on a shared
+  filesystem) or `headscale` (the node list of a Headscale server, needs libcurl).
 - `capio.discovery.config.mcast.address`, `.port`: Multicast discovery address and port (default `224.0.0.2`,
   `22334`).
 - `capio.discovery.config.fs.token_directory`: Token directory for `fs` discovery (default `.capio_tokens/`).
+- `capio.discovery.config.headscale.url`, `.name_prefix`: Headscale server and node-name prefix of the CAPIO servers
+  (default `capio-`) for `headscale` discovery. The API key is read from `CAPIO_HEADSCALE_API_KEY` only.
 - `capio.location.query_timeout_ms`: How long a file lookup waits for the other servers to answer (default 5000).
 - `capio.location.requery_interval_ms`: How often a server waiting for a file to be created asks again (default 500).
 - `capio.polling.max_interval_ms`: Longest pause between two checks of a server waiting for a file, its data or its

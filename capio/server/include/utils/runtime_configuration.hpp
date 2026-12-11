@@ -68,6 +68,8 @@ class RuntimeConfiguration final {
     [[nodiscard]] const std::string &getMulticastDiscoveryAddress() const;
     [[nodiscard]] unsigned int getMulticastDiscoveryPort() const;
     [[nodiscard]] const std::string &getFsDiscoveryTokenDirectory() const;
+    [[nodiscard]] const std::string &getHeadscaleUrl() const;
+    [[nodiscard]] const std::string &getHeadscaleNamePrefix() const;
 
     [[nodiscard]] const std::string &getBackendName() const;
     [[nodiscard]] const std::string &getMtclProtocol() const;
