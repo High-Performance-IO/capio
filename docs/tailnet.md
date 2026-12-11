@@ -34,7 +34,8 @@ Tested with Headscale **v0.29.8**. Pin the version you tested; the configuration
 ### Requirements
 
 - A machine with a **public IP address** that you control, with Docker and Docker Compose.
-- A DNS name for it, e.g. `hs.example.org` (an `A` record to the public IP).
+- A DNS name for it, e.g. `hs.example.org` (an `A` record to the public IP), or a free name from
+  [sslip.io](#no-domain-use-sslipio).
 - These ports open towards the internet (firewall and cloud security group):
 
   | Port     | Use                                                                 |
@@ -42,6 +43,22 @@ Tested with Headscale **v0.29.8**. Pin the version you tested; the configuration
   | 443/tcp  | Headscale (control protocol, REST API) and the embedded DERP relay  |
   | 80/tcp   | Let's Encrypt certificate challenge (HTTP-01) and renewal           |
   | 3478/udp | STUN, which helps nodes find a direct path through their NATs       |
+
+### No domain? Use sslip.io
+
+[sslip.io](https://sslip.io) is a wildcard DNS service: the name `203-0-113-10.sslip.io` resolves to `203.0.113.10`, so
+you get a DNS name without owning a domain. Write your public IP with dashes and use that name wherever this guide says
+`hs.example.org`: in `server_url`, in `tls_letsencrypt_hostname`, and in the `control_url` and `headscale.url` of the
+CAPIO servers.
+
+- sslip.io only provides the name. You still need a TLS certificate, and Headscale's built-in Let's Encrypt gets one for
+  that name as usual (public port 80 must reach Headscale). A self-signed certificate does not work: libtailscale
+  validates the certificate and cannot skip the check.
+- All `*.sslip.io` names share Let's Encrypt's rate limits with every other sslip.io user. If the certificate request
+  fails with a rate-limit error, wait and retry, or use your own domain. This was not tested here.
+- Do not fall back to plain HTTP outside a quick local test: the API key would travel unencrypted, and the embedded DERP
+  relay (the fallback for nodes behind strict NATs) needs HTTPS.
+- The name is tied to the IP: if the IP changes, the name, `server_url` and every server's configuration change with it.
 
 ### Files
 
