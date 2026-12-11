@@ -13,6 +13,9 @@ file(GLOB_RECURSE SERVER_SOURCES
 if (NOT MPI_CXX_FOUND)
     list(FILTER SERVER_SOURCES EXCLUDE REGEX "/src/mpi_backend\\.cpp$")
 endif ()
+if (NOT CAPIO_ENABLE_TAILNET)
+    list(FILTER SERVER_SOURCES EXCLUDE REGEX "/src/tailnet_libtailscale\\.cpp$")
+endif ()
 
 file(GLOB_RECURSE TARGET_TEST_SOURCE
         "${CMAKE_CURRENT_SOURCE_DIR}/**/*.cpp"
@@ -54,6 +57,10 @@ calf_set_default_log_dir(${TARGET_NAME} "./capio_logs")
 # Link libraries
 #####################################
 target_link_libraries(${TARGET_NAME} PRIVATE GTest::gtest_main rt ${CAPIO_CL_TARGET} ${CAPIO_YAML_CPP_TARGET})
+if (CAPIO_ENABLE_TAILNET)
+    target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_TAILNET)
+    target_link_libraries(${TARGET_NAME} PRIVATE ${CAPIO_TAILSCALE_TARGET})
+endif ()
 if (CURL_FOUND)
     target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_CURL)
     target_link_libraries(${TARGET_NAME} PRIVATE CURL::libcurl)

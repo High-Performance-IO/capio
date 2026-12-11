@@ -9,6 +9,9 @@ file(GLOB_RECURSE TARGET_SOURCES
 if (NOT MPI_CXX_FOUND)
     list(FILTER TARGET_SOURCES EXCLUDE REGEX "/src/mpi_backend\\.cpp$")
 endif ()
+if (NOT CAPIO_ENABLE_TAILNET)
+    list(FILTER TARGET_SOURCES EXCLUDE REGEX "/src/tailnet_libtailscale\\.cpp$")
+endif ()
 
 #####################################
 # External projects
@@ -74,6 +77,10 @@ calf_set_default_log_dir(${TARGET_NAME} "./capio_logs")
 # Link libraries
 #####################################
 target_link_libraries(${TARGET_NAME} PRIVATE pthread rt stdc++fs ${CAPIO_CL_TARGET} ${CAPIO_YAML_CPP_TARGET})
+if (CAPIO_ENABLE_TAILNET)
+    target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_TAILNET)
+    target_link_libraries(${TARGET_NAME} PRIVATE ${CAPIO_TAILSCALE_TARGET})
+endif ()
 if (CURL_FOUND)
     target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_CURL)
     target_link_libraries(${TARGET_NAME} PRIVATE CURL::libcurl)
