@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <poll.h>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
@@ -234,4 +235,248 @@ TEST(TailnetBackendTest, sendingToAnUnknownPeerIsIgnoredAndBadArgumentsThrow) {
     EXPECT_THROW(a.send_request(nullptr, 5, "nobody"), std::invalid_argument);
     EXPECT_THROW(a.send_request(request.data(), 0, "nobody"), std::invalid_argument);
     EXPECT_THROW(a.send_file(request.data(), 6, nullptr, 10, "nobody"), std::invalid_argument);
+}
+
+/*
+ * Protocol tests: a raw socket plays the peer, so that frames the backend itself never sends
+ * (malformed, out of order, duplicated) can be written.
+ */
+namespace {
+
+void put_u64(std::vector<unsigned char> &out, uint64_t value) {
+    for (int i = 7; i >= 0; --i) {
+        out.push_back(static_cast<unsigned char>(value >> (8 * i)));
+    }
+}
+
+void write_frame(int fd, unsigned char type, const std::string &request, uint64_t declared_request,
+                 const std::string &file = {}) {
+    std::vector<unsigned char> frame{type};
+    put_u64(frame, declared_request);
+    put_u64(frame, file.size());
+    frame.insert(frame.end(), request.begin(), request.end());
+    frame.insert(frame.end(), file.begin(), file.end());
+    ASSERT_EQ(send(fd, frame.data(), frame.size(), MSG_NOSIGNAL),
+              static_cast<ssize_t>(frame.size()));
+}
+
+void hello(int fd, const std::string &name) { write_frame(fd, 3, name, name.size()); }
+
+template <typename Condition> bool wait_until(Condition condition, int seconds = 10) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (!condition() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return condition();
+}
+
+/// Reads until the backend closes the connection; false if it is still open after the timeout
+bool closed_by_backend(int fd, int seconds = 5) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    char buffer[256];
+    while (std::chrono::steady_clock::now() < deadline) {
+        pollfd descriptor{fd, POLLIN, 0};
+        if (poll(&descriptor, 1, 100) > 0) {
+            const ssize_t size = recv(fd, buffer, sizeof(buffer), 0);
+            if (size == 0 || (size < 0 && errno != EAGAIN && errno != EINTR)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// Reads the hello frame that the backend sends first, and returns the name in it
+std::string read_hello(int fd) {
+    unsigned char header[17];
+    size_t have = 0;
+    while (have < sizeof(header)) {
+        const ssize_t size = recv(fd, header + have, sizeof(header) - have, 0);
+        if (size <= 0) {
+            return {};
+        }
+        have += static_cast<size_t>(size);
+    }
+    uint64_t length = 0;
+    for (int i = 1; i <= 8; ++i) {
+        length = (length << 8) | header[i];
+    }
+    std::string name(length, '\0');
+    have = 0;
+    while (have < length) {
+        const ssize_t size = recv(fd, name.data() + have, length - have, 0);
+        if (size <= 0) {
+            return {};
+        }
+        have += static_cast<size_t>(size);
+    }
+    return header[0] == 3 ? name : std::string{};
+}
+
+/// A server with its listening thread, and a raw connection to it
+struct RawFixture {
+    FakeTailnet network;
+    NamedTailnetBackend server;
+    Pump pump;
+    FakeTransport raw_transport;
+
+    RawFixture() : server(network, "capio-b"), pump(server), raw_transport(network, "raw") {}
+    int connect() { return raw_transport.dial("capio-b", 7601); }
+};
+
+} // namespace
+
+TEST(TailnetBackendProtocolTest, aWellFormedPeerIsAcceptedAndItsRequestsDelivered) {
+    RawFixture f;
+    testing::internal::CaptureStdout();
+    const int fd = f.connect();
+    EXPECT_EQ(read_hello(fd), "capio-b");
+    hello(fd, "raw-peer");
+    ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
+    write_frame(fd, 1, "0005 ping", 9);
+    Received got;
+    ASSERT_TRUE(f.pump.next(got));
+    EXPECT_EQ(got.source, "raw-peer");
+    EXPECT_EQ(got.code, 5);
+    EXPECT_EQ(got.content, "ping");
+
+    // A request with a file
+    write_frame(fd, 2, "0002 4", 6, "DATA");
+    ASSERT_TRUE(f.pump.next(got));
+    EXPECT_EQ(std::string(got.file.begin(), got.file.end()), "DATA");
+
+    // Green line for the connection
+    const std::string output = testing::internal::GetCapturedStdout();
+    const auto at            = output.find("Successfully connected to server raw-peer");
+    ASSERT_NE(at, std::string::npos) << output;
+    EXPECT_NE(output.rfind("\033[1;32m", at), std::string::npos);
+    close(fd);
+}
+
+TEST(TailnetBackendProtocolTest, aRequestBeforeTheHelloDropsTheConnection) {
+    RawFixture f;
+    const int fd = f.connect();
+    write_frame(fd, 1, "0005 ping", 9);
+    EXPECT_TRUE(closed_by_backend(fd));
+    EXPECT_EQ(f.server.get_nodes().size(), 1u);
+    close(fd);
+}
+
+TEST(TailnetBackendProtocolTest, malformedFramesDropTheConnection) {
+    struct Case {
+        const char *what;
+        unsigned char type;
+        uint64_t declared_request;
+        std::string request;
+    };
+    const Case cases[] = {
+        {"unknown type", 9, 4, "0005"},
+        {"empty request", 1, 0, ""},
+        {"request larger than the maximum", 1, CAPIO_SERVER_REQUEST_MAX_SIZE + 1, "0005 x"},
+        {"file without the file type", 1, 6, "0005 x"},
+    };
+    for (const auto &c : cases) {
+        RawFixture f;
+        const int fd = f.connect();
+        hello(fd, "raw-peer");
+        ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }))
+            << c.what;
+        if (std::string(c.what) == "file without the file type") {
+            write_frame(fd, 1, c.request, c.declared_request, "FILE");
+        } else {
+            write_frame(fd, c.type, c.request, c.declared_request);
+        }
+        EXPECT_TRUE(closed_by_backend(fd)) << c.what;
+        EXPECT_TRUE(wait_until([&] { return f.server.get_nodes().size() == 1; })) << c.what;
+        close(fd);
+    }
+}
+
+TEST(TailnetBackendProtocolTest, aDuplicateHelloIsRejectedWithoutLosingTheFirstPeer) {
+    RawFixture f;
+    const int first = f.connect();
+    hello(first, "raw-peer");
+    ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
+
+    const int second = f.connect();
+    hello(second, "raw-peer");
+    EXPECT_TRUE(closed_by_backend(second));
+    EXPECT_EQ(f.server.get_nodes().count("raw-peer"), 1u);
+
+    // The first connection still works
+    write_frame(first, 1, "0005 ping", 9);
+    Received got;
+    ASSERT_TRUE(f.pump.next(got));
+    EXPECT_EQ(got.source, "raw-peer");
+    close(first);
+    close(second);
+}
+
+TEST(TailnetBackendProtocolTest, aPeerThatDisconnectsLeavesAndCanComeBack) {
+    RawFixture f;
+    int fd = f.connect();
+    hello(fd, "raw-peer");
+    ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
+    close(fd);
+    ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") == 0; }));
+
+    fd = f.connect();
+    hello(fd, "raw-peer");
+    EXPECT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
+    close(fd);
+}
+
+TEST(TailnetBackendProtocolTest, aPeerThatStopsReadingDoesNotBlockTheServer) {
+    // The server queues a large frame for a peer that never reads, and still serves the others
+    RawFixture f;
+    const int slow = f.connect();
+    hello(slow, "slow-peer");
+    ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("slow-peer") != 0; }));
+    const int fast = f.connect();
+    hello(fast, "fast-peer");
+    ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("fast-peer") != 0; }));
+
+    std::vector<char> big(64UL * 1024 * 1024, 'x');
+    const std::string request = "0002 " + std::to_string(big.size());
+    f.server.send_file(request.data(), static_cast<int>(request.size()), big.data(),
+                       static_cast<long>(big.size()), "slow-peer");
+
+    // The call returned although nobody reads; another peer is still served
+    write_frame(fast, 1, "0005 ping", 9);
+    Received got;
+    ASSERT_TRUE(f.pump.next(got));
+    EXPECT_EQ(got.source, "fast-peer");
+    close(slow);
+    close(fast);
+}
+
+TEST(TailnetBackendProtocolTest, recvFileWithoutAPendingFileThrows) {
+    FakeTailnet network;
+    NamedTailnetBackend backend(network, "capio-a");
+    char buffer[8];
+    EXPECT_THROW(backend.recv_file(buffer, 8, "capio-b"), std::runtime_error);
+    EXPECT_THROW(backend.recv_file(nullptr, 8, "capio-b"), std::invalid_argument);
+    EXPECT_EQ(backend.max_file_transfer_size(), 4L * 1024 * 1024 * 1024);
+}
+
+TEST(TailnetBackendProtocolTest, theServerRefusesToStartWithoutAListener) {
+    struct NoListen : TailnetTransport {
+        int listen(unsigned int) override { return -1; }
+        int accept(int) override { return -1; }
+        int dial(const std::string &, unsigned int) override { return -1; }
+    };
+    EXPECT_THROW(TailnetBackend(std::make_unique<NoListen>(), "capio-a", 7601),
+                 std::runtime_error);
+}
+
+TEST(TailnetBackendProtocolTest, aFailedDialIsReportedAndRetriedAtTheNextDiscovery) {
+    FakeTailnet network; // nobody listens yet
+    NamedTailnetBackend a(network, "capio-a");
+    Pump pump_a(a);
+    a.connect_to("tailnet:capio-b:7601");
+    EXPECT_EQ(a.get_nodes().size(), 1u);
+
+    NamedTailnetBackend b(network, "capio-b");
+    Pump pump_b(b);
+    EXPECT_TRUE(connect_and_wait(a, "tailnet:capio-b:7601", "capio-b"));
 }

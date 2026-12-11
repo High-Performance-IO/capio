@@ -59,12 +59,15 @@ else ()
     message(STATUS "MPI backends disabled (MPI CXX not found)")
 endif ()
 find_package(Threads REQUIRED)
-option(CAPIO_ENABLE_TAILNET "Build the tailnet backend (needs libtailscale, and Go to build it)" OFF)
-find_package(CURL QUIET)
-if (CURL_FOUND)
-    message(STATUS "Headscale discovery enabled")
-else ()
-    message(STATUS "Headscale discovery disabled (libcurl not found)")
+#####################################
+# Tailnet (Headscale) support: nothing of it is built, searched or fetched unless asked for
+#####################################
+option(CAPIO_ENABLE_TAILNET "Build the tailnet backend and the Headscale discovery (needs libcurl)" OFF)
+set(CAPIO_LIBTAILSCALE_GIT_TAG "main" CACHE STRING "Tag or commit of libtailscale to build when it is not installed")
+option(CAPIO_TAILNET_LIBTAILSCALE "With CAPIO_ENABLE_TAILNET: also build the libtailscale transport (needs libtailscale, or Go to build it)" ON)
+if (CAPIO_ENABLE_TAILNET)
+    find_package(CURL REQUIRED)
+    message(STATUS "Tailnet backend and Headscale discovery enabled")
 endif ()
 
 #####################################
@@ -199,7 +202,7 @@ endif ()
 
 # libtailscale: the installed one, else built from source (needs Go)
 set(CAPIO_TAILSCALE_TARGET "")
-if (CAPIO_ENABLE_TAILNET)
+if (CAPIO_ENABLE_TAILNET AND CAPIO_TAILNET_LIBTAILSCALE)
     find_path(TAILSCALE_INCLUDE_DIR NAMES tailscale.h)
     find_library(TAILSCALE_LIBRARY NAMES tailscale libtailscale)
     if (TAILSCALE_INCLUDE_DIR AND TAILSCALE_LIBRARY)
@@ -211,17 +214,17 @@ if (CAPIO_ENABLE_TAILNET)
     else ()
         find_program(CAPIO_GO_EXECUTABLE go)
         if (NOT CAPIO_GO_EXECUTABLE)
-            message(FATAL_ERROR "CAPIO_ENABLE_TAILNET needs an installed libtailscale, or Go to build it")
+            message(FATAL_ERROR "CAPIO_TAILNET_LIBTAILSCALE needs an installed libtailscale, or Go to build it (or set it OFF)")
         endif ()
         message(STATUS "Building libtailscale from source")
         include(ExternalProject)
         ExternalProject_Add(libtailscale_external
                 GIT_REPOSITORY https://github.com/tailscale/libtailscale.git
-                GIT_TAG main
+                GIT_TAG ${CAPIO_LIBTAILSCALE_GIT_TAG}
                 GIT_SHALLOW TRUE
                 CONFIGURE_COMMAND ""
                 BUILD_IN_SOURCE TRUE
-                BUILD_COMMAND make archive
+                BUILD_COMMAND make c-archive
                 INSTALL_COMMAND ""
                 BUILD_BYPRODUCTS <SOURCE_DIR>/libtailscale.a)
         ExternalProject_Get_Property(libtailscale_external SOURCE_DIR)

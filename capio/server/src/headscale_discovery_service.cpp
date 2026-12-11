@@ -1,11 +1,10 @@
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 
 #include <yaml-cpp/yaml.h>
 
-#ifdef CAPIO_HAS_CURL
 #include <curl/curl.h>
-#endif
 
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
@@ -15,6 +14,14 @@
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
 #include "utils/server_state.hpp"
+
+namespace {
+/// The text of a scalar field of @p node, or an empty string if it is missing or not a scalar
+std::string scalar_field(const YAML::Node &node, const char *key) {
+    const YAML::Node value = node[key];
+    return value.IsDefined() && value.IsScalar() ? value.Scalar() : std::string{};
+}
+} // namespace
 
 std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json,
                                                  const std::string &name_prefix) {
@@ -43,20 +50,16 @@ std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json,
         if (!node.IsMap()) {
             continue;
         }
-        std::string name;
-        if (node["givenName"].IsScalar()) {
-            name = node["givenName"].as<std::string>();
-        }
-        if (name.empty() && node["name"].IsScalar()) {
-            name = node["name"].as<std::string>();
+        // A missing field is not an error: Headscale omits the empty ones
+        std::string name = scalar_field(node, "givenName");
+        if (name.empty()) {
+            name = scalar_field(node, "name");
         }
         if (name.empty() || name.compare(0, name_prefix.size(), name_prefix) != 0) {
             continue;
         }
-        bool online = false;
-        if (node["online"].IsScalar()) {
-            online = node["online"].as<bool>(false);
-        }
+        const std::string online_text = scalar_field(node, "online");
+        const bool online             = online_text == "true";
         peers.push_back({std::move(name), online});
     }
     return peers;
@@ -71,7 +74,6 @@ std::string headscale_peer_token(const std::string &own_token, const std::string
     return own_token.substr(0, first + 1) + peer_name + own_token.substr(last);
 }
 
-#ifdef CAPIO_HAS_CURL
 namespace {
 size_t append_to_string(char *data, size_t size, size_t count, void *out) {
     static_cast<std::string *>(out)->append(data, size * count);
@@ -115,18 +117,34 @@ void headscale_discovery_service(const std::atomic_bool *terminate, const std::s
                                  const std::string &api_key, const std::string &name_prefix,
                                  const std::string &own_token, const unsigned int delay_ms) {
     START_LOG(gettid(), "call(url=%s)", url.c_str());
+    // Own name in Headscale: the host of the token this server advertises
+    const std::string own_name = own_token.substr(own_token.find(':') + 1,
+                                                  own_token.rfind(':') - own_token.find(':') - 1);
     bool failing = false;
+    // The servers announced so far, so that each one is announced once per time it comes online
+    std::set<std::string> announced;
     while (!*terminate) {
         try {
+            std::set<std::string> online;
             for (const auto &peer : parse_headscale_nodes(fetch_node_list(url, api_key),
                                                           name_prefix)) {
-                if (!peer.online || peer.name == backend->get_node_name()) {
+                if (!peer.online || peer.name == own_name) {
                     continue;
                 }
-                if (const auto token = headscale_peer_token(own_token, peer.name);
-                    !token.empty()) {
-                    backend->connect_to(token);
+                online.insert(peer.name);
+                const auto token = headscale_peer_token(own_token, peer.name);
+                if (token.empty()) {
+                    continue;
                 }
+                if (announced.insert(peer.name).second) {
+                    CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Discovered server %s (%s)",
+                                     peer.name.c_str(), token.c_str());
+                }
+                backend->connect_to(token);
+            }
+            // A server that went offline is announced again when it comes back
+            for (auto name = announced.begin(); name != announced.end();) {
+                name = online.count(*name) == 0 ? announced.erase(name) : std::next(name);
             }
             failing = false;
         } catch (const std::exception &error) {
@@ -144,7 +162,6 @@ void headscale_discovery_service(const std::atomic_bool *terminate, const std::s
     }
 }
 } // namespace
-#endif
 
 HeadscaleDiscoveryInterface::HeadscaleDiscoveryInterface(std::string headscale_url,
                                                          std::string headscale_api_key,
@@ -158,21 +175,14 @@ HeadscaleDiscoveryInterface::HeadscaleDiscoveryInterface(std::string headscale_u
     while (url.back() == '/') {
         url.pop_back();
     }
-#ifndef CAPIO_HAS_CURL
-    throw std::runtime_error("Headscale discovery requested, but libcurl support is not "
-                             "compiled in");
-#endif
 }
 
 HeadscaleDiscoveryInterface::~HeadscaleDiscoveryInterface() { stop(); }
 
-void HeadscaleDiscoveryInterface::start([[maybe_unused]] const std::string &token,
-                                        [[maybe_unused]] unsigned int adv_delay) {
-#ifdef CAPIO_HAS_CURL
+void HeadscaleDiscoveryInterface::start(const std::string &token, unsigned int adv_delay) {
     advertisement_token = token;
     poll_thread         = new std::thread(headscale_discovery_service, &terminate, url, api_key,
                                           name_prefix, advertisement_token, adv_delay);
-#endif
 }
 
 void HeadscaleDiscoveryInterface::stop() {

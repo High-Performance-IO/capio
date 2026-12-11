@@ -79,8 +79,9 @@ inline Backend *select_backend(int argc, char *argv[]) {
                                configuration.getMtclPollInterval());
     }
 
-    if (backend_name == "tailnet") {
 #ifdef CAPIO_HAS_TAILNET
+    if (backend_name == "tailnet") {
+#ifdef CAPIO_HAS_LIBTAILSCALE
         LOG("backend selected: tailnet");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with tailnet backend");
         // The key stays out of the configuration, which can be printed
@@ -108,11 +109,12 @@ inline Backend *select_backend(int argc, char *argv[]) {
         }
 #else
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
-                         "Tailnet backend requested, but it is not compiled in "
-                         "(build with -DCAPIO_ENABLE_TAILNET=ON)");
+                         "Tailnet backend requested, but libtailscale support is not compiled in "
+                         "(build with -DCAPIO_TAILNET_LIBTAILSCALE=ON)");
         exit(EXIT_FAILURE);
 #endif
     }
+#endif
 
     if (backend_name == "mpisync") {
 #ifdef CAPIO_HAS_MPI

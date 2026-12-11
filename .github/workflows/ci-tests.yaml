@@ -108,7 +108,6 @@ jobs:
               jq                \
               pkg-config        \
               libprotobuf-dev   \
-              libcurl4-openssl-dev \
               protobuf-compiler \
               build-essential   \
               wget              \

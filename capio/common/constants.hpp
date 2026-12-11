@@ -28,8 +28,10 @@ constexpr long CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS         = 100;
 // CAPIO available discovery service
 constexpr char CAPIO_MCAST_PROTO_FLAG[]           = "mcast";
 constexpr char CAPIO_FS_PROTO_FLAG[]              = "fs";
+#ifdef CAPIO_HAS_TAILNET
 constexpr char CAPIO_HEADSCALE_PROTO_FLAG[]       = "headscale";
 constexpr int CAPIO_TAILNET_DEFAULT_PORT          = 7601;
+#endif
 constexpr char CAPIO_FS_DEFAULT_TOKEN_DIRECTORY[] = ".capio_tokens/";
 
 /// @brief FS variant: the record that the server sends in place of the entries of a directory, to
@@ -168,12 +170,18 @@ constexpr char CAPIO_SERVER_CONFIG_CACHE_LINE_SIZE_HELP[] =
     "Size of one cache line, in bytes. Applications must use the same value in "
     "CAPIO_CACHE_LINE_SIZE.";
 constexpr char CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP[] =
-    "How servers find each other: 'mcast' (UDP multicast), 'fs' (token files in a shared "
-    "directory) or 'headscale' (the node list of a Headscale server, for the 'tailnet' backend). "
+    "How servers find each other: 'mcast' (UDP multicast), "
+#ifdef CAPIO_HAS_TAILNET
+    "'fs' (token files in a shared directory) or 'headscale' (the node list of a Headscale "
+    "server, for the 'tailnet' backend). "
+#else
+    "or 'fs' (token files in a shared directory). "
+#endif
     "The settings of each one are in config below.";
 constexpr char CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP[] =
     "Multicast group used by the 'mcast' discovery.";
 constexpr char CAPIO_SERVER_CONFIG_MCAST_PORT_HELP[] = "UDP port used by the 'mcast' discovery.";
+#ifdef CAPIO_HAS_TAILNET
 constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP[] =
     "Base URL of the Headscale server, e.g. https://headscale.example.org ('headscale' "
     "discovery). Its API key is read from the CAPIO_HEADSCALE_API_KEY environment variable only, "
@@ -192,6 +200,7 @@ constexpr char CAPIO_SERVER_CONFIG_TAILNET_PORT_HELP[] =
     "Port on which every server listens inside the tailnet ('tailnet' backend).";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_STATE_DIR_HELP[] =
     "Directory where the node of the 'tailnet' backend keeps its state.";
+#endif
 constexpr char CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP[] =
     "Directory, shared by all nodes, where the servers leave their token files ('fs' "
     "discovery).";
@@ -253,9 +262,14 @@ constexpr char CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP[] =
 #else
     "'none' (single node) or 'mtcl'. "
 #endif
-    "'tailnet' (a Headscale virtual network, if built with it) is also available. "
-    "An unknown name falls back to 'none' with a warning. The settings of 'mtcl' and 'tailnet' are in config "
-    "below"
+#ifdef CAPIO_HAS_TAILNET
+    "'tailnet' (a Headscale virtual network) is also available. "
+#endif
+    "An unknown name falls back to 'none' with a warning. The settings of 'mtcl' "
+#ifdef CAPIO_HAS_TAILNET
+    "and 'tailnet' "
+#endif
+    "are in config below"
 #ifdef CAPIO_HAS_MPI
     "; 'none', 'mpi' and 'mpisync' have none."
 #else

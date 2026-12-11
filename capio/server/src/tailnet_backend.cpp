@@ -232,7 +232,10 @@ bool TailnetBackend::decode_frames(Connection &connection) {
                 return false;
             }
             connection.peer = std::move(request);
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Connected to %s", connection.peer.c_str());
+            // INFO is green: the connection is established in both directions
+            CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Successfully connected to server %s (%s)",
+                             connection.peer.c_str(),
+                             connection.dialed_host.empty() ? "incoming" : "outgoing");
         } else {
             if (connection.peer.empty()) {
                 LOG("Rejecting tailnet frame received before the hello");
