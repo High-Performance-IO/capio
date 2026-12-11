@@ -136,3 +136,26 @@ jobs:
           previous_tag: ${{ needs.version.outputs.previous }}
           prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
           make_latest: ${{ needs.version.outputs.prerelease == 'false' }}
+  # The HTML built by the doxygen job of ci-tests.yaml, served at https://capio.hpc4ai.it/capio/.
+  # Not in any other job's `needs`: a failure here does not block the release.
+  deploy-documentation:
+    name: "Deploy the documentation"
+    runs-on: ubuntu-24.04
+    needs: [ version, github ]
+    # Only for the first run of a release: pre-releases leave the published pages alone
+    if: ${{ needs.version.outputs.prerelease == 'false' && needs.version.outputs.exists == 'false' }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: documentation
+          path: html
+      - name: "Upload to capio.hpc4ai.it"
+        uses: appleboy/scp-action@v1.0.0
+        with:
+          host: capio.hpc4ai.it
+          username: capio-user
+          key: ${{ secrets.CAPIO_DOC_DEPLOY_KEY }}
+          rm: true
+          source: "html/"
+          strip_components: 1
+          target: /mnt/services/capio/nginx/html/capio
