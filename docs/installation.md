@@ -19,7 +19,7 @@ docker build -t capio .
 
 ### Requirements
 
-- Linux
+- Linux, with the GNU C library
 - `cmake >= 3.15`, `git`, `pkg-config` and a build tool such as `make` or `ninja`
 - A `C++17` (or newer) compiler. CI tests GCC 12–16 and Clang 13–23, on x86_64 and ARM64
 - `pthreads`
@@ -66,6 +66,11 @@ directory (`<dir>/lib` or `<dir>/lib64`) to `LD_LIBRARY_PATH`.
   buffers.
 - `-DCAPIO_SANITIZERS=address,undefined` (default empty): Build the server and the unit tests with these sanitizers.
 - `-DENABLE_COVERAGE=TRUE` (default `FALSE`): Collect code coverage. Only takes effect in `Debug` builds.
+
+> [!WARNING]
+> Use the logger only to debug short runs. It slows the workflow down heavily and writes huge log files, which can fill
+> up the file system. The logs record file names and the arguments of system calls: check them for sensitive
+> information before sharing them.
 
 If a requested file buffer is larger than the memory reported by `CAPIO_MEMORY_CHECKS`, the allocation is capped to
 that memory, and a warning is printed when it is less than 10% of the requested size:
