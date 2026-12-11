@@ -79,7 +79,7 @@ const std::vector<Option> &options() {
          std::string{CAPIO_MCAST_PROTO_FLAG},
          CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP,
          nullptr,
-         {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG}},
+         {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG, CAPIO_HEADSCALE_PROTO_FLAG}},
         {"capio.discovery.config.mcast.address", std::string{CAPIO_MCAST_ADV_DEFAULT_ADDR},
          CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP},
         {"capio.discovery.config.mcast.port",
@@ -91,6 +91,10 @@ const std::vector<Option> &options() {
          65535},
         {"capio.discovery.config.fs.token_directory", std::string{CAPIO_FS_DEFAULT_TOKEN_DIRECTORY},
          CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP},
+        {"capio.discovery.config.headscale.url", std::string{},
+         CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP},
+        {"capio.discovery.config.headscale.name_prefix", std::string{"capio-"},
+         CAPIO_SERVER_CONFIG_HEADSCALE_PREFIX_HELP},
         {"capio.backend.selected", std::string{"none"}, CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP},
         {"capio.backend.config.mtcl.protocol", std::string{CAPIO_MTCL_DEFAULT_PROTOCOL},
          CAPIO_SERVER_CONFIG_MTCL_PROTOCOL_HELP},
@@ -537,6 +541,14 @@ unsigned int RuntimeConfiguration::getMulticastDiscoveryPort() const {
 
 const std::string &RuntimeConfiguration::getFsDiscoveryTokenDirectory() const {
     return value<std::string>("capio.discovery.config.fs.token_directory");
+}
+
+const std::string &RuntimeConfiguration::getHeadscaleUrl() const {
+    return value<std::string>("capio.discovery.config.headscale.url");
+}
+
+const std::string &RuntimeConfiguration::getHeadscaleNamePrefix() const {
+    return value<std::string>("capio.discovery.config.headscale.name_prefix");
 }
 
 const std::string &RuntimeConfiguration::getBackendName() const {
