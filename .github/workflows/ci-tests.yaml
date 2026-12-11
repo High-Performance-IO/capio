@@ -18,12 +18,40 @@ permissions:
 #   3. format-check, codespell-check
 #   4. doxygen, sanitizers, memory-allocator-benchmark
 #   5. release (pushes to master only)
+# When no code or build file changed (see scripts/code_changed.sh), nothing is built or tested:
+# only format-check, codespell-check and doxygen run.
 jobs:
+  changes:
+    name: "Check what changed"
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: "Look for changes to the code"
+        id: changes
+        env:
+          # A pull request is checked out as its merge into the base branch, whose first parent
+          # is that branch. A push is compared with what the branch was before it.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          # Without a commit to compare with (new branch, forced push), test everything
+          code=true
+          if git cat-file -e "${BASE}^{commit}" 2> /dev/null; then
+            code=$(scripts/code_changed.sh "$BASE" HEAD)
+          fi
+          echo "Code changed: $code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   # ----------------------------------------------------------------------------
   # Stage 1: build and test
   # ----------------------------------------------------------------------------
   unit-tests:
     name: "Build ${{ matrix.build_type }} with ${{ matrix.compiler }} on ${{ matrix.os }}"
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -223,6 +251,8 @@ jobs:
 
   docker-check:
     name: "Check Docker image"
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -307,6 +337,8 @@ jobs:
 
   multinode-tests:
     name: "Backend multinode test with MTCL"
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -371,6 +403,8 @@ jobs:
   format-check:
     name: "Check clang-format conformance"
     needs: coverage
+    # Also when the tests were skipped, but not when something failed
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -385,6 +419,8 @@ jobs:
   codespell-check:
     name: "Check codespell conformance"
     needs: coverage
+    # Also when the tests were skipped, but not when something failed
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -397,6 +433,8 @@ jobs:
   doxygen:
     name: "Build Doxygen documentation"
     needs: [ format-check, codespell-check ]
+    # Also when the tests were skipped, but not when something failed
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -435,7 +473,8 @@ jobs:
 
   sanitizers:
     name: "Sanitizers (${{ matrix.sanitizers }})"
-    needs: [ format-check, codespell-check ]
+    needs: [ changes, format-check, codespell-check ]
+    if: ${{ !failure() && !cancelled() && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -552,7 +591,8 @@ jobs:
 
   memory-allocator-benchmark:
     name: "Benchmark memory allocator"
-    needs: [ format-check, codespell-check ]
+    needs: [ changes, format-check, codespell-check ]
+    if: ${{ !failure() && !cancelled() && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
     container:
       image: gcc:14

@@ -25,7 +25,7 @@ You don't need to modify your application code. Just follow these steps.
 
 Write a CAPIO-CL configuration file to inject streaming into your workflow. Refer to the
 [CAPIO-CL repository](https://github.com/High-Performance-IO/CAPIO-CL) and the
-[CAPIO-CL docs](https://capio.hpc4ai.it/docs/coord-language/) for details. A minimal example, `conf.json`:
+[CAPIO-CL docs](https://capio.hpc4ai.it/capiocl/) for details. A minimal example, `conf.json`:
 
 ```json
 {
@@ -146,5 +146,3 @@ and, by default, the `on_close:N` counters are kept in that directory.
 [High-Performance-IO/IO-pattern-benchmarks](https://github.com/High-Performance-IO/IO-pattern-benchmarks) contains
 producer, consumer and producer-consumer applications that exercise different file access patterns and workflow
 topologies, with a CAPIO-CL configuration and a script to run them on CAPIO.
-
-More documentation is available at [https://capio.hpc4ai.it/docs](https://capio.hpc4ai.it/docs).

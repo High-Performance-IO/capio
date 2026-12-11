@@ -1,7 +1,8 @@
 # CAPIO: Cross-Application Programmable I/O
 
 CAPIO is a middleware aimed at injecting streaming capabilities into workflow steps without changing the application
-codebase. It has been proven to work with C/C++ binaries, Fortran, Java, Python, and Bash.
+codebase, and at speeding up their bursts of writes. It has been proven to work with C/C++ binaries, Fortran, Java,
+Python, and Bash.
 
 [![codecov](https://codecov.io/gh/High-Performance-IO/capio/graph/badge.svg?token=6ATRB5VJO3)](https://codecov.io/gh/High-Performance-IO/capio)
 ![CI-Tests](https://github.com/High-Performance-IO/capio/actions/workflows/ci-tests.yaml/badge.svg)
@@ -87,9 +88,10 @@ LD_PRELOAD=libcapio_posix.so     \
 - [Configuration](docs/configuration.md): server options, backends and environment variables
 - [Upgrading and known limitations](docs/limitations.md)
 - [Development](docs/development.md): tests, code style, CI and releases
+- [Citing CAPIO](docs/citing.md): BibTeX entries
 
-More is available at [capio.hpc4ai.it/docs](https://capio.hpc4ai.it/docs). To report a bug or ask for help,
-[open an issue](https://github.com/High-Performance-IO/capio/issues/new).
+The same pages, with the source code reference, are at [capio.hpc4ai.it/capio](https://capio.hpc4ai.it/capio/). To
+report a bug or ask for help, [open an issue](https://github.com/High-Performance-IO/capio/issues/new).
 
 ## CAPIO team
 
