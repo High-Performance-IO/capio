@@ -13,21 +13,23 @@ struct HeadscalePeer {
     std::string name;
     /// Whether Headscale reports the node as connected to the control server
     bool online = false;
+    /// Tags of the node, e.g. "tag:capio"
+    std::vector<std::string> tags;
 };
 
 /**
  * @brief Decode the answer of the Headscale REST gateway to `GET /api/v1/node`.
  *
- * Only the nodes whose name starts with @p name_prefix are returned, so that a Headscale shared
- * with other uses lists only the CAPIO servers. The name is the `givenName` of the node, or its
+ * Only the nodes that have the tag @p tag are returned, so that a Headscale shared with other uses
+ * lists only the CAPIO servers. The name is the `givenName` of the node, or its
  * `name` when there is none.
  *
  * @param json Body of the HTTP answer.
- * @param name_prefix Prefix of the nodes of interest; empty accepts every node.
+ * @param tag Tag of the nodes of interest, e.g. "tag:capio"; empty accepts every node.
  * @throws std::runtime_error If @p json is not an answer of the node list.
  */
 std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json,
-                                                 const std::string &name_prefix);
+                                                 const std::string &tag);
 
 /**
  * @brief Build the token that the tailnet backend accepts in connect_to().
@@ -43,23 +45,23 @@ std::string headscale_peer_token(const std::string &own_token, const std::string
  *
  * Nothing is advertised: joining the tailnet is what announces a server. The list of nodes is
  * read at every interval through the REST gateway of Headscale, and each node that is online,
- * is not this one and has the configured name prefix is handed to Backend::connect_to().
+ * is not this one and has the configured tag is handed to Backend::connect_to().
  */
 class HeadscaleDiscoveryInterface : public DiscoveryInterface {
     std::string url;
     std::string api_key;
-    std::string name_prefix;
+    std::string tag;
     std::thread *poll_thread = nullptr;
 
   public:
     /**
      * @param headscale_url Base URL of Headscale, e.g. https://headscale.example.org
      * @param headscale_api_key API key of Headscale (never logged)
-     * @param node_name_prefix Only nodes with this name prefix are CAPIO servers
+     * @param node_tag Only the nodes with this tag are CAPIO servers (empty: all)
      * @throws std::runtime_error If the URL or the API key are empty.
      */
     HeadscaleDiscoveryInterface(std::string headscale_url, std::string headscale_api_key,
-                                std::string node_name_prefix);
+                                std::string node_tag);
 
     ~HeadscaleDiscoveryInterface() override;
 

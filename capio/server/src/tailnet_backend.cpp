@@ -4,6 +4,7 @@
 #include "utils/server_state.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
@@ -82,6 +83,23 @@ ssize_t write_no_signal(int fd, const unsigned char *data, size_t size) {
     return written;
 }
 } // namespace
+
+std::string tailnet_hostname_from(const std::string &host_name) {
+    std::string label = host_name.substr(0, host_name.find('.'));
+    for (auto &c : label) {
+        c = std::isalnum(static_cast<unsigned char>(c))
+                ? static_cast<char>(std::tolower(static_cast<unsigned char>(c)))
+                : '-';
+    }
+    label.resize(std::min<size_t>(label.size(), 63));
+    const auto first = label.find_first_not_of('-');
+    if (first == std::string::npos) {
+        return "capio";
+    }
+    label.erase(0, first);
+    label.erase(label.find_last_not_of('-') + 1);
+    return label;
+}
 
 TailnetBackend::TailnetBackend(std::unique_ptr<TailnetTransport> transport_,
                                std::string tailnet_hostname_, const unsigned int port_)

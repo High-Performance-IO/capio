@@ -184,18 +184,22 @@ constexpr char CAPIO_SERVER_CONFIG_MCAST_PORT_HELP[] = "UDP port used by the 'mc
 #ifdef CAPIO_HAS_TAILNET
 constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP[] =
     "Base URL of the Headscale server, e.g. https://headscale.example.org ('headscale' "
-    "discovery). Its API key is read from the CAPIO_HEADSCALE_API_KEY environment variable only, "
-    "so that it is never written in a file or printed.";
-constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_PREFIX_HELP[] =
-    "Only the Headscale nodes whose name starts with this prefix are CAPIO servers ('headscale' "
     "discovery).";
+constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_TAG_HELP[] =
+    "Only the Headscale nodes with this tag are CAPIO servers ('headscale' discovery). Empty: "
+    "every node. The tag is the one of the pre-auth key that the servers join with.";
+constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_API_KEY_HELP[] =
+    "API key of Headscale, to read its node list ('headscale' discovery). It is a secret: "
+    "--print-config shows it.";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_URL_HELP[] =
-    "Base URL of the Headscale server that the 'tailnet' backend joins. The pre-auth key is read "
-    "from the CAPIO_TAILNET_AUTHKEY environment variable only, so that it is never written in a "
-    "file or printed.";
+    "Base URL of the Headscale server that the 'tailnet' backend joins.";
+constexpr char CAPIO_SERVER_CONFIG_TAILNET_AUTH_KEY_HELP[] =
+    "Pre-auth key to join the Headscale server ('tailnet' backend). It is a secret: "
+    "--print-config shows it.";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_HOSTNAME_HELP[] =
-    "Name of this server in the tailnet ('tailnet' backend). Empty: 'capio-' followed by the host "
-    "name. With the 'headscale' discovery, it must start with its name_prefix.";
+    "Name of this server in the tailnet ('tailnet' backend). Empty: the host name of this machine "
+    "(its first label, as a valid DNS name), like the node name of the other backends. It must be "
+    "unique in the tailnet.";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_PORT_HELP[] =
     "Port on which every server listens inside the tailnet ('tailnet' backend).";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_STATE_DIR_HELP[] =

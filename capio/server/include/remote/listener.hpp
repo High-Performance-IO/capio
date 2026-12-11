@@ -84,23 +84,23 @@ inline Backend *select_backend(int argc, char *argv[]) {
 #ifdef CAPIO_HAS_LIBTAILSCALE
         LOG("backend selected: tailnet");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with tailnet backend");
-        // The key stays out of the configuration, which can be printed
-        const char *auth_key = std::getenv("CAPIO_TAILNET_AUTHKEY");
-        if (configuration.getTailnetControlUrl().empty() || auth_key == nullptr ||
-            *auth_key == '\0') {
+        if (configuration.getTailnetControlUrl().empty() ||
+            configuration.getTailnetAuthKey().empty()) {
             CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
                              "The tailnet backend needs capio.backend.config.tailnet.control_url "
-                             "and the CAPIO_TAILNET_AUTHKEY environment variable");
+                             "and capio.backend.config.tailnet.auth_key (or CAPIO_TAILNET_AUTHKEY)");
             exit(EXIT_FAILURE);
         }
+        // Like the node name of the other backends, the name defaults to the host name
         std::array<char, HOST_NAME_MAX + 1> host{};
         gethostname(host.data(), HOST_NAME_MAX);
         const std::string tailnet_hostname = configuration.getTailnetHostname().empty()
-                                                 ? std::string{"capio-"} + host.data()
+                                                 ? tailnet_hostname_from(host.data())
                                                  : configuration.getTailnetHostname();
         try {
             return new TailnetBackend(
-                make_libtailscale_transport(configuration.getTailnetControlUrl(), auth_key,
+                make_libtailscale_transport(configuration.getTailnetControlUrl(),
+                                            configuration.getTailnetAuthKey(),
                                             tailnet_hostname, configuration.getTailnetStateDir()),
                 tailnet_hostname, configuration.getTailnetPort());
         } catch (const std::exception &error) {

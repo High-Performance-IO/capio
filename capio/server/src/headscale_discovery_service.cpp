@@ -24,7 +24,7 @@ std::string scalar_field(const YAML::Node &node, const char *key) {
 } // namespace
 
 std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json,
-                                                 const std::string &name_prefix) {
+                                                 const std::string &tag) {
     // JSON is a subset of YAML, so the parser that CAPIO already has reads the answer.
     YAML::Node root;
     try {
@@ -55,12 +55,23 @@ std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json,
         if (name.empty()) {
             name = scalar_field(node, "name");
         }
-        if (name.empty() || name.compare(0, name_prefix.size(), name_prefix) != 0) {
+        if (name.empty()) {
+            continue;
+        }
+        std::vector<std::string> tags;
+        if (const YAML::Node list = node["tags"]; list.IsDefined() && list.IsSequence()) {
+            for (const auto &item : list) {
+                if (item.IsScalar()) {
+                    tags.push_back(item.Scalar());
+                }
+            }
+        }
+        if (!tag.empty() && std::find(tags.begin(), tags.end(), tag) == tags.end()) {
             continue;
         }
         const std::string online_text = scalar_field(node, "online");
         const bool online             = online_text == "true";
-        peers.push_back({std::move(name), online});
+        peers.push_back({std::move(name), online, std::move(tags)});
     }
     return peers;
 }
@@ -114,7 +125,7 @@ std::string fetch_node_list(const std::string &url, const std::string &api_key) 
 }
 
 void headscale_discovery_service(const std::atomic_bool *terminate, const std::string &url,
-                                 const std::string &api_key, const std::string &name_prefix,
+                                 const std::string &api_key, const std::string &tag,
                                  const std::string &own_token, const unsigned int delay_ms) {
     START_LOG(gettid(), "call(url=%s)", url.c_str());
     // Own name in Headscale: the host of the token this server advertises
@@ -127,7 +138,7 @@ void headscale_discovery_service(const std::atomic_bool *terminate, const std::s
         try {
             std::set<std::string> online;
             for (const auto &peer : parse_headscale_nodes(fetch_node_list(url, api_key),
-                                                          name_prefix)) {
+                                                          tag)) {
                 if (!peer.online || peer.name == own_name) {
                     continue;
                 }
@@ -165,12 +176,12 @@ void headscale_discovery_service(const std::atomic_bool *terminate, const std::s
 
 HeadscaleDiscoveryInterface::HeadscaleDiscoveryInterface(std::string headscale_url,
                                                          std::string headscale_api_key,
-                                                         std::string node_name_prefix)
+                                                         std::string node_tag)
     : url(std::move(headscale_url)), api_key(std::move(headscale_api_key)),
-      name_prefix(std::move(node_name_prefix)) {
+      tag(std::move(node_tag)) {
     if (url.empty() || api_key.empty()) {
         throw std::runtime_error("Headscale discovery needs capio.discovery.config.headscale.url "
-                                 "and an API key (CAPIO_HEADSCALE_API_KEY)");
+                                 "and capio.discovery.config.headscale.api_key");
     }
     while (url.back() == '/') {
         url.pop_back();
@@ -182,7 +193,7 @@ HeadscaleDiscoveryInterface::~HeadscaleDiscoveryInterface() { stop(); }
 void HeadscaleDiscoveryInterface::start(const std::string &token, unsigned int adv_delay) {
     advertisement_token = token;
     poll_thread         = new std::thread(headscale_discovery_service, &terminate, url, api_key,
-                                          name_prefix, advertisement_token, adv_delay);
+                                          tag, advertisement_token, adv_delay);
 }
 
 void HeadscaleDiscoveryInterface::stop() {
