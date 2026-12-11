@@ -105,40 +105,16 @@ void ClientManager::removeClient(const pid_t tid) {
     }(tid, app_name));
 }
 
-bool ClientManager::replyToClient(const pid_t tid, const off64_t offset) {
-    START_LOG(gettid(), "call(tid=%d, offset=%ld)", tid, offset);
+bool ClientManager::_reply(const pid_t tid, const void *reply, const size_t size) {
+    START_LOG(gettid(), "call(tid=%d, size=%zu)", tid, size);
     const std::shared_lock lock(responses_mutex);
     const auto response = responses.find(tid);
     if (response == responses.end()) {
         LOG("Client %d is gone: reply dropped", tid);
         return false;
     }
-    response->second.write(&offset);
+    response->second.write(static_cast<const off64_t *>(reply), size);
     return true;
-}
-
-bool ClientManager::replyToClient(const pid_t tid, const struct stat &statbuf) {
-    START_LOG(gettid(), "call(tid=%d, size=%ld)", tid, statbuf.st_size);
-    const std::shared_lock lock(responses_mutex);
-    const auto response = responses.find(tid);
-    if (response == responses.end()) {
-        LOG("Client %d is gone: reply dropped", tid);
-        return false;
-    }
-    response->second.write(reinterpret_cast<const off64_t *>(&statbuf), sizeof(statbuf));
-    return true;
-}
-
-void ClientManager::replyToClient(const int tid, const off64_t offset, char *buf,
-                                  const off64_t count) {
-    START_LOG(gettid(), "call(tid=%d, buf=0x%08x, offset=%ld, count=%ld)", tid, buf, offset, count);
-
-    if (const auto out = data_buffers.find(tid); out != data_buffers.end()) {
-        this->replyToClient(tid, offset + count);
-        out->second.ServerToClient.write(buf + offset, count);
-        return;
-    }
-    throw std::runtime_error("Err: no such buffer for provided tid");
 }
 
 void ClientManager::replyToClientWithData(const pid_t tid, const off64_t end_offset,

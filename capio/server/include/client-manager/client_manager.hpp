@@ -67,6 +67,10 @@ class ClientManager {
     mutable std::unordered_map<std::string, std::unordered_set<std::string>>
         files_created_by_app_name;
 
+    /// @brief Write the @p size bytes of @p reply to the reply queue of @p tid
+    /// @return false if the client is gone: the reply is dropped
+    bool _reply(pid_t tid, const void *reply, size_t size);
+
   public:
     ClientManager();
 
@@ -97,26 +101,19 @@ class ClientManager {
     void removeClient(pid_t tid);
 
     /**
-     * Send an offset and associate data to client identified by tid
-     * @param tid
-     * @param offset
-     * @param buf
-     * @param count
-     */
-    void replyToClient(int tid, off64_t offset, char *buf, off64_t count);
-
-    /**
      * Send an offset as a reply to a request to a connected client
      * @param tid
      * @param offset
      * @return false if the client is gone: the reply is dropped
      */
-    bool replyToClient(pid_t tid, off64_t offset);
+    bool replyToClient(pid_t tid, off64_t offset) { return _reply(tid, &offset, sizeof(offset)); }
 
-    /// @brief Answer a stat of client @p tid. Only st_size, st_mode, st_uid and st_gid are set: a
-    /// st_size of -1 (no such file) or CAPIO_REPLY_EXCLUDED means the others are not.
+    /// @brief Answer a stat of client @p tid. Only st_size, st_mode, st_uid, st_gid and the times
+    /// are set: a st_size of -1 (no such file) or CAPIO_REPLY_EXCLUDED means the others are not.
     /// @return false if the client is gone
-    bool replyToClient(pid_t tid, const struct stat &statbuf);
+    bool replyToClient(pid_t tid, const struct stat &statbuf) {
+        return _reply(tid, &statbuf, sizeof(statbuf));
+    }
 
     /**
      * @brief Reply @p end_offset to @p tid, then send it the @p size bytes of @p data, as a read
