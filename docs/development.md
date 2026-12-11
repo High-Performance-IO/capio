@@ -69,6 +69,10 @@ failure stops the stages that follow:
 4. Doxygen build, tests with sanitizers, and the memory allocator benchmark
 5. Release, on pushes to `master` only
 
+When a pull request or a push only changes documentation (Markdown files, `docs/`, `doxy/`, or comments of C and C++
+files), nothing is built or tested: only the format, spelling and Doxygen checks run.
+`scripts/code_changed.sh <base> <head>` tells whether two commits differ in more than that.
+
 A release is made from the version in `CMakeLists.txt`, if there is no tag for it yet. A version with a suffix
 (`CAPIO_VERSION_SUFFIX`, such as `-alpha.1`) becomes a GitHub pre-release; a version without it becomes a release, and
 its Docker image is pushed and the Doxygen documentation is deployed to <https://capio.hpc4ai.it/capio/>, using the
