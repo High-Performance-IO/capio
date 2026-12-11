@@ -1,0 +1,312 @@
+# Tailnet: CAPIO servers over a private virtual network
+
+The `tailnet` backend lets CAPIO servers that cannot reach each other directly (different sites, NAT, firewalls)
+exchange data over a private virtual network that only CAPIO sees:
+
+```
+   site A (NAT)                        public IP                       site B (NAT)
+ ┌──────────────┐                 ┌───────────────┐                 ┌──────────────┐
+ │ capio_server │──── control ───▶│   Headscale   │◀─── control ────│ capio_server │
+ │  (userspace  │   (enrolment,   │  + DERP relay │   (enrolment,   │  (userspace  │
+ │  WireGuard)  │    node list)   └───────────────┘    node list)   │  WireGuard)  │
+ └──────┬───────┘                                                    └───────┬──────┘
+        └───────────── direct WireGuard tunnel, or via the DERP relay ───────┘
+```
+
+- **Headscale** is the control server, hosted by you. Servers enroll with it and it tells each one how to reach the
+  others. It never sees the data.
+- Each `capio_server` is a **userspace WireGuard node** (libtailscale): no root, no TUN device, no system-wide
+  Tailscale, invisible to the rest of the machine.
+- **Discovery** reads the node list from Headscale, so servers find each other dynamically as they come and go.
+- NAT traversal comes for free. If a direct tunnel is impossible, the traffic goes through the DERP relay embedded in
+  Headscale (still encrypted end to end).
+
+Throughput is that of a userspace network stack (a few Gbit/s at best). It suits edge links; keep the `mtcl` backend
+for a fast local fabric.
+
+This guide has three parts: [deploy Headscale](#1-deploy-headscale), [build CAPIO with the feature](#2-build-capio), and
+[run the servers](#3-run-the-servers).
+
+## 1. Deploy Headscale
+
+Tested with Headscale **v0.29.8**. Pin the version you tested; the configuration changes between releases.
+
+### Requirements
+
+- A machine with a **public IP address** that you control, with Docker and Docker Compose.
+- A DNS name for it, e.g. `hs.example.org` (an `A` record to the public IP), or a free name from
+  [sslip.io](#no-domain-use-sslipio).
+- These ports open towards the internet (firewall and cloud security group):
+
+  | Port     | Use                                                                 |
+  |----------|---------------------------------------------------------------------|
+  | 443/tcp  | Headscale (control protocol, REST API) and the embedded DERP relay  |
+  | 80/tcp   | Let's Encrypt certificate challenge (HTTP-01) and renewal           |
+  | 3478/udp | STUN, which helps nodes find a direct path through their NATs       |
+
+### No domain? Use sslip.io
+
+[sslip.io](https://sslip.io) is a wildcard DNS service: the name `203-0-113-10.sslip.io` resolves to `203.0.113.10`, so
+you get a DNS name without owning a domain. Write your public IP with dashes and use that name wherever this guide says
+`hs.example.org`: in `server_url`, in `tls_letsencrypt_hostname`, and in the `control_url` and `headscale.url` of the
+CAPIO servers.
+
+- sslip.io only provides the name. You still need a TLS certificate, and Headscale's built-in Let's Encrypt gets one for
+  that name as usual (public port 80 must reach Headscale). A self-signed certificate does not work: libtailscale
+  validates the certificate and cannot skip the check.
+- All `*.sslip.io` names share Let's Encrypt's rate limits with every other sslip.io user. If the certificate request
+  fails with a rate-limit error, wait and retry, or use your own domain. This was not tested here.
+- Do not fall back to plain HTTP outside a quick local test: the API key would travel unencrypted, and the embedded DERP
+  relay (the fallback for nodes behind strict NATs) needs HTTPS.
+- The name is tied to the IP: if the IP changes, the name, `server_url` and every server's configuration change with it.
+
+### Files
+
+```bash
+mkdir -p ~/headscale/{config,lib} && cd ~/headscale
+curl -fsSL https://raw.githubusercontent.com/juanfont/headscale/v0.29.8/config-example.yaml \
+  -o config/config.yaml
+```
+
+Edit `config/config.yaml`. These are the keys to change (all exist in the example; leave the others as they are):
+
+```yaml
+server_url: https://hs.example.org         # what the nodes use; must be https for the DERP relay
+listen_addr: 0.0.0.0:443
+
+# Certificate from Let's Encrypt, obtained and renewed by Headscale itself
+acme_email: you@example.org
+tls_letsencrypt_hostname: hs.example.org
+tls_letsencrypt_listen: ":80"
+tls_letsencrypt_challenge_type: HTTP-01
+
+derp:
+  server:
+    enabled: true                          # relay for the nodes that cannot connect directly
+    ipv4: 203.0.113.10                     # the public IP of this machine
+    ipv6: "2001:db8::10"                   # remove this line if the machine has no public IPv6
+    stun_listen_addr: "0.0.0.0:3478"
+  urls: []                                 # do not use the public DERP relays of Tailscale Inc.
+
+dns:
+  magic_dns: true
+  base_domain: capio.internal              # any name, but not under the domain of server_url
+
+policy:
+  mode: file
+  path: /etc/headscale/policy.hujson
+
+node:
+  ephemeral:
+    inactivity_timeout: 5m                 # an ephemeral node that is gone leaves the list after 5 minutes
+```
+
+Keep `metrics_listen_addr` and `grpc_listen_addr` on `127.0.0.1`. Check the file:
+
+```bash
+docker run --rm -v "$PWD/config:/etc/headscale:ro" -v "$PWD/lib:/var/lib/headscale" \
+  docker.io/headscale/headscale:v0.29.8 configtest
+```
+
+### Access policy: only CAPIO nodes talk to each other
+
+Without a policy every node can reach every other one. Create `config/policy.hujson`:
+
+```jsonc
+{
+  // Who may put the tag on a node: the user "capio" (note the trailing @)
+  "tagOwners": {
+    "tag:capio": ["capio@"]
+  },
+  // CAPIO nodes can talk to each other on the CAPIO port, and nothing else
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["tag:capio"],
+      "dst": ["tag:capio:7601"]
+    }
+  ]
+}
+```
+
+7601 is `capio.backend.config.tailnet.port`; change both if you change it. A personal device on the same Headscale is
+not able to reach (or even see) the CAPIO nodes.
+
+### Run it
+
+`docker-compose.yml`:
+
+```yaml
+services:
+  headscale:
+    image: docker.io/headscale/headscale:v0.29.8
+    container_name: headscale
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /var/run/headscale
+    ports:
+      - "80:80"
+      - "443:443"
+      - "3478:3478/udp"
+    volumes:
+      - ./config:/etc/headscale:ro
+      - ./lib:/var/lib/headscale          # database, keys and certificates: back it up
+    command: serve
+    healthcheck:
+      test: ["CMD", "headscale", "health"]
+```
+
+```bash
+docker compose up -d
+docker compose logs -f headscale          # wait for "listening and serving HTTP on: 0.0.0.0:443"
+curl https://hs.example.org/health        # {"status":"pass"}
+```
+
+The first start asks Let's Encrypt for a certificate: it fails if port 80 is not reachable from the internet or the DNS
+name does not point to this machine yet. The container has no shell: run the commands below with `docker exec`.
+
+> Already have a reverse proxy (Caddy, nginx) on that machine? (This variant was not tested.) Leave the `tls_*` keys empty, let Headscale listen on
+> `127.0.0.1:8080`, and proxy `https://hs.example.org` to it **with WebSocket/HTTP upgrade enabled**. The embedded DERP
+> relay and STUN still need 443 and 3478/udp to reach Headscale.
+
+### Create the user and the keys
+
+```bash
+alias hs='docker exec headscale headscale'
+
+hs users create capio
+hs users list                              # note the ID of "capio" (1 on a new installation)
+
+# Pre-auth key that the CAPIO servers use to join the network.
+# Reusable (all servers use it), ephemeral (a node leaves the list when its server stops) and tagged.
+hs preauthkeys create --user 1 --reusable --ephemeral --tags tag:capio --expiration 24h
+
+# API key that the discovery uses to read the node list (shown once)
+hs apikeys create --expiration 90d
+```
+
+Both keys are secrets: you put them in the CAPIO configuration file of each node (see section 3), so protect that file. A pre-auth key is needed only when a server starts, so a short expiration is fine; create a new
+one before the next run. To revoke a key early: `hs preauthkeys expire --id <ID>` and `hs apikeys expire --prefix <PREFIX>`.
+
+Reload the policy after editing it, without a restart: `docker kill -s HUP headscale`.
+
+### Check it from the outside
+
+```bash
+curl -H "Authorization: Bearer <API key>" https://hs.example.org/api/v1/node
+# {"nodes":[]}     (no servers yet)
+```
+
+The answer is `401 Unauthorized` with a wrong key. Anyone can reach this URL, so treat the API key accordingly.
+
+## 2. Build CAPIO
+
+The feature is **off by default**: without the flag nothing of it is compiled, no dependency is looked for, and the
+configuration keys, backend and discovery below do not exist.
+
+```bash
+cmake -S . -B build -DCAPIO_ENABLE_TAILNET=ON
+cmake --build build
+```
+
+| CMake option                     | Default | Meaning                                                                                       |
+|----------------------------------|---------|-----------------------------------------------------------------------------------------------|
+| `CAPIO_ENABLE_TAILNET`           | `OFF`   | The `tailnet` backend and the `headscale` discovery. Needs libcurl (`libcurl4-openssl-dev`). |
+| `CAPIO_TAILNET_LIBTAILSCALE`     | `ON`    | With the flag above: the real network transport. `OFF` builds only the code and the tests.    |
+| `CAPIO_LIBTAILSCALE_GIT_TAG`     | `main`  | Tag or commit of libtailscale to build; pin it for reproducible builds.                       |
+
+libtailscale (`tailscale.h` and `libtailscale`) is used if installed. Otherwise it is downloaded and built, which needs
+the **Go** toolchain (upstream asks for a very recent version, 1.27 at the time of writing) and takes a few minutes.
+
+## 3. Run the servers
+
+On every node (the nodes need only outbound access to `hs.example.org`), with this configuration file:
+
+```yaml
+capio:
+  backend:
+    selected: tailnet
+    config:
+      - tailnet:
+          control_url: https://hs.example.org
+          auth_key: "hskey-auth-..."      # the pre-auth key
+  discovery:
+    selected: headscale
+    config:
+      - headscale:
+          url: https://hs.example.org
+          api_key: "hskey-api-..."        # the API key
+```
+
+```bash
+capio_server capio.yaml
+```
+
+The two keys are secrets, and `capio_server --print-config` shows them. They can also come from the environment
+(`CAPIO_TAILNET_AUTHKEY`, `CAPIO_HEADSCALE_API_KEY`); when both are set, the file wins.
+
+The names:
+
+- A server joins the tailnet with the **host name of its machine**, like the node name of the other backends (its first
+  label, lower case, as a valid DNS name: `Node_1.cluster.org` becomes `node-1`). Set
+  `capio.backend.config.tailnet.hostname` to choose another one. Names must be **unique**: Headscale renames a duplicate
+  (`node1-1`), and the servers would no longer find each other by name.
+- The discovery connects to the nodes that have the tag `capio.discovery.config.headscale.tag` (default `tag:capio`),
+  which is the tag of the pre-auth key: the names do not matter.
+- All servers listen on the same port (`capio.backend.config.tailnet.port`, default 7601).
+- `capio.backend.config.tailnet.state_dir` (default `.capio_tailnet`) holds the node identity. Use a different directory
+  for each server if several run in one place.
+
+### What you should see
+
+```
+Starting CAPIO with tailnet backend
+Tailnet backend listening as n1 on port 7601
+Server instance successfully started!
+Discovered server n2 (tailnet:n2:7601)                        <- yellow
+Successfully connected to server n2 (outgoing)                   <- green
+```
+
+The other server prints `Discovered server n1 ...` and `Successfully connected to server n1 (incoming)`. The
+server with the smaller name dials; the other waits. The lines of the embedded Go client (`tsnet running ...`) are also
+printed on startup.
+
+On the Headscale machine, `hs nodes list` shows the servers by their host name, tagged `tag:capio`, ephemeral and
+connected. They disappear a few minutes after their server stops.
+
+### Troubleshooting
+
+| Symptom                                                         | Cause and fix                                                                                                     |
+|-----------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
+| `Tailnet backend failed: cannot join the tailnet`               | Wrong `control_url`, expired or mistyped `auth_key`, or no outbound access to Headscale.             |
+| `Headscale discovery failed: Headscale answered HTTP 401`       | Wrong or expired `api_key`. The message is printed once per outage.                              |
+| `Headscale discovery failed: ...` with a TLS or connection error | `url` unreachable from this node, or the certificate is not valid yet (see the Let's Encrypt note above).         |
+| Servers join (`hs nodes list`) but never get `Discovered ...`   | The node does not have the discovery `tag` (the pre-auth key was created without `--tags`), or the server is not `Connected` in Headscale.                   |
+| `Discovered ...` but no `Successfully connected`                | The policy blocks the port (check `tagOwners`, the tag on the key, and that the port is `capio.backend...tailnet.port`), or the other server is not running its backend. |
+| Works in the lab, not across sites                              | UDP 3478 or 443 closed on the Headscale machine, so there is no STUN and no relay. Check the firewall.            |
+| `Backend tailnet does not exist`                                | CAPIO was built without `-DCAPIO_ENABLE_TAILNET=ON`.                                                              |
+| `libtailscale support is not compiled in`                       | Built with `-DCAPIO_TAILNET_LIBTAILSCALE=OFF`.                                                                    |
+
+## Try it locally first (Docker only)
+
+To rehearse everything on one machine without a public IP, run Headscale over plain HTTP and two servers on a Docker
+network. Use the configuration of section 1 with `server_url: http://hs:8080`, `listen_addr: 0.0.0.0:8080`, no `tls_*`
+keys and no embedded DERP:
+
+```bash
+docker network create hsnet
+docker run -d --name hs --network hsnet -v "$PWD/config:/etc/headscale:ro" -v "$PWD/lib:/var/lib/headscale" \
+  --tmpfs /var/run/headscale docker.io/headscale/headscale:v0.29.8 serve
+# create the user and the keys as above (docker exec hs headscale ...), then start two containers with
+# `--network hsnet --hostname n1` and `--hostname n2` that run capio_server with the commands of section 3.
+```
+
+## Security notes
+
+- Use **ephemeral, tagged, short-lived** pre-auth keys and the ACL above, so that only CAPIO nodes reach each other.
+- The REST API of Headscale is served on the same public port as the nodes: protect the API key, and expire it when you
+  no longer need it. It is read-only for CAPIO (the discovery only lists nodes).
+- `auth_key` and `api_key` are in the configuration file (or the environment): keep the file readable only by the user
+  running the server, and never commit it. `--print-config` prints them.
+- The state directory (`state_dir`) contains the private key of the node: keep it private to the user running the server.

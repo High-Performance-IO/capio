@@ -59,6 +59,16 @@ else ()
     message(STATUS "MPI backends disabled (MPI CXX not found)")
 endif ()
 find_package(Threads REQUIRED)
+#####################################
+# Tailnet (Headscale) support: nothing of it is built, searched or fetched unless asked for
+#####################################
+option(CAPIO_ENABLE_TAILNET "Build the tailnet backend and the Headscale discovery (needs libcurl)" OFF)
+set(CAPIO_LIBTAILSCALE_GIT_TAG "main" CACHE STRING "Tag or commit of libtailscale to build when it is not installed")
+option(CAPIO_TAILNET_LIBTAILSCALE "With CAPIO_ENABLE_TAILNET: also build the libtailscale transport (needs libtailscale, or Go to build it)" ON)
+if (CAPIO_ENABLE_TAILNET)
+    find_package(CURL REQUIRED)
+    message(STATUS "Tailnet backend and Headscale discovery enabled")
+endif ()
 
 #####################################
 # Definitions
@@ -188,6 +198,45 @@ elseif (TARGET yaml-cpp)
 endif ()
 if (CAPIO_USE_EXTERNAL_YAML_CPP)
     message(STATUS "Using pre-installed yaml-cpp (${CAPIO_YAML_CPP_TARGET})")
+endif ()
+
+# libtailscale: the installed one, else built from source (needs Go)
+set(CAPIO_TAILSCALE_TARGET "")
+if (CAPIO_ENABLE_TAILNET AND CAPIO_TAILNET_LIBTAILSCALE)
+    find_path(TAILSCALE_INCLUDE_DIR NAMES tailscale.h)
+    find_library(TAILSCALE_LIBRARY NAMES tailscale libtailscale)
+    if (TAILSCALE_INCLUDE_DIR AND TAILSCALE_LIBRARY)
+        message(STATUS "Using pre-installed libtailscale (${TAILSCALE_LIBRARY})")
+        add_library(capio_tailscale UNKNOWN IMPORTED)
+        set_target_properties(capio_tailscale PROPERTIES
+                IMPORTED_LOCATION "${TAILSCALE_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${TAILSCALE_INCLUDE_DIR}")
+    else ()
+        find_program(CAPIO_GO_EXECUTABLE go)
+        if (NOT CAPIO_GO_EXECUTABLE)
+            message(FATAL_ERROR "CAPIO_TAILNET_LIBTAILSCALE needs an installed libtailscale, or Go to build it (or set it OFF)")
+        endif ()
+        message(STATUS "Building libtailscale from source")
+        include(ExternalProject)
+        ExternalProject_Add(libtailscale_external
+                GIT_REPOSITORY https://github.com/tailscale/libtailscale.git
+                GIT_TAG ${CAPIO_LIBTAILSCALE_GIT_TAG}
+                GIT_SHALLOW TRUE
+                CONFIGURE_COMMAND ""
+                BUILD_IN_SOURCE TRUE
+                BUILD_COMMAND make c-archive
+                INSTALL_COMMAND ""
+                BUILD_BYPRODUCTS <SOURCE_DIR>/libtailscale.a)
+        ExternalProject_Get_Property(libtailscale_external SOURCE_DIR)
+        file(MAKE_DIRECTORY "${SOURCE_DIR}")
+        add_library(capio_tailscale STATIC IMPORTED)
+        set_target_properties(capio_tailscale PROPERTIES
+                IMPORTED_LOCATION "${SOURCE_DIR}/libtailscale.a"
+                INTERFACE_INCLUDE_DIRECTORIES "${SOURCE_DIR}"
+                INTERFACE_LINK_LIBRARIES "Threads::Threads;${CMAKE_DL_LIBS}")
+        add_dependencies(capio_tailscale libtailscale_external)
+    endif ()
+    set(CAPIO_TAILSCALE_TARGET capio_tailscale)
 endif ()
 
 macro(capio_fetch_server_deps)

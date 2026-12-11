@@ -59,3 +59,7 @@ cmake_test_discovery*.json
 .devcontainer
 .DS_Store
 *.alive_connection
+
+# Tailnet: node state (private key) and local configs with secret keys
+.capio_tailnet/
+capio-tailnet.yaml

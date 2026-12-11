@@ -68,11 +68,23 @@ class RuntimeConfiguration final {
     [[nodiscard]] const std::string &getMulticastDiscoveryAddress() const;
     [[nodiscard]] unsigned int getMulticastDiscoveryPort() const;
     [[nodiscard]] const std::string &getFsDiscoveryTokenDirectory() const;
+#ifdef CAPIO_HAS_TAILNET
+    [[nodiscard]] const std::string &getHeadscaleUrl() const;
+    [[nodiscard]] const std::string &getHeadscaleTag() const;
+    [[nodiscard]] const std::string &getHeadscaleApiKey() const;
+#endif
 
     [[nodiscard]] const std::string &getBackendName() const;
     [[nodiscard]] const std::string &getMtclProtocol() const;
     [[nodiscard]] int getMtclPort() const;
     [[nodiscard]] int getMtclPollInterval() const;
+#ifdef CAPIO_HAS_TAILNET
+    [[nodiscard]] const std::string &getTailnetControlUrl() const;
+    [[nodiscard]] const std::string &getTailnetAuthKey() const;
+    [[nodiscard]] const std::string &getTailnetHostname() const;
+    [[nodiscard]] int getTailnetPort() const;
+    [[nodiscard]] const std::string &getTailnetStateDir() const;
+#endif
 
     /// @brief How long a lookup of a file's home waits for the other servers to answer
     [[nodiscard]] std::chrono::milliseconds getLocationQueryTimeout() const;
