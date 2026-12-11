@@ -59,6 +59,12 @@ else ()
     message(STATUS "MPI backends disabled (MPI CXX not found)")
 endif ()
 find_package(Threads REQUIRED)
+find_package(CURL QUIET)
+if (CURL_FOUND)
+    message(STATUS "Headscale discovery enabled")
+else ()
+    message(STATUS "Headscale discovery disabled (libcurl not found)")
+endif ()
 
 #####################################
 # Definitions

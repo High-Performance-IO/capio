@@ -2,6 +2,7 @@
 #define CAPIO_DISCOVERY_HPP
 
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -91,6 +92,12 @@ inline DiscoveryService *select_discovery_service() {
     if (config.getDiscoveryType() == CAPIO_MCAST_PROTO_FLAG) {
         return new DiscoveryService(std::make_unique<MulticastDiscoveryInterface>(
             config.getMulticastDiscoveryAddress(), config.getMulticastDiscoveryPort()));
+    } else if (config.getDiscoveryType() == CAPIO_HEADSCALE_PROTO_FLAG) {
+        // The API key stays out of the configuration, which can be printed
+        const char *api_key = std::getenv("CAPIO_HEADSCALE_API_KEY");
+        return new DiscoveryService(std::make_unique<HeadscaleDiscoveryInterface>(
+            config.getHeadscaleUrl(), api_key == nullptr ? "" : api_key,
+            config.getHeadscaleNamePrefix()));
     } else {
         return new DiscoveryService(
             std::make_unique<FSDiscoveryInterface>(config.getFsDiscoveryTokenDirectory()));
