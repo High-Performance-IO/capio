@@ -29,6 +29,7 @@ constexpr long CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS         = 100;
 constexpr char CAPIO_MCAST_PROTO_FLAG[]           = "mcast";
 constexpr char CAPIO_FS_PROTO_FLAG[]              = "fs";
 constexpr char CAPIO_HEADSCALE_PROTO_FLAG[]       = "headscale";
+constexpr int CAPIO_TAILNET_DEFAULT_PORT          = 7601;
 constexpr char CAPIO_FS_DEFAULT_TOKEN_DIRECTORY[] = ".capio_tokens/";
 
 /// @brief FS variant: the record that the server sends in place of the entries of a directory, to
@@ -180,6 +181,17 @@ constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_PREFIX_HELP[] =
     "Only the Headscale nodes whose name starts with this prefix are CAPIO servers ('headscale' "
     "discovery).";
+constexpr char CAPIO_SERVER_CONFIG_TAILNET_URL_HELP[] =
+    "Base URL of the Headscale server that the 'tailnet' backend joins. The pre-auth key is read "
+    "from the CAPIO_TAILNET_AUTHKEY environment variable only, so that it is never written in a "
+    "file or printed.";
+constexpr char CAPIO_SERVER_CONFIG_TAILNET_HOSTNAME_HELP[] =
+    "Name of this server in the tailnet ('tailnet' backend). Empty: 'capio-' followed by the host "
+    "name. With the 'headscale' discovery, it must start with its name_prefix.";
+constexpr char CAPIO_SERVER_CONFIG_TAILNET_PORT_HELP[] =
+    "Port on which every server listens inside the tailnet ('tailnet' backend).";
+constexpr char CAPIO_SERVER_CONFIG_TAILNET_STATE_DIR_HELP[] =
+    "Directory where the node of the 'tailnet' backend keeps its state.";
 constexpr char CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP[] =
     "Directory, shared by all nodes, where the servers leave their token files ('fs' "
     "discovery).";
@@ -241,7 +253,8 @@ constexpr char CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP[] =
 #else
     "'none' (single node) or 'mtcl'. "
 #endif
-    "An unknown name falls back to 'none' with a warning. The settings of 'mtcl' are in config "
+    "'tailnet' (a Headscale virtual network, if built with it) is also available. "
+    "An unknown name falls back to 'none' with a warning. The settings of 'mtcl' and 'tailnet' are in config "
     "below"
 #ifdef CAPIO_HAS_MPI
     "; 'none', 'mpi' and 'mpisync' have none."

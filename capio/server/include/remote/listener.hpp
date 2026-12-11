@@ -79,6 +79,41 @@ inline Backend *select_backend(int argc, char *argv[]) {
                                configuration.getMtclPollInterval());
     }
 
+    if (backend_name == "tailnet") {
+#ifdef CAPIO_HAS_TAILNET
+        LOG("backend selected: tailnet");
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with tailnet backend");
+        // The key stays out of the configuration, which can be printed
+        const char *auth_key = std::getenv("CAPIO_TAILNET_AUTHKEY");
+        if (configuration.getTailnetControlUrl().empty() || auth_key == nullptr ||
+            *auth_key == '\0') {
+            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
+                             "The tailnet backend needs capio.backend.config.tailnet.control_url "
+                             "and the CAPIO_TAILNET_AUTHKEY environment variable");
+            exit(EXIT_FAILURE);
+        }
+        std::array<char, HOST_NAME_MAX + 1> host{};
+        gethostname(host.data(), HOST_NAME_MAX);
+        const std::string tailnet_hostname = configuration.getTailnetHostname().empty()
+                                                 ? std::string{"capio-"} + host.data()
+                                                 : configuration.getTailnetHostname();
+        try {
+            return new TailnetBackend(
+                make_libtailscale_transport(configuration.getTailnetControlUrl(), auth_key,
+                                            tailnet_hostname, configuration.getTailnetStateDir()),
+                tailnet_hostname, configuration.getTailnetPort());
+        } catch (const std::exception &error) {
+            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Tailnet backend failed: %s", error.what());
+            exit(EXIT_FAILURE);
+        }
+#else
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
+                         "Tailnet backend requested, but it is not compiled in "
+                         "(build with -DCAPIO_ENABLE_TAILNET=ON)");
+        exit(EXIT_FAILURE);
+#endif
+    }
+
     if (backend_name == "mpisync") {
 #ifdef CAPIO_HAS_MPI
         LOG("backend selected: mpisync");
