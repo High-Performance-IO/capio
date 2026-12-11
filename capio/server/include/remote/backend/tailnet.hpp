@@ -130,6 +130,15 @@ class TailnetBackend : public Backend {
     void connect_to(const std::string &target_token) override;
 };
 
+/**
+ * @brief The name that a machine takes in the tailnet when none is configured.
+ *
+ * A tailnet name is a DNS label: the first label of @p host_name (up to the first dot), in lower
+ * case, with every character that is not a letter, a digit or '-' replaced by '-', at most 63
+ * characters, not starting or ending with '-'. A host name that gives nothing is "capio".
+ */
+std::string tailnet_hostname_from(const std::string &host_name);
+
 #ifdef CAPIO_HAS_LIBTAILSCALE
 /**
  * @brief Join a Headscale tailnet with libtailscale, without root and without a TUN device.
