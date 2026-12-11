@@ -18,8 +18,8 @@ permissions:
 #   3. format-check, codespell-check
 #   4. doxygen, sanitizers, memory-allocator-benchmark
 #   5. release (pushes to master only)
-# When only documentation changed (Markdown, or comments of the C++ code), nothing is built or
-# tested: only format-check, codespell-check and doxygen run.
+# When no code or build file changed (see scripts/code_changed.sh), nothing is built or tested:
+# only format-check, codespell-check and doxygen run.
 jobs:
   changes:
     name: "Check what changed"

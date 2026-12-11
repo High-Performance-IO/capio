@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: scripts/code_changed.sh BASE HEAD
-# Prints "false" if the commits BASE..HEAD only change documentation: Markdown, the pages and
-# settings of Doxygen, or comments of C and C++ files. Prints "true" otherwise.
+# Prints "true" if the commits BASE..HEAD change what is built and tested: C and C++ code (not
+# only its comments), CMake files, the Dockerfile, or any other file under capio/ that is not
+# Markdown. Prints "false" otherwise.
 set -euo pipefail
 
 base=$1 head=$2
@@ -14,8 +15,7 @@ strip_comments() { # commit:path
 files=$(git diff --no-renames --name-status "$base" "$head")
 while IFS=$'\t' read -r status path; do
     case $path in
-    "") ;;
-    *.md | docs/* | doxy/* | LICENSE | CITATION.cff) ;;
+    *.md) ;;
     *.c | *.h | *.cpp | *.hpp)
         # An added or removed file changes the build
         if [[ $status != M ]]; then
@@ -29,7 +29,7 @@ while IFS=$'\t' read -r status path; do
             exit
         fi
         ;;
-    *)
+    capio/* | CMakeLists.txt | *.cmake | Dockerfile | .dockerignore | scripts/gen_syscallnames.sh)
         echo true
         exit
         ;;
