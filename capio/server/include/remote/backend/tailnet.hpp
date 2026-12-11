@@ -130,7 +130,7 @@ class TailnetBackend : public Backend {
     void connect_to(const std::string &target_token) override;
 };
 
-#ifdef CAPIO_HAS_TAILNET
+#ifdef CAPIO_HAS_LIBTAILSCALE
 /**
  * @brief Join a Headscale tailnet with libtailscale, without root and without a TUN device.
  * @param auth_key Pre-auth key (never logged)
