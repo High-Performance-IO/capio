@@ -28,6 +28,7 @@ constexpr long CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS         = 100;
 // CAPIO available discovery service
 constexpr char CAPIO_MCAST_PROTO_FLAG[]           = "mcast";
 constexpr char CAPIO_FS_PROTO_FLAG[]              = "fs";
+constexpr char CAPIO_HEADSCALE_PROTO_FLAG[]       = "headscale";
 constexpr char CAPIO_FS_DEFAULT_TOKEN_DIRECTORY[] = ".capio_tokens/";
 
 /// @brief FS variant: the record that the server sends in place of the entries of a directory, to
@@ -166,11 +167,19 @@ constexpr char CAPIO_SERVER_CONFIG_CACHE_LINE_SIZE_HELP[] =
     "Size of one cache line, in bytes. Applications must use the same value in "
     "CAPIO_CACHE_LINE_SIZE.";
 constexpr char CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP[] =
-    "How servers find each other: either 'mcast' (UDP multicast) or 'fs' (token files in a "
-    "shared directory). The settings of each one are in config below.";
+    "How servers find each other: 'mcast' (UDP multicast), 'fs' (token files in a shared "
+    "directory) or 'headscale' (the node list of a Headscale server, for the 'tailnet' backend). "
+    "The settings of each one are in config below.";
 constexpr char CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP[] =
     "Multicast group used by the 'mcast' discovery.";
 constexpr char CAPIO_SERVER_CONFIG_MCAST_PORT_HELP[] = "UDP port used by the 'mcast' discovery.";
+constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP[] =
+    "Base URL of the Headscale server, e.g. https://headscale.example.org ('headscale' "
+    "discovery). Its API key is read from the CAPIO_HEADSCALE_API_KEY environment variable only, "
+    "so that it is never written in a file or printed.";
+constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_PREFIX_HELP[] =
+    "Only the Headscale nodes whose name starts with this prefix are CAPIO servers ('headscale' "
+    "discovery).";
 constexpr char CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP[] =
     "Directory, shared by all nodes, where the servers leave their token files ('fs' "
     "discovery).";
