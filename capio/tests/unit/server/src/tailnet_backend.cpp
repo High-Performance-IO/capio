@@ -480,3 +480,19 @@ TEST(TailnetBackendProtocolTest, aFailedDialIsReportedAndRetriedAtTheNextDiscove
     Pump pump_b(b);
     EXPECT_TRUE(connect_and_wait(a, "tailnet:capio-b:7601", "capio-b"));
 }
+
+/*
+ * With no configured name, a server takes the name of its machine, as the node name of the other
+ * backends does, made into a valid DNS label.
+ */
+TEST(TailnetHostnameTest, theNameDefaultsToTheHostNameAsADnsLabel) {
+    EXPECT_EQ(tailnet_hostname_from("node1"), "node1");
+    EXPECT_EQ(tailnet_hostname_from("Node-1"), "node-1");
+    EXPECT_EQ(tailnet_hostname_from("node1.cluster.example.org"), "node1");
+    EXPECT_EQ(tailnet_hostname_from("my_host 2"), "my-host-2");
+    EXPECT_EQ(tailnet_hostname_from("--odd--"), "odd");
+    EXPECT_EQ(tailnet_hostname_from(std::string(100, 'a')), std::string(63, 'a'));
+    EXPECT_EQ(tailnet_hostname_from(""), "capio");
+    EXPECT_EQ(tailnet_hostname_from("..."), "capio");
+    EXPECT_EQ(tailnet_hostname_from("___"), "capio");
+}

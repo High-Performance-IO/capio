@@ -70,7 +70,8 @@ class RuntimeConfiguration final {
     [[nodiscard]] const std::string &getFsDiscoveryTokenDirectory() const;
 #ifdef CAPIO_HAS_TAILNET
     [[nodiscard]] const std::string &getHeadscaleUrl() const;
-    [[nodiscard]] const std::string &getHeadscaleNamePrefix() const;
+    [[nodiscard]] const std::string &getHeadscaleTag() const;
+    [[nodiscard]] const std::string &getHeadscaleApiKey() const;
 #endif
 
     [[nodiscard]] const std::string &getBackendName() const;
@@ -79,6 +80,7 @@ class RuntimeConfiguration final {
     [[nodiscard]] int getMtclPollInterval() const;
 #ifdef CAPIO_HAS_TAILNET
     [[nodiscard]] const std::string &getTailnetControlUrl() const;
+    [[nodiscard]] const std::string &getTailnetAuthKey() const;
     [[nodiscard]] const std::string &getTailnetHostname() const;
     [[nodiscard]] int getTailnetPort() const;
     [[nodiscard]] const std::string &getTailnetStateDir() const;

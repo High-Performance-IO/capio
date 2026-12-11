@@ -98,8 +98,10 @@ const std::vector<Option> &options() {
 #ifdef CAPIO_HAS_TAILNET
         {"capio.discovery.config.headscale.url", std::string{},
          CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP},
-        {"capio.discovery.config.headscale.name_prefix", std::string{"capio-"},
-         CAPIO_SERVER_CONFIG_HEADSCALE_PREFIX_HELP},
+        {"capio.discovery.config.headscale.tag", std::string{"tag:capio"},
+         CAPIO_SERVER_CONFIG_HEADSCALE_TAG_HELP},
+        {"capio.discovery.config.headscale.api_key", std::string{},
+         CAPIO_SERVER_CONFIG_HEADSCALE_API_KEY_HELP, "CAPIO_HEADSCALE_API_KEY"},
 #endif
         {"capio.backend.selected", std::string{"none"}, CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP},
         {"capio.backend.config.mtcl.protocol", std::string{CAPIO_MTCL_DEFAULT_PROTOCOL},
@@ -121,6 +123,8 @@ const std::vector<Option> &options() {
 #ifdef CAPIO_HAS_TAILNET
         {"capio.backend.config.tailnet.control_url", std::string{},
          CAPIO_SERVER_CONFIG_TAILNET_URL_HELP},
+        {"capio.backend.config.tailnet.auth_key", std::string{},
+         CAPIO_SERVER_CONFIG_TAILNET_AUTH_KEY_HELP, "CAPIO_TAILNET_AUTHKEY"},
         {"capio.backend.config.tailnet.hostname", std::string{},
          CAPIO_SERVER_CONFIG_TAILNET_HOSTNAME_HELP},
         {"capio.backend.config.tailnet.port",
@@ -569,8 +573,12 @@ const std::string &RuntimeConfiguration::getHeadscaleUrl() const {
     return value<std::string>("capio.discovery.config.headscale.url");
 }
 
-const std::string &RuntimeConfiguration::getHeadscaleNamePrefix() const {
-    return value<std::string>("capio.discovery.config.headscale.name_prefix");
+const std::string &RuntimeConfiguration::getHeadscaleTag() const {
+    return value<std::string>("capio.discovery.config.headscale.tag");
+}
+
+const std::string &RuntimeConfiguration::getHeadscaleApiKey() const {
+    return value<std::string>("capio.discovery.config.headscale.api_key");
 }
 #endif
 
@@ -593,6 +601,10 @@ int RuntimeConfiguration::getMtclPollInterval() const {
 #ifdef CAPIO_HAS_TAILNET
 const std::string &RuntimeConfiguration::getTailnetControlUrl() const {
     return value<std::string>("capio.backend.config.tailnet.control_url");
+}
+
+const std::string &RuntimeConfiguration::getTailnetAuthKey() const {
+    return value<std::string>("capio.backend.config.tailnet.auth_key");
 }
 
 const std::string &RuntimeConfiguration::getTailnetHostname() const {

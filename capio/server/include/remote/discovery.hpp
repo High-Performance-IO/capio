@@ -94,11 +94,8 @@ inline DiscoveryService *select_discovery_service() {
             config.getMulticastDiscoveryAddress(), config.getMulticastDiscoveryPort()));
 #ifdef CAPIO_HAS_TAILNET
     } else if (config.getDiscoveryType() == CAPIO_HEADSCALE_PROTO_FLAG) {
-        // The API key stays out of the configuration, which can be printed
-        const char *api_key = std::getenv("CAPIO_HEADSCALE_API_KEY");
         return new DiscoveryService(std::make_unique<HeadscaleDiscoveryInterface>(
-            config.getHeadscaleUrl(), api_key == nullptr ? "" : api_key,
-            config.getHeadscaleNamePrefix()));
+            config.getHeadscaleUrl(), config.getHeadscaleApiKey(), config.getHeadscaleTag()));
 #endif
     } else {
         return new DiscoveryService(
