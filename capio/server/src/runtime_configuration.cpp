@@ -112,6 +112,19 @@ const std::vector<Option> &options() {
          {},
          1,
          INT_MAX},
+        {"capio.backend.config.tailnet.control_url", std::string{},
+         CAPIO_SERVER_CONFIG_TAILNET_URL_HELP},
+        {"capio.backend.config.tailnet.hostname", std::string{},
+         CAPIO_SERVER_CONFIG_TAILNET_HOSTNAME_HELP},
+        {"capio.backend.config.tailnet.port",
+         static_cast<long long>(CAPIO_TAILNET_DEFAULT_PORT),
+         CAPIO_SERVER_CONFIG_TAILNET_PORT_HELP,
+         nullptr,
+         {},
+         1,
+         65535},
+        {"capio.backend.config.tailnet.state_dir", std::string{".capio_tailnet"},
+         CAPIO_SERVER_CONFIG_TAILNET_STATE_DIR_HELP},
         {"capio.location.query_timeout_ms",
          static_cast<long long>(CAPIO_LOCATION_QUERY_TIMEOUT_DEFAULT_MS),
          CAPIO_SERVER_CONFIG_LOCATION_QUERY_TIMEOUT_HELP,
@@ -565,6 +578,22 @@ int RuntimeConfiguration::getMtclPort() const {
 
 int RuntimeConfiguration::getMtclPollInterval() const {
     return value<long long>("capio.backend.config.mtcl.poll_interval_us");
+}
+
+const std::string &RuntimeConfiguration::getTailnetControlUrl() const {
+    return value<std::string>("capio.backend.config.tailnet.control_url");
+}
+
+const std::string &RuntimeConfiguration::getTailnetHostname() const {
+    return value<std::string>("capio.backend.config.tailnet.hostname");
+}
+
+int RuntimeConfiguration::getTailnetPort() const {
+    return value<long long>("capio.backend.config.tailnet.port");
+}
+
+const std::string &RuntimeConfiguration::getTailnetStateDir() const {
+    return value<std::string>("capio.backend.config.tailnet.state_dir");
 }
 
 std::chrono::milliseconds RuntimeConfiguration::getLocationQueryTimeout() const {

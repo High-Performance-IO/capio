@@ -25,6 +25,8 @@ warning.
   `CAPIO_METADATA_DIR`).
 - `capio.backend.selected`: Communication backend (see [Backends](#backends)).
 - `capio.backend.config.mtcl.protocol`, `.port`, `.poll_interval_us`: MTCL options (see [Backends](#backends)).
+- `capio.backend.config.tailnet.control_url`, `.hostname`, `.port`, `.state_dir`: `tailnet` options (see
+  [Tailnet](#tailnet)).
 - `capio.discovery.selected`: How servers find each other: `mcast` (default), `fs` (token files on a shared
   filesystem) or `headscale` (the node list of a Headscale server, needs libcurl).
 - `capio.discovery.config.mcast.address`, `.port`: Multicast discovery address and port (default `224.0.0.2`,
@@ -50,6 +52,8 @@ template.
 - `mtcl`: Communication through MTCL.
 - `mpi`: Communication through MPI (only if built with MPI).
 - `mpisync`: Like `mpi`, but with blocking receives (only if built with MPI).
+- `tailnet`: Communication over a private virtual network (only if built with `-DCAPIO_ENABLE_TAILNET=ON`), see
+  [Tailnet](#tailnet).
 
 Use the `capio.backend.config.mtcl.*` keys to configure the MTCL backend, for example:
 
@@ -60,6 +64,33 @@ capio_server -o capio.backend.selected=mtcl -o capio.backend.config.mtcl.protoco
 
 If omitted, MTCL defaults to `TCP`, port 7600 and a poll interval of 1000000 microseconds. See the
 [MTCL repository](https://github.com/ParaGroup/MTCL) for supported protocols and their requirements.
+
+### Tailnet
+
+The `tailnet` backend runs the traffic between servers on a virtual network that only CAPIO sees: each server joins
+your [Headscale](https://github.com/juanfont/headscale) as a userspace WireGuard node (through
+[libtailscale](https://github.com/tailscale/libtailscale)), with no root, no TUN device and no system-wide Tailscale.
+It suits nodes behind NAT and firewalls, across sites. Use `mtcl` on a fast local fabric instead: a userspace network
+is slower than kernel WireGuard.
+
+Build with `-DCAPIO_ENABLE_TAILNET=ON`. An installed libtailscale is used if found, otherwise it is built from source,
+which needs Go. Servers find each other through the node list of Headscale (`capio.discovery.selected=headscale`, which
+needs libcurl).
+
+```bash
+export CAPIO_TAILNET_AUTHKEY=...      # pre-auth key: reusable, tagged and ephemeral
+export CAPIO_HEADSCALE_API_KEY=...    # only to read the node list
+capio_server -o capio.backend.selected=tailnet -o capio.discovery.selected=headscale \
+  -o capio.backend.config.tailnet.control_url=https://headscale.example.org \
+  -o capio.discovery.config.headscale.url=https://headscale.example.org
+```
+
+- A server joins as `capio-<host name>` (`capio.backend.config.tailnet.hostname`). The discovery connects to the online
+  nodes whose name starts with `capio.discovery.config.headscale.name_prefix` (default `capio-`), so keep the two
+  consistent. All servers listen on the same `capio.backend.config.tailnet.port` (default 7601).
+- The keys are read from the environment only, so they never appear in a file or in `--print-config`.
+- Use a Headscale ACL that lets only the CAPIO nodes (e.g. one tag) talk to each other, and make sure the nodes can
+  reach the Headscale URL.
 
 If the server cannot listen on the MTCL port (for example because another process already uses it), it prints an error
 and exits instead of starting.
@@ -96,6 +127,8 @@ ignored.
 - `CAPIO_METADATA_DIR`: Counters of `on_close:N`, shared by the servers (default: the directory of `capio.root`).
 - `CAPIO_FILE_INIT_SIZE`: Bytes preallocated for each new file (default: 4GB).
 - `CAPIO_PREFETCH_DATA_SIZE`: If set, data transfers between servers are at least this many bytes.
+- `CAPIO_TAILNET_AUTHKEY`, `CAPIO_HEADSCALE_API_KEY`: Pre-auth key of the `tailnet` backend and API key of the
+  `headscale` discovery (see [Tailnet](#tailnet)).
 - `CAPIO_MTCL_ADVERTISE_HOST`: Address the other servers use to reach this one with the `mtcl` backend (default: the
   hostname). See [Backends](#backends).
 
