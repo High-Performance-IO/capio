@@ -13,6 +13,20 @@
 #include <sys/types.h>
 
 /**
+ * @brief What a descriptor stands for when it is not a CAPIO file, and CAPIO still serves it (e.g.
+ * an io_uring ring): the table keeps it with the descriptor, so that close, close_range, dup and
+ * fork treat the descriptor as they do for a CAPIO file.
+ */
+class DescriptorObject {
+  public:
+    virtual ~DescriptorObject() = default;
+
+    /// @brief Called in the child of a fork, where the threads that held the locks of the object
+    /// are gone
+    virtual void afterFork() {}
+};
+
+/**
  * @brief The CAPIO files of a process: which descriptors are open on which paths, with their
  * offset, size, flags and close-on-exec. Implemented in src/file_descriptor_table.cpp.
  *
@@ -26,6 +40,10 @@
  * closed. So close and closeRange tell the server while they hold the lock, and add and dup take
  * it: a thread that gets the number adds it, then tells the server, after the close of what had
  * the number before.
+ *
+ * A descriptor can also stand for a DescriptorObject, with no path and no server: contains is false
+ * for it, as it is not a CAPIO file, and tracked is true. close, closeRange, remove and dup treat
+ * it as a file, but never tell the server (announce is called for files only).
  *
  * The getters of one descriptor (path, offset, ...) throw std::out_of_range if it is not in the
  * table: check with contains first, or use findPath.
@@ -45,6 +63,7 @@ class FileDescriptorTable final {
 
     std::unordered_map<int, Descriptor> _descriptors;
     std::unordered_map<std::string, std::unordered_set<int>> _paths; ///< path -> its descriptors
+    std::unordered_map<int, std::shared_ptr<DescriptorObject>> _objects; ///< no path, no server
     std::vector<int> _closed_by_exec; ///< in the snapshot, but closed by the exec (close-on-exec)
 
     /// @brief The lock of the tables: one, as a process has one table of descriptors
@@ -86,11 +105,27 @@ class FileDescriptorTable final {
     void add(int fd, const std::string &path, off64_t offset, off64_t size, int flags,
              bool cloexec);
 
-    /// @brief Make @p new_fd a copy of @p old_fd, sharing its offset, in place of what @p new_fd
-    /// was
+    /// @brief Add the descriptor @p fd of @p object, in place of what @p fd was
+    void addObject(int fd, std::shared_ptr<DescriptorObject> object);
+
+    /// @brief The object of @p fd, or nullptr if @p fd is not the descriptor of one
+    [[nodiscard]] std::shared_ptr<DescriptorObject> object(int fd) const;
+
+    /// @brief Whether the table knows @p fd: a CAPIO file, or an object
+    [[nodiscard]] bool tracked(int fd) const;
+
+    /// @brief Whether an object has a descriptor from @p first to @p last, both included
+    [[nodiscard]] bool hasObjectBetween(unsigned first, unsigned last) const;
+
+    /// @brief In the child of a fork, tell the objects (see DescriptorObject::afterFork). The lock
+    /// of the table is free there: the child has one thread.
+    void afterFork();
+
+    /// @brief Make @p new_fd a copy of @p old_fd, sharing its offset (a file) or its object, in
+    /// place of what @p new_fd was
     void dup(int old_fd, int new_fd, bool cloexec);
 
-    /// @brief Forget the descriptor @p fd, if it is in the table
+    /// @brief Forget the descriptor @p fd, a file or an object, if it is in the table
     void remove(int fd);
 
     /**
@@ -98,7 +133,7 @@ class FileDescriptorTable final {
      * close fails: Linux frees the number anyway, except for a number that is not open (EBADF).
      * @param fd
      * @param announce called with what close(2) returned, to tell the server, before another thread
-     * can add the number again. It must not use the table.
+     * can add the number again. It must not use the table. Not called for an object.
      * @return what close(2) returned: 0, or -errno
      */
     long close(int fd, const std::function<void(long result)> &announce = {});
@@ -109,8 +144,8 @@ class FileDescriptorTable final {
      * @param first
      * @param last
      * @param flags
-     * @param announce called with each descriptor forgotten, once the call worked, before another
-     * thread can add it again. It must not use the table.
+     * @param announce called with each file forgotten, once the call worked, before another thread
+     * can add it again. It must not use the table.
      * @return what close_range(2) returned: 0, or -errno
      */
     long closeRange(unsigned first, unsigned last, unsigned flags,
@@ -128,7 +163,7 @@ class FileDescriptorTable final {
 
     [[nodiscard]] bool containsPath(const std::string &path) const;
 
-    /// @brief All the descriptors in the table
+    /// @brief All the CAPIO files in the table, not the objects
     [[nodiscard]] std::vector<int> fds() const;
 
     /// @return a copy: another thread may close @p fd meanwhile

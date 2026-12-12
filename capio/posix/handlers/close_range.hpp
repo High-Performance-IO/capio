@@ -11,9 +11,6 @@
 #include "utils/common.hpp"
 #include "utils/requests.hpp"
 #include "utils/tid.hpp"
-#if defined(SYS_io_uring_setup)
-#include "utils/uring.hpp"
-#endif
 
 CPResult_t close_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     const auto first                  = static_cast<unsigned>(arg0);
@@ -27,23 +24,15 @@ CPResult_t close_range_handler(long arg0, long arg1, long arg2, long arg3, long 
             affected.push_back(fd);
         }
     }
-    if (affected.empty()) { // e.g. before an exec, on descriptors of the program: not CAPIO files
-#if defined(SYS_io_uring_setup)
-        // The rings it closes leave the table (see RingTable)
-        if (const auto rings = ring_table().fdsBetween(first, last);
-            !rings.empty() && (flags & CLOSE_RANGE_CLOEXEC) == 0) {
-            const long res = syscall_no_intercept(SYS_close_range, first, last, flags);
-            if (res == 0) {
-                for (const int ring : rings) {
-                    ring_table().remove(ring);
-                }
-            }
-            return res;
-        }
-#endif
-        return CAPIO_TO_KERNEL;
+    if (affected.empty() && !fd_table->hasObjectBetween(first, last)) {
+        return CAPIO_TO_KERNEL; // e.g. before an exec, on descriptors of the program: not CAPIO's
     }
-    MEMORY_MODE({ throw CapioUnimplementedException("close_range"); })
+    MEMORY_MODE({
+        if (!affected.empty()) {
+            throw CapioUnimplementedException("close_range");
+        }
+        return fd_table->closeRange(first, last, flags); // only rings: they close with the range
+    })
     FS_MODE({
         // The kernel drops the errors of these closes: flushed first to get them
         const bool only_cloexec = (flags & CLOSE_RANGE_CLOEXEC) != 0;

@@ -58,6 +58,11 @@ constexpr uint32_t CAPIO_URING_KERNEL_FEATURES = IORING_FEAT_CUR_PERSONALITY |
 /// @brief IORING_REGISTER_USE_REGISTERED_RING, which older kernel headers do not define
 constexpr unsigned CAPIO_URING_REGISTER_USE_REGISTERED_RING = 1U << 31;
 
+/// @brief The ring of descriptor @p fd, or nullptr if @p fd is not the descriptor of a ring
+inline std::shared_ptr<CapioRing> uring_find(const int fd) {
+    return std::dynamic_pointer_cast<CapioRing>(fd_table->object(fd));
+}
+
 /// @brief Whether CAPIO watches the kernel ring of the application instead of emulating it: in the
 /// FS variant the data are on the file system, and the kernel serves them
 constexpr bool CAPIO_URING_PASSTHROUGH = !CAPIO_MEM_STREAM;
@@ -91,7 +96,7 @@ inline CPResult_t uring_setup_passthrough(unsigned entries, io_uring_params *par
         syscall_no_intercept(SYS_close, fd);
         return res;
     }
-    ring_table().add(static_cast<int>(fd), std::move(ring));
+    fd_table->addObject(static_cast<int>(fd), std::move(ring));
     return fd;
 }
 
@@ -139,7 +144,7 @@ inline CPResult_t capio_io_uring_setup(unsigned entries, io_uring_params *params
 
     LOG("io_uring_setup emulated: ring_fd=%d sq_entries=%u cq_entries=%u", ring_fd,
         ring->sq_entries, ring->cq_entries);
-    ring_table().add(ring_fd, std::move(ring));
+    fd_table->addObject(ring_fd, std::move(ring));
     return ring_fd;
 }
 
@@ -467,7 +472,7 @@ inline CPResult_t capio_io_uring_enter(int ring_fd, unsigned to_submit, unsigned
     START_LOG(tid, "call(ring_fd=%d, to_submit=%u, min_complete=%u, flags=0x%x)", ring_fd,
               to_submit, min_complete, flags);
 
-    const std::shared_ptr<CapioRing> ring = ring_table().find(ring_fd);
+    const std::shared_ptr<CapioRing> ring = uring_find(ring_fd);
     if (ring == nullptr) {
         return CAPIO_TO_KERNEL;
     }
@@ -527,7 +532,7 @@ inline CPResult_t capio_io_uring_register(int ring_fd, unsigned opcode, void *ar
                                           long tid) {
     START_LOG(tid, "call(ring_fd=%d, opcode=%u, nr_args=%u)", ring_fd, opcode, count);
 
-    const std::shared_ptr<CapioRing> ring = ring_table().find(ring_fd);
+    const std::shared_ptr<CapioRing> ring = uring_find(ring_fd);
     if (ring == nullptr) {
         return CAPIO_TO_KERNEL;
     }

@@ -1,5 +1,6 @@
 #include "utils/file_descriptor_table.hpp"
 
+#include <algorithm>
 #include <climits>
 #include <cstring>
 #include <new>
@@ -142,6 +143,7 @@ void FileDescriptorTable::createSnapshot(const long tid) const {
 }
 
 void FileDescriptorTable::_remove(const int fd) {
+    _objects.erase(fd);
     const auto descriptor = _descriptors.find(fd);
     if (descriptor == _descriptors.end()) {
         return;
@@ -180,8 +182,45 @@ void FileDescriptorTable::add(const int fd, const std::string &path, const off64
         fd, Descriptor{path, std::make_shared<off64_t>(offset), size, flags, cloexec});
 }
 
+void FileDescriptorTable::addObject(const int fd, std::shared_ptr<DescriptorObject> object) {
+    const std::lock_guard lock(mutex());
+    _remove(fd);
+    _objects.insert_or_assign(fd, std::move(object));
+}
+
+std::shared_ptr<DescriptorObject> FileDescriptorTable::object(const int fd) const {
+    const std::shared_lock lock(mutex());
+    const auto found = _objects.find(fd);
+    return found == _objects.end() ? nullptr : found->second;
+}
+
+bool FileDescriptorTable::tracked(const int fd) const {
+    const std::shared_lock lock(mutex());
+    return _descriptors.find(fd) != _descriptors.end() || _objects.find(fd) != _objects.end();
+}
+
+bool FileDescriptorTable::hasObjectBetween(const unsigned first, const unsigned last) const {
+    const std::shared_lock lock(mutex());
+    return std::any_of(_objects.begin(), _objects.end(), [first, last](const auto &entry) {
+        return static_cast<unsigned>(entry.first) >= first &&
+               static_cast<unsigned>(entry.first) <= last;
+    });
+}
+
+void FileDescriptorTable::afterFork() {
+    for (const auto &[fd, object] : _objects) {
+        object->afterFork();
+    }
+}
+
 void FileDescriptorTable::dup(const int old_fd, const int new_fd, const bool cloexec) {
     const std::lock_guard lock(mutex());
+    if (const auto found = _objects.find(old_fd); found != _objects.end()) {
+        const auto object = found->second; // _remove may erase it, if old_fd is new_fd
+        _remove(new_fd);
+        _objects.insert_or_assign(new_fd, object);
+        return;
+    }
     Descriptor copy = _descriptors.at(old_fd);
     copy.cloexec    = cloexec;
     _remove(new_fd);
@@ -196,9 +235,10 @@ void FileDescriptorTable::remove(const int fd) {
 
 long FileDescriptorTable::close(const int fd, const std::function<void(long result)> &announce) {
     const std::lock_guard lock(mutex());
+    const bool file = _descriptors.find(fd) != _descriptors.end();
     _remove(fd);
     const long result = syscall_no_intercept(SYS_close, fd);
-    if (announce) {
+    if (announce && file) {
         announce(result);
     }
     return result;
@@ -216,6 +256,13 @@ long FileDescriptorTable::closeRange(const unsigned first, const unsigned last,
     for (const auto &[fd, descriptor] : _descriptors) {
         if (static_cast<unsigned>(fd) >= first && static_cast<unsigned>(fd) <= last) {
             in_range.push_back(fd);
+        }
+    }
+    if ((flags & CLOSE_RANGE_CLOEXEC) == 0) { // the objects close with the files
+        for (auto object = _objects.begin(); object != _objects.end();) {
+            const bool inside = static_cast<unsigned>(object->first) >= first &&
+                                static_cast<unsigned>(object->first) <= last;
+            object            = inside ? _objects.erase(object) : std::next(object);
         }
     }
     for (const int fd : in_range) {

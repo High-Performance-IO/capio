@@ -7,28 +7,22 @@
 #include "utils/common.hpp"
 #include "utils/requests.hpp"
 #include "utils/tid.hpp"
-#if defined(SYS_io_uring_setup)
-#include "utils/uring.hpp"
-#endif
 
 /**
  * dup2 and dup3: make @p fd2 a copy of @p fd. If @p fd2 is open, the kernel closes it first,
  * without a close(2) that CAPIO sees, and drops the error of that close. So a CAPIO descriptor
- * there is flushed first, as close does, and its close is told to the server once the call worked;
- * a ring there leaves the table of rings.
+ * there is flushed first, as close does, and its close is told to the server once the call worked.
+ * A ring there, or a ring copied, is kept in the table as a file is, but the server never hears of
+ * it.
  */
 inline CPResult_t capio_dup_onto(const long tid, const int fd, const int fd2, const int flags,
                                  const bool is_dup3) {
     START_LOG(tid, "call(fd=%d, fd2=%d, flags=%X)", fd, fd2, flags);
     const bool fd_is_capio  = fd_table->contains(fd);
     const bool fd2_is_capio = fd_table->contains(fd2);
-#if defined(SYS_io_uring_setup)
-    // A ring there is closed too, and leaves the table (see RingTable)
-    const bool fd2_is_ring = fd != fd2 && ring_table().find(fd2) != nullptr;
-#else
-    const bool fd2_is_ring = false;
-#endif
-    if (fd == fd2 || (!fd_is_capio && !fd2_is_capio && !fd2_is_ring)) {
+    const bool fd_tracked   = fd_is_capio || fd_table->tracked(fd); // a CAPIO file, or a ring
+    const bool fd2_tracked  = fd2_is_capio || fd_table->tracked(fd2);
+    if (fd == fd2 || (!fd_tracked && !fd2_tracked)) {
         return CAPIO_TO_KERNEL; // fd == fd2: the kernel neither copies nor closes
     }
     bool replaced = false;
@@ -50,20 +44,17 @@ inline CPResult_t capio_dup_onto(const long tid, const int fd, const int fd2, co
     if (res < 0) {
         return res;
     }
-#if defined(SYS_io_uring_setup)
-    if (fd2_is_ring) {
-        ring_table().remove(fd2);
-    }
-#endif
-    if (fd2_is_capio) {
+    if (fd2_tracked) {
         fd_table->remove(fd2);
-        if (replaced) {
+        if (fd2_is_capio && replaced) {
             close_request(fd2, tid, error);
         }
     }
-    if (fd_is_capio) {
+    if (fd_tracked) {
         fd_table->dup(fd, fd2, (flags & O_CLOEXEC) == O_CLOEXEC);
-        dup_request(fd, fd2, tid);
+        if (fd_is_capio) {
+            dup_request(fd, fd2, tid);
+        }
     }
     return res;
 }

@@ -809,4 +809,137 @@ TEST(FileDescriptorTableTest, SnapshotShorterThanItsEntries) {
     EXPECT_FALSE(std::filesystem::exists(snapshotFile(tid)));
 }
 
+namespace {
+
+/// @brief An object that a descriptor stands for, which counts the forks it saw
+struct TestObject final : DescriptorObject {
+    int forks = 0;
+    void afterFork() override { ++forks; }
+};
+
+} // namespace
+
+TEST(FileDescriptorTableTest, AnObjectIsTrackedButIsNotAFile) {
+    FileDescriptorTable table;
+    const auto object = std::make_shared<TestObject>();
+    table.addObject(5, object);
+
+    EXPECT_TRUE(table.tracked(5));
+    EXPECT_FALSE(table.contains(5)); // not a CAPIO file: no path, and the server never hears of it
+    EXPECT_EQ(table.object(5), object);
+    EXPECT_EQ(table.object(6), nullptr);
+    EXPECT_FALSE(table.tracked(6));
+    EXPECT_TRUE(table.fds().empty());
+
+    table.add(6, "/capio/f", 0, 0, O_RDONLY, false);
+    EXPECT_TRUE(table.tracked(6));
+    EXPECT_EQ(table.object(6), nullptr);
+}
+
+TEST(FileDescriptorTableTest, ADescriptorTakesTheNumberOfWhatItReplaces) {
+    FileDescriptorTable table;
+    const auto first = std::make_shared<TestObject>();
+    table.addObject(5, first);
+    const auto second = std::make_shared<TestObject>();
+    table.addObject(5, second);
+    EXPECT_EQ(table.object(5), second);
+    EXPECT_EQ(first.use_count(), 1); // the table let it go
+
+    // A file in its place, and an object over a file
+    table.add(5, "/capio/f", 0, 0, O_RDONLY, false);
+    EXPECT_EQ(table.object(5), nullptr);
+    EXPECT_TRUE(table.contains(5));
+    table.addObject(5, first);
+    EXPECT_FALSE(table.contains(5));
+    EXPECT_EQ(table.object(5), first);
+    EXPECT_FALSE(table.findPath(5).has_value());
+}
+
+TEST(FileDescriptorTableTest, ADupOfAnObjectSharesIt) {
+    FileDescriptorTable table;
+    const auto object = std::make_shared<TestObject>();
+    table.addObject(5, object);
+    table.add(7, "/capio/f", 0, 0, O_RDONLY, false);
+
+    table.dup(5, 7, false); // in place of the file
+    EXPECT_EQ(table.object(7), object);
+    EXPECT_FALSE(table.contains(7));
+    table.dup(5, 5, false);
+    EXPECT_EQ(table.object(5), object);
+
+    table.remove(5);
+    EXPECT_EQ(table.object(5), nullptr);
+    EXPECT_EQ(table.object(7), object); // still held by the copy
+}
+
+TEST(FileDescriptorTableTest, CloseOfAnObjectDoesNotAnnounce) {
+    MockSyscalls system_calls;
+    FileDescriptorTable table;
+    auto object                             = std::make_shared<TestObject>();
+    const std::weak_ptr<TestObject> watched = object;
+    table.addObject(5, std::move(object));
+
+    bool announced = false;
+    EXPECT_EQ(table.close(5, [&](long) { announced = true; }), 0);
+    EXPECT_EQ(system_calls.closed, std::vector<int>{5});
+    EXPECT_FALSE(announced);
+    EXPECT_FALSE(table.tracked(5));
+    EXPECT_TRUE(watched.expired()); // freed with the descriptor
+}
+
+TEST(FileDescriptorTableTest, CloseRangeClosesTheObjectsWithTheFiles) {
+    MockSyscalls system_calls;
+    FileDescriptorTable table;
+    table.add(3, "/capio/f", 0, 0, O_RDONLY, false);
+    table.addObject(4, std::make_shared<TestObject>());
+    table.addObject(9, std::make_shared<TestObject>());
+    EXPECT_TRUE(table.hasObjectBetween(4, 4));
+    EXPECT_TRUE(table.hasObjectBetween(0, 100));
+    EXPECT_FALSE(table.hasObjectBetween(5, 8));
+
+    std::vector<int> announced;
+    EXPECT_EQ(table.closeRange(0, 5, 0, [&](const int fd) { announced.push_back(fd); }), 0);
+    EXPECT_EQ(announced, std::vector<int>{3}); // the ring is not announced
+    EXPECT_FALSE(table.tracked(3));
+    EXPECT_FALSE(table.tracked(4));
+    EXPECT_TRUE(table.tracked(9));
+}
+
+TEST(FileDescriptorTableTest, CloseRangeCloexecKeepsTheObjectsUntilTheExec) {
+    MockSyscalls system_calls;
+    FileDescriptorTable table;
+    table.addObject(4, std::make_shared<TestObject>());
+    EXPECT_EQ(table.closeRange(0, 5, CLOSE_RANGE_CLOEXEC), 0);
+    EXPECT_TRUE(table.tracked(4));
+}
+
+TEST(FileDescriptorTableTest, CloseRangeThatFailsKeepsTheObjects) {
+    MockSyscalls system_calls;
+    system_calls.results[SYS_close_range] = -EINVAL;
+    FileDescriptorTable table;
+    table.addObject(4, std::make_shared<TestObject>());
+    EXPECT_EQ(table.closeRange(0, 5, 0), -EINVAL);
+    EXPECT_TRUE(table.tracked(4));
+}
+
+TEST(FileDescriptorTableTest, TheObjectsHearOfAFork) {
+    FileDescriptorTable table;
+    const auto first  = std::make_shared<TestObject>();
+    const auto second = std::make_shared<TestObject>();
+    table.addObject(5, first);
+    table.addObject(6, second);
+    table.afterFork();
+    EXPECT_EQ(first->forks, 1);
+    EXPECT_EQ(second->forks, 1);
+}
+
+TEST(FileDescriptorTableTest, ASnapshotLeavesTheObjectsOut) {
+    FileDescriptorTable table;
+    table.addObject(5, std::make_shared<TestObject>());
+    const long tid = unusedTid();
+    table.createSnapshot(tid);
+    // A ring is a close-on-exec memfd: the program after the exec does not have it
+    EXPECT_FALSE(std::filesystem::exists(snapshotFile(tid)));
+}
+
 #endif // CAPIO_TEST_UNIT_POSIX_FILE_DESCRIPTOR_TABLE_HPP

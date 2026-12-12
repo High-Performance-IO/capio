@@ -42,36 +42,6 @@ TEST(UringTest, TheResultOfACqeIsTheValueOrTheNegatedError) {
     EXPECT_EQ(uring_result(CAPIO_TO_KERNEL), -EBADF);
 }
 
-TEST(UringTest, TheTableKnowsTheRingsByTheirDescriptor) {
-    RingTable table;
-    EXPECT_EQ(table.find(5), nullptr);
-    EXPECT_TRUE(table.fdsBetween(0, 100).empty());
-
-    auto first = std::make_shared<CapioRing>();
-    table.add(5, first);
-    table.add(9, std::make_shared<CapioRing>());
-    EXPECT_EQ(table.find(5), first);
-    EXPECT_EQ(table.find(6), nullptr);
-    auto between = table.fdsBetween(4, 8);
-    EXPECT_EQ(between, std::vector<int>{5});
-
-    // A ring left under a number is replaced
-    auto second = std::make_shared<CapioRing>();
-    table.add(5, second);
-    EXPECT_EQ(table.find(5), second);
-    EXPECT_EQ(first.use_count(), 1);
-
-    EXPECT_TRUE(table.remove(5));
-    EXPECT_FALSE(table.remove(5));
-    EXPECT_EQ(table.find(5), nullptr);
-    EXPECT_TRUE(table.remove(9));
-    EXPECT_TRUE(table.fdsBetween(0, 100).empty());
-}
-
-TEST(UringTest, CloseOfADescriptorThatIsNotARingIsNotDone) {
-    EXPECT_EQ(uring_close(123456), CAPIO_TO_KERNEL);
-}
-
 namespace uring_test {
 
 constexpr int CAPIO_FD = 901; // a descriptor number that nothing else of the tests uses
@@ -137,7 +107,7 @@ inline std::shared_ptr<CapioRing> make_ring(int &fd, const bool passthrough,
     params.flags         = flags;
     const CPResult_t res = capio_io_uring_setup(8, &params, 1, passthrough);
     fd                   = res.has_value() ? static_cast<int>(*res) : -1;
-    return fd >= 0 ? ring_table().find(fd) : nullptr;
+    return fd >= 0 ? uring_find(fd) : nullptr;
 }
 
 } // namespace uring_test
@@ -253,8 +223,8 @@ TEST(UringTest, APassthroughRingIsTheKernelRingOfTheApplication) {
     EXPECT_EQ(cqes[0].user_data, 7u);
 
     // The close of the ring is the one of the kernel: the application's descriptor is closed once
-    EXPECT_EQ(uring_close(fd), 0);
-    EXPECT_EQ(ring_table().find(fd), nullptr);
+    EXPECT_EQ(fd_table->close(fd), 0);
+    EXPECT_EQ(uring_find(fd), nullptr);
     EXPECT_EQ(close(fd), -1);
     EXPECT_EQ(errno, EBADF);
 }
@@ -281,7 +251,7 @@ TEST(UringTest, APassthroughRingThatSubmitsWhatIsNotImplementedThrows) {
     EXPECT_NO_THROW(uring_fs_gate(*ring, 1, 1));
     EXPECT_THROW(uring_fs_gate(*ring, 2, 1), CapioUnimplementedException);
     EXPECT_THROW(capio_io_uring_enter(fd, 2, 0, 0, UringWaitArg{}, 1), CapioUnimplementedException);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, APassthroughRingWithoutAnSqArrayIsReadInOrder) {
@@ -294,7 +264,7 @@ TEST(UringTest, APassthroughRingWithoutAnSqArrayIsReadInOrder) {
     uring_test::queue(*ring, {uring_test::sqe_of(IORING_OP_NOP, -1, 1),
                               uring_test::sqe_of(IORING_OP_FADVISE, uring_test::CAPIO_FD, 2)});
     EXPECT_THROW(uring_fs_gate(*ring, 2, 1), CapioUnimplementedException);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, ARegistrationOnAPassthroughRingGoesToTheKernel) {
@@ -312,7 +282,7 @@ TEST(UringTest, ARegistrationOnAPassthroughRingGoesToTheKernel) {
     EXPECT_EQ(capio_io_uring_register(fd, IORING_REGISTER_FILES, &other, 1, 1), 0);
     EXPECT_EQ(capio_io_uring_register(fd, IORING_UNREGISTER_FILES, nullptr, 0, 1), 0);
     close(other);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, TheSqesOfAKernelRingThatCannotTakeThemCompleteWithAnError) {
@@ -333,7 +303,7 @@ TEST(UringTest, TheSqesOfAKernelRingThatCannotTakeThemCompleteWithAnError) {
     ASSERT_EQ(cqes.size(), 2u);
     EXPECT_EQ(uring_test::res_of(cqes, 11), -EAGAIN);
     EXPECT_EQ(uring_test::res_of(cqes, 12), -EAGAIN);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, TheWakeUpNopsOfCapioNeverReachTheApplication) {
@@ -346,7 +316,7 @@ TEST(UringTest, TheWakeUpNopsOfCapioNeverReachTheApplication) {
     const auto cqes = uring_test::reap(*ring);
     ASSERT_EQ(cqes.size(), 1u);
     EXPECT_EQ(cqes[0].user_data, 5u);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, ASqeForTheKernelIsServedByItsRingAndItsCqeComesBack) {
@@ -358,7 +328,7 @@ TEST(UringTest, ASqeForTheKernelIsServedByItsRingAndItsCqeComesBack) {
     ASSERT_EQ(cqes.size(), 1u);
     EXPECT_EQ(cqes[0].user_data, 21u);
     EXPECT_EQ(cqes[0].res, 0);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, ASqeForCapioIsServedInPlaceAndInOrderWithTheOthers) {
@@ -371,7 +341,7 @@ TEST(UringTest, ASqeForCapioIsServedInPlaceAndInOrderWithTheOthers) {
     const auto cqes = uring_test::reap(*ring);
     EXPECT_EQ(uring_test::res_of(cqes, 31), 0);
     EXPECT_EQ(uring_test::res_of(cqes, 33), 0);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, AChainOfCapioAndOtherFilesIsNotImplemented) {
@@ -382,7 +352,7 @@ TEST(UringTest, AChainOfCapioAndOtherFilesIsNotImplemented) {
     first.flags        = IOSQE_IO_LINK;
     uring_test::queue(*ring, {first, uring_test::sqe_of(IORING_OP_FSYNC, 0, 52)});
     EXPECT_THROW(capio_io_uring_enter(fd, 2, 0, 0, UringWaitArg{}, 1), CapioUnimplementedException);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, AnEnterWithFlagsItDoesNotKnowIsRefused) {
@@ -390,7 +360,7 @@ TEST(UringTest, AnEnterWithFlagsItDoesNotKnowIsRefused) {
     MAKE_RING_OR_SKIP(ring, fd, false)
     EXPECT_EQ(capio_io_uring_enter(fd, 0, 0, 0x80000000u, UringWaitArg{}, 1), -EINVAL);
     EXPECT_EQ(capio_io_uring_enter(123456, 0, 0, 0, UringWaitArg{}, 1), CAPIO_TO_KERNEL);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, TheEventfdOfARingIsKeptAndForgotten) {
@@ -409,13 +379,13 @@ TEST(UringTest, TheEventfdOfARingIsKeptAndForgotten) {
     EXPECT_EQ(capio_io_uring_register(654321, IORING_REGISTER_EVENTFD, nullptr, 0, 1),
               CAPIO_TO_KERNEL);
     close(event);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, TheKernelValidatesTheSizesOfARing) {
     int fd = -1;
     MAKE_RING_OR_SKIP(probe, fd, false)
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 
     io_uring_params params{};
     EXPECT_EQ(capio_io_uring_setup(0, &params, 1, false), -EINVAL);
@@ -425,7 +395,7 @@ TEST(UringTest, TheKernelValidatesTheSizesOfARing) {
     ASSERT_TRUE(rounded.has_value());
     EXPECT_EQ(params.sq_entries, 8u);
     EXPECT_EQ(params.cq_entries, 16u);
-    EXPECT_EQ(uring_close(static_cast<int>(*rounded)), 0);
+    EXPECT_EQ(fd_table->close(static_cast<int>(*rounded)), 0);
 
     // The size of the CQ is asked for
     params                 = {};
@@ -435,11 +405,11 @@ TEST(UringTest, TheKernelValidatesTheSizesOfARing) {
     ASSERT_TRUE(sized.has_value());
     EXPECT_EQ(params.sq_entries, 4u);
     EXPECT_EQ(params.cq_entries, 32u);
-    const auto ring = ring_table().find(static_cast<int>(*sized));
+    const auto ring = uring_find(static_cast<int>(*sized));
     ASSERT_NE(ring, nullptr);
     EXPECT_EQ(ring->cq_entries, 32u);
     EXPECT_EQ(*ring->cq_ring_entries, 32u);
-    EXPECT_EQ(uring_close(static_cast<int>(*sized)), 0);
+    EXPECT_EQ(fd_table->close(static_cast<int>(*sized)), 0);
 
     // A CQ smaller than the SQ, and a size past the limit without CLAMP, are refused
     params            = {};
@@ -452,7 +422,7 @@ TEST(UringTest, TheKernelValidatesTheSizesOfARing) {
     const CPResult_t clamped = capio_io_uring_setup(1u << 20, &params, 1, false);
     ASSERT_TRUE(clamped.has_value());
     EXPECT_EQ(params.sq_entries, 32768u);
-    EXPECT_EQ(uring_close(static_cast<int>(*clamped)), 0);
+    EXPECT_EQ(fd_table->close(static_cast<int>(*clamped)), 0);
 }
 
 TEST(UringTest, ACqeThatDoesNotFitIsCountedAndTheOnesOfTheKernelWait) {
@@ -464,7 +434,7 @@ TEST(UringTest, ACqeThatDoesNotFitIsCountedAndTheOnesOfTheKernelWait) {
         GTEST_SKIP() << "io_uring is not available";
     }
     const int fd    = static_cast<int>(*res);
-    const auto ring = ring_table().find(fd);
+    const auto ring = uring_find(fd);
     ASSERT_NE(ring, nullptr);
 
     for (uint64_t user_data = 1; user_data <= 3; ++user_data) {
@@ -490,7 +460,7 @@ TEST(UringTest, ACqeThatDoesNotFitIsCountedAndTheOnesOfTheKernelWait) {
     uring_collect(*ring);
     EXPECT_EQ(*k.cq_head, __atomic_load_n(k.cq_tail, __ATOMIC_ACQUIRE));
     EXPECT_EQ(ring->cqes[(*ring->cq_tail - 1) & *ring->cq_mask].user_data, 99u);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, AChainOfTheKernelIsTheKernels) {
@@ -506,7 +476,7 @@ TEST(UringTest, AChainOfTheKernelIsTheKernels) {
     EXPECT_EQ(uring_test::res_of(cqes, 61), 0);
     EXPECT_EQ(uring_test::res_of(cqes, 62), 0);
     EXPECT_EQ(uring_test::res_of(cqes, 63), 0);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, AChainThatReachesCapioIsNotImplemented) {
@@ -518,7 +488,7 @@ TEST(UringTest, AChainThatReachesCapioIsNotImplemented) {
     nop.flags        = IOSQE_IO_LINK;
     uring_test::queue(*ring, {nop, uring_test::sqe_of(IORING_OP_FSYNC, uring_test::CAPIO_FD, 72)});
     EXPECT_THROW(capio_io_uring_enter(fd, 2, 0, 0, UringWaitArg{}, 1), CapioUnimplementedException);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 TEST(UringTest, WhatNeedsAChainOrADrainOrASkippedCqeIsNotServedOnACapioFile) {
@@ -539,7 +509,7 @@ TEST(UringTest, WhatNeedsAChainOrADrainOrASkippedCqeIsNotServedOnACapioFile) {
     int32_t res        = -1;
     EXPECT_TRUE(uring_capio_exec(&async, 1, res));
     EXPECT_EQ(res, 0);
-    EXPECT_EQ(uring_close(fd), 0);
+    EXPECT_EQ(fd_table->close(fd), 0);
 }
 
 #endif // SYS_io_uring_setup

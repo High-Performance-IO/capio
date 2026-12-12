@@ -16,6 +16,7 @@
 
 #include "calf/SyscallLogger.h"
 #include "common/syscall.hpp"
+#include "utils/file_descriptor_table.hpp"
 #include "utils/tid.hpp"
 #include "utils/types.hpp"
 
@@ -50,9 +51,10 @@ struct KernelRing {
  * sparse.
  *
  * lock serializes the io_uring_enter and io_uring_register of the ring. The ring is freed, with
- * its kernel ring, by the last std::shared_ptr to it (see RingTable).
+ * its kernel ring, by the last std::shared_ptr to it: the table of descriptors holds one for the
+ * descriptor of the ring (see FileDescriptorTable::addObject), and an io_uring_enter another.
  */
-struct CapioRing {
+struct CapioRing final : DescriptorObject {
     uint32_t sq_entries;
     uint32_t cq_entries;
     bool no_sqarray  = false;
@@ -80,7 +82,10 @@ struct CapioRing {
     uint32_t waiters   = 0;     ///< threads waiting in the kernel ring
     std::mutex lock;
 
-    ~CapioRing();
+    ~CapioRing() override;
+
+    /// @brief In the child of a fork: the thread that held the lock may be gone
+    void afterFork() override { new (&lock) std::mutex(); }
 };
 
 /// @brief @p n rounded up to a multiple of @p alignment, a power of two
@@ -310,67 +315,6 @@ inline void uring_post_cqe(CapioRing &ring, uint64_t user_data, int32_t res, uin
         return;
     }
     uring_write_cqe(ring, user_data, res, flags);
-}
-
-/**
- * @brief The io_uring rings of the process that CAPIO serves (see CapioRing), by the descriptor of
- * each. Implemented in src/ring_table.cpp; the process has one, ring_table().
- *
- * close runs for every descriptor, and most processes have no ring: so the table counts its rings,
- * and takes no lock while it has none. A ring is held by std::shared_ptr: when a thread closes its
- * descriptor, an io_uring_enter of another thread keeps using it until it returns, and the last of
- * them frees it.
- *
- * The descriptor of a ring is a memfd, closed by close, close_range, and dup2 or dup3 onto it: each
- * of them removes the ring from the table. A ring left in the table would take the number when the
- * kernel gives it to another file, and its close would be the one of the ring.
- */
-class RingTable final {
-    std::unordered_map<int, std::shared_ptr<CapioRing>> _rings;
-    std::atomic<std::size_t> _count{0}; ///< size of _rings, read without the lock
-
-    /// @brief The lock of the table, made at its first use (see FileDescriptorTable::mutex)
-    static std::mutex &mutex();
-
-  public:
-    /// @brief The ring of @p fd, or nullptr if @p fd is not the descriptor of a ring
-    [[nodiscard]] std::shared_ptr<CapioRing> find(int fd);
-
-    /// @brief Add @p ring as the ring of @p fd, in place of any ring left there
-    void add(int fd, std::shared_ptr<CapioRing> ring);
-
-    /// @brief Remove the ring of @p fd. @return whether @p fd was the descriptor of a ring
-    bool remove(int fd);
-
-    /// @brief The descriptors of the rings between @p first and @p last, both included
-    [[nodiscard]] std::vector<int> fdsBetween(unsigned first, unsigned last);
-
-    /**
-     * @brief Keep the table usable across fork(): its lock is held during the fork, so that the
-     * child gets a whole table, and the child gets new locks, of the table and of each ring, in the
-     * place of the ones the other threads of the parent may hold. Call once, before there are
-     * threads.
-     */
-    static void protectAcrossFork();
-};
-
-/// @brief The rings of the process. Never destroyed: a thread may use it while the process exits.
-RingTable &ring_table();
-
-/**
- * @brief close of @p fd, if it is the descriptor of a ring: the memfd is closed, and the ring
- * removed from the table.
- * @return the result of the close, or CAPIO_TO_KERNEL if @p fd is not the descriptor of a ring
- */
-inline CPResult_t uring_close(const int fd) {
-    if (ring_table().find(fd) == nullptr) {
-        return CAPIO_TO_KERNEL;
-    }
-    const long res = syscall_no_intercept(SYS_close, fd);
-    if (res == 0 || res == -EINTR) { // EINTR: Linux has closed it anyway
-        ring_table().remove(fd);
-    }
-    return res;
 }
 
 #endif // SYS_io_uring_setup
