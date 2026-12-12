@@ -11,8 +11,8 @@
 #include "utils/tid.hpp"
 #include "utils/umask.hpp"
 
-CPResult_t CapioOpen::openat(int dirfd, const std::string_view &pathname, int flags, mode_t mode,
-                             long tid) {
+CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int flags, mode_t mode,
+                            long tid) {
     START_LOG(tid, "call(dirfd=%d, pathname=%s, flags=%X)", dirfd, pathname.data(), flags);
 
     if (is_forbidden_path(pathname)) {
@@ -124,4 +124,18 @@ CPResult_t CapioOpen::openat(int dirfd, const std::string_view &pathname, int fl
     } else {
         return CAPIO_TO_KERNEL;
     }
+}
+
+CPResult_t CapioOpen::creat(const std::string_view &pathname, const mode_t mode, const long tid) {
+    return _open(AT_FDCWD, pathname, O_CREAT | O_WRONLY | O_TRUNC, mode, tid);
+}
+
+CPResult_t CapioOpen::open(const std::string_view &pathname, const int flags, const mode_t mode,
+                           const long tid) {
+    return _open(AT_FDCWD, pathname, flags, mode, tid);
+}
+
+CPResult_t CapioOpen::openAt(const int dirfd, const std::string_view &pathname, const int flags,
+                             const mode_t mode, const long tid) {
+    return _open(dirfd, pathname, flags, mode, tid);
 }
