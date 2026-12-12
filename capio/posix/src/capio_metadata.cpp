@@ -1,4 +1,4 @@
-#include "handlers/capio_attribute.hpp"
+#include "handlers/capio_metadata.hpp"
 
 #include <cerrno>
 #include <filesystem>
@@ -12,9 +12,9 @@
 #include "utils/requests.hpp"
 #include "utils/tid.hpp"
 
-CPResult_t CapioAttribute::changeMetadata(int dirfd, const char *pathname, int flags,
-                                          const mode_t mode, const uid_t uid, const gid_t gid,
-                                          long tid) {
+CPResult_t CapioMetadata::changeMetadata(int dirfd, const char *pathname, int flags,
+                                         const mode_t mode, const uid_t uid, const gid_t gid,
+                                         long tid) {
     START_LOG(tid, "call(dirfd=%d, pathname=%s, flags=%X)", dirfd, pathname, flags);
 
     if (pathname[0] == '\0' && (flags & AT_EMPTY_PATH)) {
@@ -65,20 +65,19 @@ CPResult_t CapioAttribute::changeMetadata(int dirfd, const char *pathname, int f
     return 0;
 }
 
-CPResult_t CapioAttribute::chmod(const char *pathname, const mode_t mode, const long tid) {
+CPResult_t CapioMetadata::chmod(const char *pathname, const mode_t mode, const long tid) {
     return changeMetadata(AT_FDCWD, pathname, 0, mode & 07777, CAPIO_ATTRIBUTE_UNCHANGED,
                           CAPIO_ATTRIBUTE_UNCHANGED, tid);
 }
 
-CPResult_t CapioAttribute::fchmodat(const int dirfd, const char *pathname, const mode_t mode,
-                                    const long tid) {
+CPResult_t CapioMetadata::fchmodat(const int dirfd, const char *pathname, const mode_t mode,
+                                   const long tid) {
     // The kernel's fchmodat has no flags argument: fchmodat2 added it.
     return changeMetadata(dirfd, pathname, 0, mode & 07777, CAPIO_ATTRIBUTE_UNCHANGED,
                           CAPIO_ATTRIBUTE_UNCHANGED, tid);
 }
 
-CPResult_t CapioAttribute::fchmod(const int fd, [[maybe_unused]] const mode_t mode,
-                                  const long tid) {
+CPResult_t CapioMetadata::fchmod(const int fd, [[maybe_unused]] const mode_t mode, const long tid) {
     START_LOG(tid, "call(fd=%d)", fd);
 
     if (!fd_table->contains(fd)) {
@@ -100,18 +99,18 @@ CPResult_t CapioAttribute::fchmod(const int fd, [[maybe_unused]] const mode_t mo
     })
 }
 
-CPResult_t CapioAttribute::chown(const char *pathname, const uid_t uid, const gid_t gid,
-                                 const long tid) {
+CPResult_t CapioMetadata::chown(const char *pathname, const uid_t uid, const gid_t gid,
+                                const long tid) {
     return changeMetadata(AT_FDCWD, pathname, 0, CAPIO_ATTRIBUTE_UNCHANGED, uid, gid, tid);
 }
 
-CPResult_t CapioAttribute::fchownat(const int dirfd, const char *pathname, const uid_t uid,
-                                    const gid_t gid, const int flags, const long tid) {
+CPResult_t CapioMetadata::fchownat(const int dirfd, const char *pathname, const uid_t uid,
+                                   const gid_t gid, const int flags, const long tid) {
     return changeMetadata(dirfd, pathname, flags, CAPIO_ATTRIBUTE_UNCHANGED, uid, gid, tid);
 }
 
-CPResult_t CapioAttribute::fchown(const int fd, [[maybe_unused]] const uid_t uid,
-                                  [[maybe_unused]] const gid_t gid, const long tid) {
+CPResult_t CapioMetadata::fchown(const int fd, [[maybe_unused]] const uid_t uid,
+                                 [[maybe_unused]] const gid_t gid, const long tid) {
     START_LOG(tid, "call(fd=%d)", fd);
 
     if (!fd_table->contains(fd)) {
@@ -129,7 +128,7 @@ CPResult_t CapioAttribute::fchown(const int fd, [[maybe_unused]] const uid_t uid
     })
 }
 
-CPResult_t CapioAttribute::getxattr([[maybe_unused]] const char *path, const long tid) {
+CPResult_t CapioMetadata::getxattr([[maybe_unused]] const char *path, const long tid) {
     START_LOG(tid, "call(path=%s)", path);
 
     MEMORY_MODE({
@@ -140,12 +139,12 @@ CPResult_t CapioAttribute::getxattr([[maybe_unused]] const char *path, const lon
     return CAPIO_TO_KERNEL;
 }
 
-CPResult_t CapioAttribute::lgetxattr(const char *path, const long tid) {
+CPResult_t CapioMetadata::lgetxattr(const char *path, const long tid) {
     // CAPIO paths have no symlinks
     return getxattr(path, tid);
 }
 
-CPResult_t CapioAttribute::flistxattr([[maybe_unused]] const int fd, const long tid) {
+CPResult_t CapioMetadata::flistxattr([[maybe_unused]] const int fd, const long tid) {
     START_LOG(tid, "call(fd=%d)", fd);
 
     MEMORY_MODE({
@@ -156,8 +155,8 @@ CPResult_t CapioAttribute::flistxattr([[maybe_unused]] const int fd, const long 
     return CAPIO_TO_KERNEL;
 }
 
-CPResult_t CapioAttribute::fgetxattr([[maybe_unused]] const int fd,
-                                     [[maybe_unused]] const std::string_view name, const long tid) {
+CPResult_t CapioMetadata::fgetxattr([[maybe_unused]] const int fd,
+                                    [[maybe_unused]] const std::string_view name, const long tid) {
     START_LOG(tid, "call(fd=%d, name=%s)", fd, name.data());
 
     MEMORY_MODE({

@@ -1,5 +1,5 @@
-#ifndef CAPIO_POSIX_HANDLERS_CAPIO_ATTRIBUTE_HPP
-#define CAPIO_POSIX_HANDLERS_CAPIO_ATTRIBUTE_HPP
+#ifndef CAPIO_POSIX_HANDLERS_CAPIO_METADATA_HPP
+#define CAPIO_POSIX_HANDLERS_CAPIO_METADATA_HPP
 
 #include <string_view>
 
@@ -17,7 +17,7 @@
  *
  * The members do not read the arguments of a system call: an entry point extracts and casts them.
  */
-class CapioAttribute {
+class CapioMetadata {
   private:
     /**
      * What chmod, fchmodat, chown and fchownat share: set @p mode, @p uid and @p gid, of which
@@ -145,4 +145,4 @@ class CapioAttribute {
     static CPResult_t fgetxattr(int fd, std::string_view name, long tid);
 };
 
-#endif // CAPIO_POSIX_HANDLERS_CAPIO_ATTRIBUTE_HPP
+#endif // CAPIO_POSIX_HANDLERS_CAPIO_METADATA_HPP
