@@ -20,29 +20,27 @@ constexpr uint64_t CAPIO_URING_WAKE_USER_DATA = 0xCA910C0FFEE00002ULL;
 /// io_uring_enter when its CQ looks empty, and io_uring_enter collects the CQEs of the kernel.
 inline void uring_update_enter_hint(CapioRing &ring) {
     const KernelRing &k = ring.kernel;
-    if (k.inflight > 0 || !ring.overflow.empty() ||
-        *k.cq_head != __atomic_load_n(k.cq_tail, __ATOMIC_ACQUIRE)) {
+    if (k.inflight > 0 || *k.cq_head != __atomic_load_n(k.cq_tail, __ATOMIC_ACQUIRE)) {
         __atomic_fetch_or(ring.sq_flags, IORING_SQ_CQ_OVERFLOW, __ATOMIC_RELEASE);
     } else {
         __atomic_fetch_and(ring.sq_flags, ~IORING_SQ_CQ_OVERFLOW, __ATOMIC_RELEASE);
     }
 }
 
-/// @brief Move the CQEs that wait in the overflow list, then the ones of the kernel ring, to the CQ
-/// of @p ring
+/// @brief Move the CQEs of the kernel ring to the CQ of @p ring, as many as fit: the others wait in
+/// the CQ of the kernel ring, which has the size of the CQ of @p ring
 inline void uring_collect(CapioRing &ring) {
-    while (!ring.overflow.empty() && uring_cq_has_space(ring)) {
-        const io_uring_cqe cqe = ring.overflow.front();
-        ring.overflow.pop_front();
-        uring_write_cqe(ring, cqe.user_data, cqe.res, cqe.flags);
-    }
     KernelRing &k       = ring.kernel;
     uint32_t head       = *k.cq_head;
     const uint32_t tail = __atomic_load_n(k.cq_tail, __ATOMIC_ACQUIRE);
     while (head != tail) {
         const io_uring_cqe &cqe = k.cqes[head & *k.cq_mask];
-        if (cqe.user_data != CAPIO_URING_WAKE_USER_DATA) {
-            uring_post_cqe(ring, cqe.user_data, cqe.res, cqe.flags);
+        const bool wake         = cqe.user_data == CAPIO_URING_WAKE_USER_DATA;
+        if (!wake && !uring_cq_has_space(ring)) {
+            break;
+        }
+        if (!wake) {
+            uring_write_cqe(ring, cqe.user_data, cqe.res, cqe.flags);
         }
         if (!(cqe.flags & IORING_CQE_F_MORE) && k.inflight > 0) {
             --k.inflight;
@@ -144,15 +142,6 @@ inline long uring_kernel_wait(CapioRing &ring, std::unique_lock<std::mutex> &loc
     lock.lock();
     --ring.waiters;
     return r;
-}
-
-/// @brief IOSQE_IO_DRAIN: wait for the SQEs in flight in the kernel ring. The SQEs of CAPIO are
-/// already complete.
-inline void uring_drain(CapioRing &ring, std::unique_lock<std::mutex> &lock) {
-    uring_kernel_flush(ring);
-    for (uring_collect(ring); ring.kernel.inflight > 0; uring_collect(ring)) {
-        uring_kernel_wait(ring, lock);
-    }
 }
 
 /// @brief Wait until the CQ of @p ring has @p min_complete CQEs, or is full. @return 0, or -EINTR

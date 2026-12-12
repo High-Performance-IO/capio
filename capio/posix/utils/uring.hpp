@@ -7,7 +7,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <linux/io_uring.h>
 #include <memory>
 #include <mutex>
@@ -20,33 +19,9 @@
 #include "utils/tid.hpp"
 #include "utils/types.hpp"
 
-// Flags that older kernel headers do not define, with their values of the kernel ABI
-#ifndef IORING_SETUP_SUBMIT_ALL
-#define IORING_SETUP_SUBMIT_ALL (1U << 7)
-#endif
-#ifndef IORING_SETUP_COOP_TASKRUN
-#define IORING_SETUP_COOP_TASKRUN (1U << 8)
-#endif
-#ifndef IORING_SETUP_TASKRUN_FLAG
-#define IORING_SETUP_TASKRUN_FLAG (1U << 9)
-#endif
-#ifndef IORING_SETUP_SINGLE_ISSUER
-#define IORING_SETUP_SINGLE_ISSUER (1U << 12)
-#endif
-#ifndef IORING_SETUP_DEFER_TASKRUN
-#define IORING_SETUP_DEFER_TASKRUN (1U << 13)
-#endif
+// The only flag that Debian 12 headers (Linux 6.1) lack, with its value of the kernel ABI
 #ifndef IORING_SETUP_NO_SQARRAY
 #define IORING_SETUP_NO_SQARRAY (1U << 16)
-#endif
-#ifndef IOSQE_CQE_SKIP_SUCCESS
-#define IOSQE_CQE_SKIP_SUCCESS (1U << 6)
-#endif
-#ifndef IORING_SETUP_SQE128
-#define IORING_SETUP_SQE128 (1U << 10)
-#endif
-#ifndef IORING_FEAT_CQE_SKIP
-#define IORING_FEAT_CQE_SKIP (1U << 11)
 #endif
 
 /// @brief The hidden kernel ring of a CAPIO ring: it serves every SQE that is not for CAPIO
@@ -96,13 +71,13 @@ struct CapioRing {
     uint32_t *sq_flags = nullptr; // IORING_SQ_CQ_OVERFLOW hint (see uring_kernel.hpp)
     uint32_t *sq_array = nullptr;
     uint32_t *cq_head = nullptr, *cq_tail = nullptr, *cq_mask = nullptr, *cq_ring_entries = nullptr;
-    io_uring_cqe *cqes = nullptr;
+    uint32_t *cq_overflow = nullptr; // the CQEs dropped for lack of room
+    io_uring_cqe *cqes    = nullptr;
 
     KernelRing kernel;
-    std::deque<io_uring_cqe> overflow; ///< the CQEs that wait for room in the CQ, in order
-    int eventfd        = -1;           ///< registered with IORING_REGISTER_EVENTFD, or -1
-    bool eventfd_async = false;        ///< registered with IORING_REGISTER_EVENTFD_ASYNC
-    uint32_t waiters   = 0;            ///< threads waiting in the kernel ring
+    int eventfd        = -1;    ///< registered with IORING_REGISTER_EVENTFD, or -1
+    bool eventfd_async = false; ///< registered with IORING_REGISTER_EVENTFD_ASYNC
+    uint32_t waiters   = 0;     ///< threads waiting in the kernel ring
     std::mutex lock;
 
     ~CapioRing();
@@ -207,6 +182,7 @@ inline bool uring_layout(CapioRing &ring, io_uring_params *params, int memfd) {
     ring.cq_tail         = cq_field(cq.tail);
     ring.cq_mask         = cq_field(cq.ring_mask);
     ring.cq_ring_entries = cq_field(cq.ring_entries);
+    ring.cq_overflow     = cq_field(cq.overflow);
     ring.cqes = reinterpret_cast<io_uring_cqe *>(static_cast<char *>(ring.cq_ring) + cq.cqes);
 
     *ring.sq_mask              = ring.sq_entries - 1;
@@ -255,18 +231,25 @@ inline long uring_kernel_map(KernelRing &k, const int fd, const io_uring_params 
     return 0;
 }
 
-/// @brief Set up the kernel ring of @p ring, with the sizes of @p ring. @return 0, or -errno
-inline long uring_kernel_setup(CapioRing &ring) {
-    START_LOG(capio_tid(), "call(sq_entries=%u, cq_entries=%u)", ring.sq_entries, ring.cq_entries);
+/**
+ * @brief Set up the kernel ring of @p ring for io_uring_setup(@p entries, @p app). The kernel
+ * validates @p entries and the sizes of @p app, and @p ring gets the ones it gives (rounded to a
+ * power of two, clamped, the CQ twice the SQ if not asked): so the CAPIO ring is as large.
+ * @return 0, or -errno
+ */
+inline long uring_kernel_setup(CapioRing &ring, unsigned entries, const io_uring_params &app) {
+    START_LOG(capio_tid(), "call(entries=%u, flags=0x%x)", entries, app.flags);
     io_uring_params p{};
-    p.flags       = IORING_SETUP_CQSIZE;
-    p.cq_entries  = ring.cq_entries;
-    const long fd = syscall_no_intercept(SYS_io_uring_setup, ring.sq_entries, &p);
+    p.flags       = app.flags & (IORING_SETUP_CQSIZE | IORING_SETUP_CLAMP);
+    p.cq_entries  = app.cq_entries;
+    const long fd = syscall_no_intercept(SYS_io_uring_setup, entries, &p);
     if (fd < 0) {
         LOG("kernel io_uring_setup failed: %ld", fd);
         return fd;
     }
-    const long res = uring_kernel_map(ring.kernel, static_cast<int>(fd), p);
+    ring.sq_entries = p.sq_entries;
+    ring.cq_entries = p.cq_entries;
+    const long res  = uring_kernel_map(ring.kernel, static_cast<int>(fd), p);
     if (res < 0) {
         LOG("mmap of the kernel ring failed");
     }
@@ -319,11 +302,11 @@ inline void uring_write_cqe(CapioRing &ring, uint64_t user_data, int32_t res, ui
     __atomic_store_n(ring.cq_tail, tail + 1, __ATOMIC_RELEASE);
 }
 
-/// @brief Post a CQE to the CQ of @p ring. While the CQ is full, the CQEs wait in the overflow
-/// list, in order, as in the kernel.
+/// @brief Post a CQE to the CQ of @p ring. While the CQ is full the CQE is dropped, and counted in
+/// the overflow field of the CQ, as in the kernel without IORING_FEAT_NODROP.
 inline void uring_post_cqe(CapioRing &ring, uint64_t user_data, int32_t res, uint32_t flags = 0) {
-    if (!ring.overflow.empty() || !uring_cq_has_space(ring)) {
-        ring.overflow.push_back(io_uring_cqe{user_data, res, flags});
+    if (!uring_cq_has_space(ring)) {
+        ++*ring.cq_overflow;
         return;
     }
     uring_write_cqe(ring, user_data, res, flags);

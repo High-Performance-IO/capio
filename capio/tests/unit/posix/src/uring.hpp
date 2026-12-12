@@ -18,45 +18,11 @@
 
 #include "handlers/io_uring.hpp"
 
-TEST(UringTest, EntriesAreRoundedUpToAPowerOfTwo) {
-    uint32_t entries = 0;
-    EXPECT_TRUE(uring_entries(5, 64, false, entries));
-    EXPECT_EQ(entries, 8);
-    EXPECT_TRUE(uring_entries(8, 64, false, entries));
-    EXPECT_EQ(entries, 8);
-    EXPECT_FALSE(uring_entries(0, 64, false, entries));
-    // Above the limit: EINVAL, unless clamped to it
-    EXPECT_FALSE(uring_entries(100, 64, false, entries));
-    EXPECT_TRUE(uring_entries(100, 64, true, entries));
-    EXPECT_EQ(entries, 64);
-}
-
-TEST(UringTest, TheCqIsTwiceTheSqUnlessItsSizeIsGiven) {
-    CapioRing ring;
-    io_uring_params params{};
-    EXPECT_TRUE(uring_ring_sizes(4, &params, ring));
-    EXPECT_EQ(ring.sq_entries, 4);
-    EXPECT_EQ(ring.cq_entries, 8);
-
-    params.flags      = IORING_SETUP_CQSIZE;
-    params.cq_entries = 30;
-    EXPECT_TRUE(uring_ring_sizes(4, &params, ring));
-    EXPECT_EQ(ring.cq_entries, 32);
-    // A CQ smaller than the SQ is EINVAL
-    params.cq_entries = 2;
-    EXPECT_FALSE(uring_ring_sizes(4, &params, ring));
-}
-
 TEST(UringTest, ASetupWithFlagsCapioDoesNotServeIsRefused) {
     io_uring_params params{};
     params.flags = IORING_SETUP_SQPOLL;
-    EXPECT_EQ(capio_io_uring_setup(4, &params, 1), -EINVAL);
-    EXPECT_EQ(capio_io_uring_setup(4, nullptr, 1), -EINVAL);
-    params.flags = 0;
-    EXPECT_EQ(capio_io_uring_setup(0, &params, 1), -EINVAL);
-    // DEFER_TASKRUN needs SINGLE_ISSUER, as in the kernel
-    params.flags = IORING_SETUP_DEFER_TASKRUN;
-    EXPECT_EQ(capio_io_uring_setup(4, &params, 1), -EINVAL);
+    EXPECT_EQ(capio_io_uring_setup(4, &params, 1, false), -EINVAL);
+    EXPECT_EQ(capio_io_uring_setup(4, nullptr, 1, false), -EINVAL);
 }
 
 TEST(UringTest, WhatCapioDoesNotServeOnItsFilesIsNotImplemented) {
@@ -67,25 +33,6 @@ TEST(UringTest, WhatCapioDoesNotServeOnItsFilesIsNotImplemented) {
     sqe.opcode = IORING_OP_NOP;
     sqe.flags  = IOSQE_BUFFER_SELECT;
     EXPECT_THROW(uring_capio_exec(&sqe, 1, res), CapioUnimplementedException);
-}
-
-TEST(UringTest, AnErrorOrAShortTransferBreaksAChain) {
-    io_uring_sqe sqe{};
-    sqe.opcode = IORING_OP_READ;
-    sqe.len    = 10;
-    EXPECT_TRUE(uring_breaks_link(&sqe, -EIO));
-    EXPECT_TRUE(uring_breaks_link(&sqe, 9));
-    EXPECT_FALSE(uring_breaks_link(&sqe, 10));
-
-    iovec iov[2] = {{nullptr, 4}, {nullptr, 6}};
-    sqe.opcode   = IORING_OP_WRITEV;
-    sqe.addr     = reinterpret_cast<uintptr_t>(iov);
-    sqe.len      = 2;
-    EXPECT_TRUE(uring_breaks_link(&sqe, 9));
-    EXPECT_FALSE(uring_breaks_link(&sqe, 10));
-
-    sqe.opcode = IORING_OP_NOP;
-    EXPECT_FALSE(uring_breaks_link(&sqe, 0));
 }
 
 TEST(UringTest, TheResultOfACqeIsTheValueOrTheNegatedError) {
@@ -123,37 +70,6 @@ TEST(UringTest, TheTableKnowsTheRingsByTheirDescriptor) {
 
 TEST(UringTest, CloseOfADescriptorThatIsNotARingIsNotDone) {
     EXPECT_EQ(uring_close(123456), CAPIO_TO_KERNEL);
-}
-
-TEST(UringTest, TheCqesThatDoNotFitWaitInOrder) {
-    const auto ring = std::make_shared<CapioRing>();
-    io_uring_params params{};
-    ASSERT_TRUE(uring_ring_sizes(2, &params, *ring));
-    params.flags      = IORING_SETUP_CQSIZE;
-    params.cq_entries = 2;
-    ASSERT_TRUE(uring_ring_sizes(2, &params, *ring));
-    const int memfd = static_cast<int>(syscall(SYS_memfd_create, "capio_uring_test", MFD_CLOEXEC));
-    ASSERT_GE(memfd, 0);
-    ASSERT_TRUE(uring_layout(*ring, &params, memfd));
-    if (uring_kernel_setup(*ring) < 0) {
-        close(memfd);
-        GTEST_SKIP() << "io_uring is not available";
-    }
-
-    for (uint64_t user_data = 1; user_data <= 3; ++user_data) {
-        uring_post_cqe(*ring, user_data, static_cast<int32_t>(user_data));
-    }
-    EXPECT_EQ(uring_cq_ready(*ring), 2);
-    EXPECT_FALSE(uring_cq_has_space(*ring));
-    ASSERT_EQ(ring->overflow.size(), 1);
-
-    // The application consumes one: the one that waited comes after the others
-    EXPECT_EQ(ring->cqes[*ring->cq_head & *ring->cq_mask].user_data, 1);
-    __atomic_store_n(ring->cq_head, *ring->cq_head + 1, __ATOMIC_RELEASE);
-    uring_collect(*ring);
-    EXPECT_TRUE(ring->overflow.empty());
-    EXPECT_EQ(ring->cqes[(*ring->cq_tail - 1) & *ring->cq_mask].user_data, 3);
-    close(memfd);
 }
 
 namespace uring_test {
@@ -449,30 +365,12 @@ TEST(UringTest, ASqeForCapioIsServedInPlaceAndInOrderWithTheOthers) {
     int fd = -1;
     MAKE_RING_OR_SKIP(ring, fd, false)
     uring_test::CapioFd capio;
-    io_uring_sqe skipped = uring_test::sqe_of(IORING_OP_FSYNC, uring_test::CAPIO_FD, 32);
-    skipped.flags        = IOSQE_CQE_SKIP_SUCCESS;
     uring_test::queue(*ring, {uring_test::sqe_of(IORING_OP_FSYNC, uring_test::CAPIO_FD, 31),
-                              skipped, uring_test::sqe_of(IORING_OP_NOP, -1, 33)});
-    EXPECT_EQ(capio_io_uring_enter(fd, 3, 2, IORING_ENTER_GETEVENTS, UringWaitArg{}, 1), 3);
+                              uring_test::sqe_of(IORING_OP_NOP, -1, 33)});
+    EXPECT_EQ(capio_io_uring_enter(fd, 2, 2, IORING_ENTER_GETEVENTS, UringWaitArg{}, 1), 2);
     const auto cqes = uring_test::reap(*ring);
     EXPECT_EQ(uring_test::res_of(cqes, 31), 0);
     EXPECT_EQ(uring_test::res_of(cqes, 33), 0);
-    EXPECT_EQ(uring_test::res_of(cqes, 32), INT32_MIN); // no CQE for a success that is skipped
-    EXPECT_EQ(uring_close(fd), 0);
-}
-
-TEST(UringTest, ALinkTimeoutInAChainOfCapioIsCancelled) {
-    int fd = -1;
-    MAKE_RING_OR_SKIP(ring, fd, false)
-    uring_test::CapioFd capio;
-    io_uring_sqe first   = uring_test::sqe_of(IORING_OP_FSYNC, uring_test::CAPIO_FD, 41);
-    first.flags          = IOSQE_IO_LINK;
-    io_uring_sqe timeout = uring_test::sqe_of(IORING_OP_LINK_TIMEOUT, -1, 42);
-    uring_test::queue(*ring, {first, timeout});
-    EXPECT_EQ(capio_io_uring_enter(fd, 2, 2, IORING_ENTER_GETEVENTS, UringWaitArg{}, 1), 2);
-    const auto cqes = uring_test::reap(*ring);
-    EXPECT_EQ(uring_test::res_of(cqes, 41), 0);
-    EXPECT_EQ(uring_test::res_of(cqes, 42), -ECANCELED);
     EXPECT_EQ(uring_close(fd), 0);
 }
 
@@ -511,6 +409,136 @@ TEST(UringTest, TheEventfdOfARingIsKeptAndForgotten) {
     EXPECT_EQ(capio_io_uring_register(654321, IORING_REGISTER_EVENTFD, nullptr, 0, 1),
               CAPIO_TO_KERNEL);
     close(event);
+    EXPECT_EQ(uring_close(fd), 0);
+}
+
+TEST(UringTest, TheKernelValidatesTheSizesOfARing) {
+    int fd = -1;
+    MAKE_RING_OR_SKIP(probe, fd, false)
+    EXPECT_EQ(uring_close(fd), 0);
+
+    io_uring_params params{};
+    EXPECT_EQ(capio_io_uring_setup(0, &params, 1, false), -EINVAL);
+
+    // Rounded to a power of two, and the CQ twice the SQ
+    const CPResult_t rounded = capio_io_uring_setup(5, &params, 1, false);
+    ASSERT_TRUE(rounded.has_value());
+    EXPECT_EQ(params.sq_entries, 8u);
+    EXPECT_EQ(params.cq_entries, 16u);
+    EXPECT_EQ(uring_close(static_cast<int>(*rounded)), 0);
+
+    // The size of the CQ is asked for
+    params                 = {};
+    params.flags           = IORING_SETUP_CQSIZE;
+    params.cq_entries      = 30;
+    const CPResult_t sized = capio_io_uring_setup(4, &params, 1, false);
+    ASSERT_TRUE(sized.has_value());
+    EXPECT_EQ(params.sq_entries, 4u);
+    EXPECT_EQ(params.cq_entries, 32u);
+    const auto ring = ring_table().find(static_cast<int>(*sized));
+    ASSERT_NE(ring, nullptr);
+    EXPECT_EQ(ring->cq_entries, 32u);
+    EXPECT_EQ(*ring->cq_ring_entries, 32u);
+    EXPECT_EQ(uring_close(static_cast<int>(*sized)), 0);
+
+    // A CQ smaller than the SQ, and a size past the limit without CLAMP, are refused
+    params            = {};
+    params.flags      = IORING_SETUP_CQSIZE;
+    params.cq_entries = 2;
+    EXPECT_EQ(capio_io_uring_setup(4, &params, 1, false), -EINVAL);
+    params = {};
+    EXPECT_EQ(capio_io_uring_setup(1u << 20, &params, 1, false), -EINVAL);
+    params.flags             = IORING_SETUP_CLAMP;
+    const CPResult_t clamped = capio_io_uring_setup(1u << 20, &params, 1, false);
+    ASSERT_TRUE(clamped.has_value());
+    EXPECT_EQ(params.sq_entries, 32768u);
+    EXPECT_EQ(uring_close(static_cast<int>(*clamped)), 0);
+}
+
+TEST(UringTest, ACqeThatDoesNotFitIsCountedAndTheOnesOfTheKernelWait) {
+    io_uring_params params{};
+    params.flags         = IORING_SETUP_CQSIZE;
+    params.cq_entries    = 2;
+    const CPResult_t res = capio_io_uring_setup(2, &params, 1, false);
+    if (!res.has_value() || *res < 0) {
+        GTEST_SKIP() << "io_uring is not available";
+    }
+    const int fd    = static_cast<int>(*res);
+    const auto ring = ring_table().find(fd);
+    ASSERT_NE(ring, nullptr);
+
+    for (uint64_t user_data = 1; user_data <= 3; ++user_data) {
+        uring_post_cqe(*ring, user_data, static_cast<int32_t>(user_data));
+    }
+    EXPECT_EQ(uring_cq_ready(*ring), 2u);
+    EXPECT_FALSE(uring_cq_has_space(*ring));
+    EXPECT_EQ(*ring->cq_overflow, 1u); // the third is dropped and counted
+
+    // A CQE of the kernel stays in the CQ of the kernel while the CQ of the application is full
+    KernelRing &k = ring->kernel;
+    uring_kernel_queue(*ring, uring_test::sqe_of(IORING_OP_NOP, -1, 99));
+    uring_kernel_flush(*ring);
+    syscall(SYS_io_uring_enter, k.fd, 0, 1, IORING_ENTER_GETEVENTS, nullptr, 0);
+    uring_collect(*ring);
+    EXPECT_NE(*k.cq_head, __atomic_load_n(k.cq_tail, __ATOMIC_ACQUIRE));
+    EXPECT_EQ(uring_cq_ready(*ring), 2u);
+    EXPECT_EQ(*ring->sq_flags & IORING_SQ_CQ_OVERFLOW, IORING_SQ_CQ_OVERFLOW);
+
+    // The application consumes one: the CQE of the kernel comes after the others
+    EXPECT_EQ(ring->cqes[*ring->cq_head & *ring->cq_mask].user_data, 1u);
+    __atomic_store_n(ring->cq_head, *ring->cq_head + 1, __ATOMIC_RELEASE);
+    uring_collect(*ring);
+    EXPECT_EQ(*k.cq_head, __atomic_load_n(k.cq_tail, __ATOMIC_ACQUIRE));
+    EXPECT_EQ(ring->cqes[(*ring->cq_tail - 1) & *ring->cq_mask].user_data, 99u);
+    EXPECT_EQ(uring_close(fd), 0);
+}
+
+TEST(UringTest, AChainOfTheKernelIsTheKernels) {
+    int fd = -1;
+    MAKE_RING_OR_SKIP(ring, fd, false)
+    io_uring_sqe first = uring_test::sqe_of(IORING_OP_NOP, -1, 61);
+    first.flags        = IOSQE_IO_LINK;
+    io_uring_sqe last  = uring_test::sqe_of(IORING_OP_NOP, -1, 63);
+    last.flags         = IOSQE_IO_DRAIN;
+    uring_test::queue(*ring, {first, uring_test::sqe_of(IORING_OP_NOP, -1, 62), last});
+    EXPECT_EQ(capio_io_uring_enter(fd, 3, 3, IORING_ENTER_GETEVENTS, UringWaitArg{}, 1), 3);
+    const auto cqes = uring_test::reap(*ring);
+    EXPECT_EQ(uring_test::res_of(cqes, 61), 0);
+    EXPECT_EQ(uring_test::res_of(cqes, 62), 0);
+    EXPECT_EQ(uring_test::res_of(cqes, 63), 0);
+    EXPECT_EQ(uring_close(fd), 0);
+}
+
+TEST(UringTest, AChainThatReachesCapioIsNotImplemented) {
+    int fd = -1;
+    MAKE_RING_OR_SKIP(ring, fd, false)
+    uring_test::CapioFd capio;
+    // A kernel SQE linked to a CAPIO one
+    io_uring_sqe nop = uring_test::sqe_of(IORING_OP_NOP, -1, 71);
+    nop.flags        = IOSQE_IO_LINK;
+    uring_test::queue(*ring, {nop, uring_test::sqe_of(IORING_OP_FSYNC, uring_test::CAPIO_FD, 72)});
+    EXPECT_THROW(capio_io_uring_enter(fd, 2, 0, 0, UringWaitArg{}, 1), CapioUnimplementedException);
+    EXPECT_EQ(uring_close(fd), 0);
+}
+
+TEST(UringTest, WhatNeedsAChainOrADrainOrASkippedCqeIsNotServedOnACapioFile) {
+    int fd = -1;
+    MAKE_RING_OR_SKIP(ring, fd, false)
+    uring_test::CapioFd capio;
+    for (const uint8_t flag : {IOSQE_IO_LINK, IOSQE_IO_HARDLINK, IOSQE_IO_DRAIN,
+                               IOSQE_CQE_SKIP_SUCCESS, IOSQE_BUFFER_SELECT}) {
+        io_uring_sqe sqe = uring_test::sqe_of(IORING_OP_FSYNC, uring_test::CAPIO_FD, 81);
+        sqe.flags        = flag;
+        int32_t res      = 0;
+        EXPECT_THROW(uring_capio_exec(&sqe, 1, res), CapioUnimplementedException)
+            << "SQE flag " << static_cast<int>(flag);
+    }
+    // IOSQE_ASYNC changes nothing for an SQE that is served in place
+    io_uring_sqe async = uring_test::sqe_of(IORING_OP_FSYNC, uring_test::CAPIO_FD, 82);
+    async.flags        = IOSQE_ASYNC;
+    int32_t res        = -1;
+    EXPECT_TRUE(uring_capio_exec(&async, 1, res));
+    EXPECT_EQ(res, 0);
     EXPECT_EQ(uring_close(fd), 0);
 }
 

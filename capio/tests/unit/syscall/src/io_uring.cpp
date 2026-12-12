@@ -355,31 +355,43 @@ TEST(SystemCallTest, TestIoUringLeavesOtherFilesToTheKernel) {
     EXPECT_EQ(unlink(path), 0);
 }
 
-TEST(SystemCallTest, TestIoUringAFailureCancelsTheRestOfItsChain) {
+/// @brief Links, drain and skipped CQEs are not served on a CAPIO file, and a chain of the kernel
+/// is the kernel's
+TEST(SystemCallTest, TestIoUringChainsAreTheKernelsAndNotCapios) {
     Ring ring;
     SKIP_WITHOUT_IO_URING_ON_CAPIO_FILES(ring)
 
-    // The unlink of a CAPIO file that does not exist fails, and the SQE linked to it is cancelled
-    io_uring_sqe missing = on_path(IORING_OP_UNLINKAT, "test_io_uring_missing.txt");
-    missing.flags        = IOSQE_IO_LINK;
-    missing.user_data    = 1;
-    io_uring_sqe linked{};
-    linked.opcode    = IORING_OP_NOP;
-    linked.user_data = 2;
-    ring.push(missing);
-    ring.push(linked);
+    io_uring_sqe first{};
+    first.opcode    = IORING_OP_NOP;
+    first.flags     = IOSQE_IO_LINK;
+    first.user_data = 1;
+    io_uring_sqe second{};
+    second.opcode    = IORING_OP_NOP;
+    second.user_data = 2;
+    ring.push(first);
+    ring.push(second);
     EXPECT_EQ(ring.submit(2), 2);
     const auto cqes = ring.reap();
     ASSERT_EQ(cqes.size(), 2);
-    EXPECT_EQ(cqes[0].user_data, 1);
-    EXPECT_EQ(cqes[0].res, -ENOENT);
-    EXPECT_EQ(cqes[1].user_data, 2);
-    EXPECT_EQ(cqes[1].res, -ECANCELED);
+    EXPECT_EQ(cqes[0].res, 0);
+    EXPECT_EQ(cqes[1].res, 0);
+
+    constexpr const char *PATHNAME = "test_io_uring_chain.txt";
+    write_file(PATHNAME, "data");
+    for (const unsigned char flag : {IOSQE_IO_LINK, IOSQE_IO_DRAIN, IOSQE_CQE_SKIP_SUCCESS}) {
+        EXPECT_TRUE(is_not_implemented([PATHNAME, flag](Ring &child) {
+            io_uring_sqe sqe = read_or_write(IORING_OP_READ, open(PATHNAME, O_RDONLY), "", 0, 0);
+            sqe.flags        = flag;
+            child.run(sqe);
+        })) << "SQE flag "
+            << static_cast<int>(flag);
+    }
+    EXPECT_EQ(unlink(PATHNAME), 0);
 }
 
 /*
  * What CAPIO does not implement on a CAPIO file ends the program, as the system calls it does not
- * implement do: an opcode it does not serve, a chain of CAPIO files and other files, and the
+ * implement do: an opcode it does not serve, a chain that reaches a CAPIO file, and the
  * registration of a CAPIO file.
  */
 TEST(SystemCallTest, TestIoUringWhatIsNotImplementedOnACapioFileEndsTheProgram) {

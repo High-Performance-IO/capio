@@ -25,15 +25,18 @@
 #include "write.hpp"
 
 /*
- * io_uring on a CAPIO ring: CAPIO serves the SQEs of CAPIO files, and forwards every other SQE to
- * a hidden kernel ring, whose CQEs it copies to the CQ of the application (see CapioRing).
+ * io_uring on a CAPIO ring: CAPIO serves the SQEs of CAPIO files, one at a time and in place, and
+ * forwards every other SQE to a hidden kernel ring, whose CQEs it copies to the CQ of the
+ * application (see CapioRing). The kernel validates the setup, and serves what is not CAPIO's.
  *
  * What CAPIO does not implement on a CAPIO file throws CapioUnimplementedException, as the system
- * calls do: an opcode or an SQE flag it does not serve, a chain that mixes CAPIO and other files,
- * the registration of a CAPIO file, and in the FS variant the SQEs that open, close or rename CAPIO
- * files (see uring_fs_plan: there the ring is the kernel's, and CAPIO only waits). A ring that
- * never touches a CAPIO file works as without CAPIO, and what the kernel itself may refuse (an
- * SQPOLL ring, the registration of the ring) is refused as the kernel does.
+ * calls do: an opcode, or an SQE flag (links, drain, skipped CQEs), that it does not serve; a chain
+ * that reaches a CAPIO file; the registration of a CAPIO file; and in the FS variant the SQEs that
+ * open, close or rename CAPIO files (see uring_fs_plan: there the ring is the kernel's, and CAPIO
+ * only waits). A ring that never touches a CAPIO file works as without CAPIO, and what the kernel
+ * itself may refuse (an SQPOLL ring, the registration of the ring) is refused as the kernel does.
+ * The CQ never grows past its size: a CQE that does not fit is dropped and counted in the overflow
+ * field of the CQ, as the kernel does without IORING_FEAT_NODROP.
  */
 
 /// @brief The setup flags that a synchronous execution satisfies: the others give EINVAL
@@ -42,64 +45,18 @@ constexpr unsigned CAPIO_URING_SETUP_FLAGS =
     IORING_SETUP_COOP_TASKRUN | IORING_SETUP_TASKRUN_FLAG | IORING_SETUP_SINGLE_ISSUER |
     IORING_SETUP_DEFER_TASKRUN;
 
-/// @brief The SQE flags that CAPIO honours on the SQEs it serves: see uring_capio_exec
-constexpr uint8_t CAPIO_URING_SQE_FLAGS =
-    IOSQE_IO_DRAIN | IOSQE_IO_LINK | IOSQE_IO_HARDLINK | IOSQE_ASYNC | IOSQE_CQE_SKIP_SUCCESS;
+/// @brief The SQE flags that CAPIO honours on the SQEs it serves: they run in place, so only
+/// IOSQE_ASYNC, which changes nothing. Links, drain and skipped CQEs throw: see uring_capio_exec
+constexpr uint8_t CAPIO_URING_SQE_FLAGS = IOSQE_ASYNC;
 
 /// @brief The features of the kernel ring that a CAPIO ring has too
 constexpr uint32_t CAPIO_URING_KERNEL_FEATURES = IORING_FEAT_CUR_PERSONALITY |
                                                  IORING_FEAT_FAST_POLL | IORING_FEAT_POLL_32BITS |
-                                                 IORING_FEAT_EXT_ARG
-#ifdef IORING_FEAT_NATIVE_WORKERS
-                                                 | IORING_FEAT_NATIVE_WORKERS
-#endif
-#ifdef IORING_FEAT_RSRC_TAGS
-                                                 | IORING_FEAT_RSRC_TAGS
-#endif
-#ifdef IORING_FEAT_LINKED_FILE
-                                                 | IORING_FEAT_LINKED_FILE
-#endif
-    ;
-
-/// @brief The limits of the kernel: IORING_MAX_ENTRIES and IORING_MAX_CQ_ENTRIES
-constexpr uint32_t CAPIO_URING_MAX_SQ_ENTRIES = 32768;
-constexpr uint32_t CAPIO_URING_MAX_CQ_ENTRIES = 2 * CAPIO_URING_MAX_SQ_ENTRIES;
+                                                 IORING_FEAT_EXT_ARG | IORING_FEAT_NATIVE_WORKERS |
+                                                 IORING_FEAT_RSRC_TAGS | IORING_FEAT_LINKED_FILE;
 
 /// @brief IORING_REGISTER_USE_REGISTERED_RING, which older kernel headers do not define
 constexpr unsigned CAPIO_URING_REGISTER_USE_REGISTERED_RING = 1U << 31;
-
-/**
- * @brief The number of entries of a ring asked for @p n: @p n rounded up to a power of two, as the
- * kernel does, and at most @p max with @p clamp (IORING_SETUP_CLAMP).
- * @return false if @p n is 0, or above @p max without @p clamp: EINVAL
- */
-inline bool uring_entries(uint32_t n, uint32_t max, bool clamp, uint32_t &out) {
-    if (n == 0 || (n > max && !clamp)) {
-        return false;
-    }
-    n          = std::min(n, max);
-    uint32_t p = 1;
-    while (p < n) {
-        p <<= 1;
-    }
-    out = p;
-    return true;
-}
-
-/// @brief The sizes of the SQ and of the CQ of @p ring, from io_uring_setup's @p entries and
-/// @p params. @return false if they are invalid: EINVAL
-inline bool uring_ring_sizes(uint32_t entries, const io_uring_params *params, CapioRing &ring) {
-    const bool clamp = params->flags & IORING_SETUP_CLAMP;
-    if (!uring_entries(entries, CAPIO_URING_MAX_SQ_ENTRIES, clamp, ring.sq_entries)) {
-        return false;
-    }
-    if (!(params->flags & IORING_SETUP_CQSIZE)) {
-        ring.cq_entries = ring.sq_entries * 2;
-        return true;
-    }
-    return uring_entries(params->cq_entries, CAPIO_URING_MAX_CQ_ENTRIES, clamp, ring.cq_entries) &&
-           ring.cq_entries >= ring.sq_entries;
-}
 
 /// @brief Whether CAPIO watches the kernel ring of the application instead of emulating it: in the
 /// FS variant the data are on the file system, and the kernel serves them
@@ -141,7 +98,7 @@ inline CPResult_t uring_setup_passthrough(unsigned entries, io_uring_params *par
 /**
  * @brief io_uring_setup: a CAPIO ring, with its hidden kernel ring.
  * @return the descriptor of the ring, or -EINVAL for flags CAPIO does not support, or the negated
- * error of the kernel if it does not support io_uring
+ * error of the kernel: for sizes it refuses, or if it does not support io_uring
  */
 inline CPResult_t capio_io_uring_setup(unsigned entries, io_uring_params *params, long tid,
                                        bool passthrough = CAPIO_URING_PASSTHROUGH) {
@@ -150,16 +107,20 @@ inline CPResult_t capio_io_uring_setup(unsigned entries, io_uring_params *params
     }
     START_LOG(tid, "call(entries=%u, params=%p)", entries, static_cast<void *>(params));
 
-    const unsigned flags = params == nullptr ? 0 : params->flags;
-    const bool bad_combination =
-        ((flags & IORING_SETUP_DEFER_TASKRUN) && !(flags & IORING_SETUP_SINGLE_ISSUER)) ||
-        ((flags & IORING_SETUP_TASKRUN_FLAG) &&
-         !(flags & (IORING_SETUP_COOP_TASKRUN | IORING_SETUP_DEFER_TASKRUN)));
-    if (params == nullptr || entries == 0 || (flags & ~CAPIO_URING_SETUP_FLAGS) ||
-        bad_combination) {
-        LOG("rejecting setup: entries=%u flags=0x%x", entries, flags);
+    if (params == nullptr || (params->flags & ~CAPIO_URING_SETUP_FLAGS)) {
+        LOG("rejecting setup: entries=%u flags=0x%x", entries,
+            params == nullptr ? 0 : params->flags);
         return -EINVAL;
     }
+
+    // The hidden kernel ring first: the kernel validates the sizes, and the CAPIO ring has them
+    auto ring        = std::make_shared<CapioRing>();
+    ring->no_sqarray = params->flags & IORING_SETUP_NO_SQARRAY;
+    if (const long res = uring_kernel_setup(*ring, entries, *params); res < 0) {
+        return res;
+    }
+    params->sq_entries = ring->sq_entries;
+    params->cq_entries = ring->cq_entries;
 
     // The ring memory lives in a memfd (see CapioRing).
     const long memfd = syscall_no_intercept(SYS_memfd_create, "capio_uring", MFD_CLOEXEC);
@@ -167,18 +128,9 @@ inline CPResult_t capio_io_uring_setup(unsigned entries, io_uring_params *params
         return memfd;
     }
     const int ring_fd = static_cast<int>(memfd);
-
-    auto ring        = std::make_shared<CapioRing>();
-    ring->no_sqarray = flags & IORING_SETUP_NO_SQARRAY;
-    long res         = uring_ring_sizes(entries, params, *ring) ? 0 : -EINVAL;
-    if (res == 0) {
-        params->sq_entries = ring->sq_entries;
-        params->cq_entries = ring->cq_entries;
-        res = uring_layout(*ring, params, ring_fd) ? uring_kernel_setup(*ring) : -ENOMEM;
-    }
-    if (res < 0) {
+    if (!uring_layout(*ring, params, ring_fd)) {
         syscall_no_intercept(SYS_close, ring_fd);
-        return res;
+        return -ENOMEM;
     }
 
     // No SINGLE_MMAP: the SQ and CQ are separate memfd regions.
@@ -260,7 +212,7 @@ inline bool uring_is_capio_at(int dirfd, uint64_t pathname) {
 /// @brief Whether CAPIO serves @p sqe: an SQE on a CAPIO file, or one of the operations on paths
 /// that CAPIO handles as system calls. Every other SQE, of any opcode, goes to the kernel ring.
 inline bool uring_for_capio(const io_uring_sqe *sqe) {
-    if (sqe->flags & IOSQE_FIXED_FILE) {
+    if ((sqe->flags & IOSQE_FIXED_FILE) || sqe->opcode == IORING_OP_NOP) {
         return false;
     }
     switch (sqe->opcode) {
@@ -355,26 +307,6 @@ inline bool uring_capio_exec(const io_uring_sqe *sqe, long tid, int32_t &res) {
     return true;
 }
 
-/// @brief Whether a linked SQE with result @p res fails its chain: an error, or a short read or
-/// write, as in the kernel
-inline bool uring_breaks_link(const io_uring_sqe *sqe, int32_t res) {
-    if (res < 0) {
-        return true;
-    }
-    if (sqe->opcode == IORING_OP_READ || sqe->opcode == IORING_OP_WRITE) {
-        return static_cast<uint32_t>(res) < sqe->len;
-    }
-    if (sqe->opcode == IORING_OP_READV || sqe->opcode == IORING_OP_WRITEV) {
-        const auto *iov = reinterpret_cast<const iovec *>(sqe->addr);
-        size_t total    = 0;
-        for (uint32_t i = 0; i < sqe->len; ++i) {
-            total += iov[i].iov_len;
-        }
-        return static_cast<size_t>(res) < total;
-    }
-    return false;
-}
-
 /// @brief Signal the eventfd registered on @p ring for the CQEs that CAPIO posted: the kernel ring
 /// signals it for its own
 inline void uring_signal_eventfd(const CapioRing &ring) {
@@ -392,86 +324,49 @@ inline const io_uring_sqe *uring_sqe_at(const CapioRing &ring, uint32_t pos) {
 }
 
 /**
- * @brief Run the @p count linked SQEs at @p head, a chain with at least one SQE for CAPIO. A chain
- * that mixes CAPIO and kernel SQEs is not implemented (CapioUnimplementedException). A single SQE
- * that CAPIO skips goes to the kernel ring.
- * @return whether a CQE was posted
- */
-inline bool uring_run_chain(CapioRing &ring, uint32_t head, uint32_t count, long tid) {
-    bool chain_failed = false;
-    bool posted       = false;
-    for (uint32_t i = 0; i < count; ++i) {
-        const io_uring_sqe sqe = *uring_sqe_at(ring, head + i); // the app may reuse the slot
-        int32_t res            = 0;
-        if (chain_failed || sqe.opcode == IORING_OP_LINK_TIMEOUT) {
-            res = -ECANCELED;
-        } else if (sqe.opcode == IORING_OP_NOP) {
-            res = 0; // no side effect: completed here, in chain order
-        } else if (!uring_for_capio(&sqe) || !uring_capio_exec(&sqe, tid, res)) {
-            if (count > 1) {
-                throw CapioUnimplementedException(
-                    "an io_uring chain of CAPIO files and other files");
-            }
-            uring_kernel_queue(ring, sqe);
-            continue;
-        }
-        if (!chain_failed && (sqe.flags & IOSQE_IO_LINK) && uring_breaks_link(&sqe, res)) {
-            chain_failed = true;
-        }
-        if (!((sqe.flags & IOSQE_CQE_SKIP_SUCCESS) && res >= 0)) {
-            uring_post_cqe(ring, sqe.user_data, res);
-            posted = true;
-        }
-    }
-    return posted;
-}
-
-/**
- * @brief Submit up to @p to_submit SQEs of the SQ. A chain is one unit: the kernel ring takes it if
- * none of its SQEs is for CAPIO.
+ * @brief Submit up to @p to_submit SQEs of the SQ, in order. An SQE for CAPIO is served in place,
+ * after the SQEs of the kernel before it are submitted; the others go to the kernel ring, which
+ * keeps their chains. A chain that reaches an SQE for CAPIO is not implemented
+ * (CapioUnimplementedException), nor is a CAPIO SQE with a flag of a chain.
  * @param posted set if CAPIO posted a CQE
  * @return the number of SQEs submitted
  */
-inline uint32_t uring_submit(CapioRing &ring, unsigned to_submit, long tid, bool &posted,
-                             std::unique_lock<std::mutex> &lock) {
+inline uint32_t uring_submit(CapioRing &ring, unsigned to_submit, long tid, bool &posted) {
     uint32_t head      = *ring.sq_head;
     uint32_t tail      = __atomic_load_n(ring.sq_tail, __ATOMIC_ACQUIRE);
     uint32_t wanted    = std::min<uint32_t>(to_submit, tail - head);
     uint32_t submitted = 0;
+    bool linked        = false; // the SQE before this one links to it
     while (submitted < wanted) {
-        const io_uring_sqe *sqe = uring_sqe_at(ring, head);
-        if (sqe == nullptr) {
+        const io_uring_sqe *slot = uring_sqe_at(ring, head);
+        if (slot == nullptr) {
             ++*ring.sq_dropped;
             ++head;
             break;
         }
-        uint32_t count = 1;
-        bool for_capio = uring_for_capio(sqe);
-        for (const io_uring_sqe *last = sqe;
-             (last->flags & (IOSQE_IO_LINK | IOSQE_IO_HARDLINK)) && submitted + count < wanted;
-             ++count) {
-            last = uring_sqe_at(ring, head + count);
-            if (last == nullptr) {
+        const io_uring_sqe sqe = *slot; // the app may reuse the slot
+        if (uring_for_capio(&sqe)) {
+            if (linked) {
+                throw CapioUnimplementedException(
+                    "an io_uring chain of CAPIO files and other files");
+            }
+            if (!uring_cq_has_space(ring)) {
                 break;
             }
-            for_capio = for_capio || uring_for_capio(last);
-        }
-        if (for_capio && !uring_cq_has_space(ring)) {
-            break;
-        }
-        if (sqe->flags & IOSQE_IO_DRAIN) {
-            uring_drain(ring, lock);
-        }
-        if (for_capio) {
             uring_kernel_flush(ring);
-            posted = uring_run_chain(ring, head, count, tid) || posted;
-        } else {
-            for (uint32_t i = 0; i < count; ++i) {
-                uring_kernel_queue(ring, *uring_sqe_at(ring, head + i));
+            int32_t res = 0;
+            if (uring_capio_exec(&sqe, tid, res)) {
+                uring_post_cqe(ring, sqe.user_data, res);
+                posted = true;
+            } else {
+                uring_kernel_queue(ring, sqe); // its capio_* function skipped it
             }
+        } else {
+            uring_kernel_queue(ring, sqe);
         }
-        head += count;
-        submitted += count;
+        linked = sqe.flags & (IOSQE_IO_LINK | IOSQE_IO_HARDLINK);
+        ++head;
+        ++submitted;
     }
     __atomic_store_n(ring.sq_head, head, __ATOMIC_RELEASE);
     uring_kernel_flush(ring);
@@ -588,7 +483,7 @@ inline CPResult_t capio_io_uring_enter(int ring_fd, unsigned to_submit, unsigned
 
     const uint32_t queued    = __atomic_load_n(ring->sq_tail, __ATOMIC_ACQUIRE) - *ring->sq_head;
     bool posted              = false;
-    const uint32_t submitted = uring_submit(*ring, to_submit, tid, posted, lock);
+    const uint32_t submitted = uring_submit(*ring, to_submit, tid, posted);
     if (posted) {
         uring_signal_eventfd(*ring);
         uring_wake_waiters(*ring);
