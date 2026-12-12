@@ -1,21 +1,24 @@
-#ifndef CAPIO_POSIX_HANDLERS_LSEEK_HPP
-#define CAPIO_POSIX_HANDLERS_LSEEK_HPP
+#include "handlers/seek_handlers.hpp"
 
-#if defined(SYS_lseek)
-
-#include "handlers/read.hpp"
+#include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
+#include "utils/filesystem.hpp"
+#include "utils/requests.hpp"
 #include "utils/tid.hpp"
+#include "utils/umask.hpp"
 
-/// @brief @p base + @p offset, or -1 if it overflows: Linux fails such a seek with EINVAL, as one
-/// before the start of the file
-inline off64_t capio_seek_target(const off64_t base, const off64_t offset) {
+#include "handlers/read_handlers.hpp"
+
+#if defined(SYS_lseek)
+off64_t SeekHandlers::capio_seek_target(const off64_t base, const off64_t offset) {
     off64_t target;
     return __builtin_add_overflow(base, offset, &target) ? -1 : target;
 }
+#endif
 
-inline CPResult_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
+#if defined(SYS_lseek)
+CPResult_t SeekHandlers::capio_lseek(int fd, off64_t offset, int whence, long tid) {
     START_LOG(tid, "call(fd=%d, offset=%ld, whence=%d)", fd, offset, whence);
 
     if (!fd_table->contains(fd)) {
@@ -37,7 +40,7 @@ inline CPResult_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
             }
         } else if (whence == SEEK_CUR) {
             LOG("whence %d is SEEK_CUR", whence);
-            off64_t new_offset = capio_seek_target(file_offset, offset);
+            off64_t new_offset = SeekHandlers::capio_seek_target(file_offset, offset);
             if (new_offset >= 0) {
                 capio_set_fd_offset(fd, new_offset, tid);
                 LOG("the new offset of file %d is %ld", fd, new_offset);
@@ -47,7 +50,7 @@ inline CPResult_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
             }
         } else if (whence == SEEK_END) {
             LOG("whence %d is SEEK_END", whence);
-            off64_t new_offset = capio_seek_target(seek_end_request(fd, tid), offset);
+            off64_t new_offset = SeekHandlers::capio_seek_target(seek_end_request(fd, tid), offset);
             if (new_offset < 0) {
                 return -EINVAL;
             }
@@ -81,10 +84,10 @@ inline CPResult_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
         // A directory that the server lists (see getdents) is sent the offset: a seek, as
         // rewinddir and seekdir make, only moves it. telldir reads it back.
         if ((fd_table->flags(fd) & O_DIRECTORY) != 0 && !read_request_cache->isListedByKernel(fd)) {
-            const off64_t new_offset = whence == SEEK_SET ? offset
-                                       : whence == SEEK_CUR
-                                           ? capio_seek_target(fd_table->offset(fd), offset)
-                                           : -1;
+            const off64_t new_offset =
+                whence == SEEK_SET   ? offset
+                : whence == SEEK_CUR ? SeekHandlers::capio_seek_target(fd_table->offset(fd), offset)
+                                     : -1;
             if (new_offset < 0) {
                 return -EINVAL;
             }
@@ -95,9 +98,9 @@ inline CPResult_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
         // waits for them first. The other whence values only move the offset of a real descriptor.
         const bool looks_for_data = whence == SEEK_DATA || whence == SEEK_HOLE;
         if (whence == SEEK_END) {
-            capio_wait_for_data_fs(fd, 0, CAPIO_UNTIL_COMMIT_FS, tid);
+            ReadHandlers::capio_wait_for_data_fs(fd, 0, CAPIO_UNTIL_COMMIT_FS, tid);
         } else if (looks_for_data && offset >= 0) {
-            capio_wait_for_data_fs(fd, offset, 1, tid);
+            ReadHandlers::capio_wait_for_data_fs(fd, offset, 1, tid);
         }
         if (!looks_for_data) {
             return CAPIO_TO_KERNEL;
@@ -105,20 +108,10 @@ inline CPResult_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
         long res = syscall_no_intercept(SYS_lseek, fd, offset, whence);
         if (res == -ENXIO) {
             // Only a hole so far. Whether data follows is known at the commit.
-            capio_wait_for_data_fs(fd, 0, CAPIO_UNTIL_COMMIT_FS, tid);
+            ReadHandlers::capio_wait_for_data_fs(fd, 0, CAPIO_UNTIL_COMMIT_FS, tid);
             res = syscall_no_intercept(SYS_lseek, fd, offset, whence);
         }
         return res;
     })
 }
-
-CPResult_t lseek_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    int fd      = static_cast<int>(arg0);
-    auto offset = static_cast<off64_t>(arg1);
-    int whence  = static_cast<int>(arg2);
-
-    return capio_lseek(fd, offset, whence, capio_tid());
-}
-
-#endif // SYS_lseek
-#endif // CAPIO_POSIX_HANDLERS_LSEEK_HPP
+#endif

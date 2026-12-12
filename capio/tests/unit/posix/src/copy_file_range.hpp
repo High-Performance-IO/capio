@@ -16,7 +16,7 @@
 #include <unistd.h>
 #include <vector>
 
-#include "handlers/copy_file_range.hpp"
+#include "handlers/copy_handlers.hpp"
 
 #include "utils/common.hpp"
 #include "utils/data.hpp"
@@ -177,7 +177,7 @@ TEST_F(CopyFileRangeHandlerTest, endOfAKernelFileStartsAtItsFileOffset) {
     const int fd = kernel_file("in", "abcdefgh");
     ASSERT_EQ(lseek(fd, 3, SEEK_SET), 3);
 
-    const auto end = capio_copy_file_range_end(fd, nullptr, tid);
+    const auto end = CopyHandlers::capio_copy_file_range_end(fd, nullptr, tid);
     EXPECT_TRUE(end.is_open);
     EXPECT_FALSE(end.is_capio);
     EXPECT_TRUE(end.is_regular);
@@ -193,7 +193,7 @@ TEST_F(CopyFileRangeHandlerTest, endOfAKernelFileWithAnOffsetStartsAtTheOffset) 
     const int fd  = kernel_file("in", "abcdefgh");
     loff_t offset = 5;
 
-    const auto end = capio_copy_file_range_end(fd, &offset, tid);
+    const auto end = CopyHandlers::capio_copy_file_range_end(fd, &offset, tid);
     EXPECT_EQ(end.position, 5);
     EXPECT_EQ(end.offset, &offset);
     EXPECT_EQ(lseek(fd, 0, SEEK_CUR), 0);
@@ -203,7 +203,7 @@ TEST_F(CopyFileRangeHandlerTest, endOfAKernelDirectoryAndOfAPipe) {
     const int dir = open(directory.c_str(), O_RDONLY | O_DIRECTORY);
     ASSERT_GE(dir, 0);
     kernel_fds.push_back(dir);
-    const auto dir_end = capio_copy_file_range_end(dir, nullptr, tid);
+    const auto dir_end = CopyHandlers::capio_copy_file_range_end(dir, nullptr, tid);
     EXPECT_TRUE(dir_end.is_open);
     EXPECT_TRUE(dir_end.is_dir);
     EXPECT_FALSE(dir_end.is_regular);
@@ -211,7 +211,7 @@ TEST_F(CopyFileRangeHandlerTest, endOfAKernelDirectoryAndOfAPipe) {
     int pipe_fds[2];
     ASSERT_EQ(pipe(pipe_fds), 0);
     kernel_fds.insert(kernel_fds.end(), {pipe_fds[0], pipe_fds[1]});
-    const auto pipe_end = capio_copy_file_range_end(pipe_fds[0], nullptr, tid);
+    const auto pipe_end = CopyHandlers::capio_copy_file_range_end(pipe_fds[0], nullptr, tid);
     EXPECT_TRUE(pipe_end.is_open);
     EXPECT_FALSE(pipe_end.is_dir);
     EXPECT_FALSE(pipe_end.is_regular);
@@ -222,15 +222,15 @@ TEST_F(CopyFileRangeHandlerTest, endOfADescriptorThatIsNotOpen) {
     ASSERT_EQ(close(fd), 0);
     kernel_fds.clear();
 
-    EXPECT_FALSE(capio_copy_file_range_end(fd, nullptr, tid).is_open);
-    EXPECT_FALSE(capio_copy_file_range_end(-1, nullptr, tid).is_open);
+    EXPECT_FALSE(CopyHandlers::capio_copy_file_range_end(fd, nullptr, tid).is_open);
+    EXPECT_FALSE(CopyHandlers::capio_copy_file_range_end(-1, nullptr, tid).is_open);
 }
 
 TEST_F(CopyFileRangeHandlerTest, endOfACapioFileAsksTheServerForItsSize) {
     capio_fd(CAPIO_FD_IN, "/capio/in", 3, O_RDONLY);
     server_replies_stat(10, S_IFREG | 0644);
 
-    const auto end = capio_copy_file_range_end(CAPIO_FD_IN, nullptr, tid);
+    const auto end = CopyHandlers::capio_copy_file_range_end(CAPIO_FD_IN, nullptr, tid);
     EXPECT_TRUE(end.is_open);
     EXPECT_TRUE(end.is_capio);
     EXPECT_TRUE(end.is_regular);
@@ -250,7 +250,7 @@ TEST_F(CopyFileRangeHandlerTest, endOfACapioFileWithAnOffsetKeepsTheFileOffset) 
     server_replies_stat(10, S_IFREG | 0644);
     loff_t offset = 7;
 
-    const auto end = capio_copy_file_range_end(CAPIO_FD_IN, &offset, tid);
+    const auto end = CopyHandlers::capio_copy_file_range_end(CAPIO_FD_IN, &offset, tid);
     EXPECT_EQ(end.position, 7);
     EXPECT_EQ(end.saved_fd_offset, 3);
 }
@@ -259,7 +259,7 @@ TEST_F(CopyFileRangeHandlerTest, endOfACapioDirectory) {
     capio_fd(CAPIO_FD_IN, "/capio/dir", 0, O_RDONLY | O_DIRECTORY);
     server_replies_stat(4096, S_IFDIR | 0755);
 
-    const auto end = capio_copy_file_range_end(CAPIO_FD_IN, nullptr, tid);
+    const auto end = CopyHandlers::capio_copy_file_range_end(CAPIO_FD_IN, nullptr, tid);
     EXPECT_TRUE(end.is_dir);
     EXPECT_FALSE(end.is_regular);
 }
@@ -267,10 +267,10 @@ TEST_F(CopyFileRangeHandlerTest, endOfACapioDirectory) {
 TEST_F(CopyFileRangeHandlerTest, kernelReadWithAnOffsetLeavesTheFileOffset) {
     const int fd   = kernel_file("in", "abcdefgh");
     loff_t offset  = 2;
-    auto end       = capio_copy_file_range_end(fd, &offset, tid);
+    auto end       = CopyHandlers::capio_copy_file_range_end(fd, &offset, tid);
     char buffer[4] = {};
 
-    EXPECT_EQ(capio_copy_file_range_read(end, buffer, 4, tid), 4);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_read(end, buffer, 4, tid), 4);
     EXPECT_EQ(std::string(buffer, 4), "cdef");
     EXPECT_EQ(end.position, 6);
     EXPECT_EQ(lseek(fd, 0, SEEK_CUR), 0);
@@ -278,74 +278,74 @@ TEST_F(CopyFileRangeHandlerTest, kernelReadWithAnOffsetLeavesTheFileOffset) {
 
 TEST_F(CopyFileRangeHandlerTest, kernelReadWithoutAnOffsetMovesTheFileOffset) {
     const int fd   = kernel_file("in", "abcdefgh");
-    auto end       = capio_copy_file_range_end(fd, nullptr, tid);
+    auto end       = CopyHandlers::capio_copy_file_range_end(fd, nullptr, tid);
     char buffer[4] = {};
 
-    EXPECT_EQ(capio_copy_file_range_read(end, buffer, 4, tid), 4);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_read(end, buffer, 4, tid), 4);
     EXPECT_EQ(std::string(buffer, 4), "abcd");
     EXPECT_EQ(lseek(fd, 0, SEEK_CUR), 4);
     // and at the end of the file, a read returns 0
-    EXPECT_EQ(capio_copy_file_range_read(end, buffer, 4, tid), 4);
-    EXPECT_EQ(capio_copy_file_range_read(end, buffer, 4, tid), 0);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_read(end, buffer, 4, tid), 4);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_read(end, buffer, 4, tid), 0);
 }
 
 TEST_F(CopyFileRangeHandlerTest, kernelReadOfAWriteOnlyFileFails) {
     const int fd   = kernel_file("in", "abcd", O_WRONLY);
-    auto end       = capio_copy_file_range_end(fd, nullptr, tid);
+    auto end       = CopyHandlers::capio_copy_file_range_end(fd, nullptr, tid);
     char buffer[4] = {};
 
-    EXPECT_EQ(capio_copy_file_range_read(end, buffer, 4, tid), -EBADF);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_read(end, buffer, 4, tid), -EBADF);
 }
 
 TEST_F(CopyFileRangeHandlerTest, kernelWriteWithAndWithoutAnOffset) {
     const int fd  = kernel_file("out", "12345678");
     loff_t offset = 4;
-    auto with     = capio_copy_file_range_end(fd, &offset, tid);
-    EXPECT_EQ(capio_copy_file_range_write(with, "xy", 2, tid), 2);
+    auto with     = CopyHandlers::capio_copy_file_range_end(fd, &offset, tid);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_write(with, "xy", 2, tid), 2);
     EXPECT_EQ(with.position, 6);
     EXPECT_EQ(lseek(fd, 0, SEEK_CUR), 0);
 
-    auto without = capio_copy_file_range_end(fd, nullptr, tid);
-    EXPECT_EQ(capio_copy_file_range_write(without, "ab", 2, tid), 2);
+    auto without = CopyHandlers::capio_copy_file_range_end(fd, nullptr, tid);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_write(without, "ab", 2, tid), 2);
     EXPECT_EQ(lseek(fd, 0, SEEK_CUR), 2);
     EXPECT_EQ(file_content("out"), "ab34xy78");
 }
 
 TEST_F(CopyFileRangeHandlerTest, writeAllReportsAWriteThatFails) {
     const int fd  = kernel_file("out", "", O_RDONLY);
-    auto end      = capio_copy_file_range_end(fd, nullptr, tid);
+    auto end      = CopyHandlers::capio_copy_file_range_end(fd, nullptr, tid);
     off64_t error = 0;
 
-    EXPECT_EQ(capio_copy_file_range_write_all(end, "abcd", 4, error, tid), 0);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_write_all(end, "abcd", 4, error, tid), 0);
     EXPECT_EQ(error, -EBADF);
 }
 
 TEST_F(CopyFileRangeHandlerTest, unreadGivesBackTheBytesNotCopied) {
     const int fd  = kernel_file("in", "abcdefgh");
     loff_t offset = 1;
-    auto with     = capio_copy_file_range_end(fd, &offset, tid);
+    auto with     = CopyHandlers::capio_copy_file_range_end(fd, &offset, tid);
     with.position = 7;
-    capio_copy_file_range_unread(with, 3);
+    CopyHandlers::capio_copy_file_range_unread(with, 3);
     EXPECT_EQ(with.position, 4);
 
     ASSERT_EQ(lseek(fd, 6, SEEK_SET), 6);
-    auto without = capio_copy_file_range_end(fd, nullptr, tid);
-    capio_copy_file_range_unread(without, 2);
+    auto without = CopyHandlers::capio_copy_file_range_end(fd, nullptr, tid);
+    CopyHandlers::capio_copy_file_range_unread(without, 2);
     EXPECT_EQ(lseek(fd, 0, SEEK_CUR), 4);
 }
 
 TEST_F(CopyFileRangeHandlerTest, finishOfAKernelEndAdvancesTheOffsetOfTheCaller) {
     const int fd  = kernel_file("in", "abcdefgh");
     loff_t offset = 2;
-    auto with     = capio_copy_file_range_end(fd, &offset, tid);
-    capio_copy_file_range_finish(with, 5, tid);
+    auto with     = CopyHandlers::capio_copy_file_range_end(fd, &offset, tid);
+    CopyHandlers::capio_copy_file_range_finish(with, 5, tid);
     EXPECT_EQ(offset, 7);
     EXPECT_EQ(lseek(fd, 0, SEEK_CUR), 0);
 
     // without an offset, the reads and writes already moved the file offset
     ASSERT_EQ(lseek(fd, 3, SEEK_SET), 3);
-    auto without = capio_copy_file_range_end(fd, nullptr, tid);
-    capio_copy_file_range_finish(without, 5, tid);
+    auto without = CopyHandlers::capio_copy_file_range_end(fd, nullptr, tid);
+    CopyHandlers::capio_copy_file_range_finish(without, 5, tid);
     EXPECT_EQ(lseek(fd, 0, SEEK_CUR), 3);
     EXPECT_EQ(pending_requests(), 0);
 }
@@ -358,11 +358,12 @@ TEST_F(CopyFileRangeHandlerTest, throughBufferCopiesMoreThanOneChunk) {
     }
     const int in  = kernel_file("in", content, O_RDONLY);
     const int out = kernel_file("out", "", O_WRONLY);
-    auto in_end   = capio_copy_file_range_end(in, nullptr, tid);
-    auto out_end  = capio_copy_file_range_end(out, nullptr, tid);
+    auto in_end   = CopyHandlers::capio_copy_file_range_end(in, nullptr, tid);
+    auto out_end  = CopyHandlers::capio_copy_file_range_end(out, nullptr, tid);
     off64_t error = 0;
 
-    EXPECT_EQ(capio_copy_file_range_through_buffer(in_end, out_end, content.size(), error, tid),
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_through_buffer(in_end, out_end, content.size(),
+                                                                 error, tid),
               static_cast<off64_t>(content.size()));
     EXPECT_EQ(error, 0);
     EXPECT_EQ(lseek(in, 0, SEEK_CUR), static_cast<off_t>(content.size()));
@@ -375,11 +376,12 @@ TEST_F(CopyFileRangeHandlerTest, throughBufferWithOffsetsLeavesTheFileOffsets) {
     const int out  = kernel_file("out", "12345678", O_WRONLY);
     loff_t off_in  = 2;
     loff_t off_out = 1;
-    auto in_end    = capio_copy_file_range_end(in, &off_in, tid);
-    auto out_end   = capio_copy_file_range_end(out, &off_out, tid);
+    auto in_end    = CopyHandlers::capio_copy_file_range_end(in, &off_in, tid);
+    auto out_end   = CopyHandlers::capio_copy_file_range_end(out, &off_out, tid);
     off64_t error  = 0;
 
-    EXPECT_EQ(capio_copy_file_range_through_buffer(in_end, out_end, 4, error, tid), 4);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_through_buffer(in_end, out_end, 4, error, tid),
+              4);
     EXPECT_EQ(in_end.position, 6);
     EXPECT_EQ(out_end.position, 5);
     EXPECT_EQ(lseek(in, 0, SEEK_CUR), 0);
@@ -390,24 +392,27 @@ TEST_F(CopyFileRangeHandlerTest, throughBufferWithOffsetsLeavesTheFileOffsets) {
 TEST_F(CopyFileRangeHandlerTest, throughBufferStopsAtTheEndOfTheInput) {
     const int in  = kernel_file("in", "abcd", O_RDONLY);
     const int out = kernel_file("out", "", O_WRONLY);
-    auto in_end   = capio_copy_file_range_end(in, nullptr, tid);
-    auto out_end  = capio_copy_file_range_end(out, nullptr, tid);
+    auto in_end   = CopyHandlers::capio_copy_file_range_end(in, nullptr, tid);
+    auto out_end  = CopyHandlers::capio_copy_file_range_end(out, nullptr, tid);
     off64_t error = 0;
 
-    EXPECT_EQ(capio_copy_file_range_through_buffer(in_end, out_end, 100, error, tid), 4);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_through_buffer(in_end, out_end, 100, error, tid),
+              4);
     EXPECT_EQ(error, 0);
-    EXPECT_EQ(capio_copy_file_range_through_buffer(in_end, out_end, 100, error, tid), 0);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_through_buffer(in_end, out_end, 100, error, tid),
+              0);
     EXPECT_EQ(error, 0);
 }
 
 TEST_F(CopyFileRangeHandlerTest, throughBufferReportsAReadThatFails) {
     const int in  = kernel_file("in", "abcd", O_WRONLY);
     const int out = kernel_file("out", "", O_WRONLY);
-    auto in_end   = capio_copy_file_range_end(in, nullptr, tid);
-    auto out_end  = capio_copy_file_range_end(out, nullptr, tid);
+    auto in_end   = CopyHandlers::capio_copy_file_range_end(in, nullptr, tid);
+    auto out_end  = CopyHandlers::capio_copy_file_range_end(out, nullptr, tid);
     off64_t error = 0;
 
-    EXPECT_EQ(capio_copy_file_range_through_buffer(in_end, out_end, 4, error, tid), 0);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_through_buffer(in_end, out_end, 4, error, tid),
+              0);
     EXPECT_EQ(error, -EBADF);
 }
 
@@ -418,9 +423,9 @@ TEST_F(CopyFileRangeHandlerTest, throughBufferGivesBackTheInputAfterAWriteThatFa
     const int in         = kernel_file("in", content, O_RDONLY);
     const int out        = kernel_file("out", "", O_WRONLY);
     loff_t off_in        = 0;
-    auto implicit        = capio_copy_file_range_end(in, nullptr, tid);
-    auto explicit_offset = capio_copy_file_range_end(in, &off_in, tid);
-    auto out_end         = capio_copy_file_range_end(out, nullptr, tid);
+    auto implicit        = CopyHandlers::capio_copy_file_range_end(in, nullptr, tid);
+    auto explicit_offset = CopyHandlers::capio_copy_file_range_end(in, &off_in, tid);
+    auto out_end         = CopyHandlers::capio_copy_file_range_end(out, nullptr, tid);
 
     rlimit previous{};
     ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &previous), 0);
@@ -431,13 +436,13 @@ TEST_F(CopyFileRangeHandlerTest, throughBufferGivesBackTheInputAfterAWriteThatFa
 
     off64_t error = 0;
     const off64_t copied =
-        capio_copy_file_range_through_buffer(implicit, out_end, 8192, error, tid);
+        CopyHandlers::capio_copy_file_range_through_buffer(implicit, out_end, 8192, error, tid);
     // the same, with the input read at an offset passed by the caller
     ASSERT_EQ(ftruncate(out, 0), 0);
     ASSERT_EQ(lseek(out, 0, SEEK_SET), 0);
-    off64_t explicit_error = 0;
-    const off64_t explicit_copied =
-        capio_copy_file_range_through_buffer(explicit_offset, out_end, 8192, explicit_error, tid);
+    off64_t explicit_error        = 0;
+    const off64_t explicit_copied = CopyHandlers::capio_copy_file_range_through_buffer(
+        explicit_offset, out_end, 8192, explicit_error, tid);
 
     ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &previous), 0);
     signal(SIGXFSZ, previous_handler);
@@ -457,12 +462,12 @@ TEST_F(CopyFileRangeHandlerTest, seekOfACapioEndOnlyWhenTheFileOffsetDiffers) {
     end.is_capio = true;
 
     end.position = 3;
-    capio_copy_file_range_seek(end, tid);
+    CopyHandlers::capio_copy_file_range_seek(end, tid);
     EXPECT_EQ(pending_requests(), 0);
 
     end.position = 9;
     server_replies({9});
-    capio_copy_file_range_seek(end, tid);
+    CopyHandlers::capio_copy_file_range_seek(end, tid);
     EXPECT_EQ(fd_table->offset(CAPIO_FD_IN), 9);
     ASSERT_EQ(pending_requests(), 1);
     EXPECT_EQ(next_request(), expected_request("%04d %ld %d %zu", CAPIO_REQUEST_SEEK, tid,
@@ -478,7 +483,7 @@ TEST_F(CopyFileRangeHandlerTest, onServerAsksUntilTheEndOfTheInput) {
     // the server copies 4 bytes, then 3, then reaches the end of the input
     server_replies({4, 3, 0});
 
-    EXPECT_EQ(capio_copy_file_range_on_server(in, out, 100, tid), 7);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_on_server(in, out, 100, tid), 7);
     EXPECT_EQ(in.position, 9);
     EXPECT_EQ(out.position, 12);
 
@@ -500,7 +505,7 @@ TEST_F(CopyFileRangeHandlerTest, onServerStopsAtTheCount) {
     out.fd = CAPIO_FD_OUT;
     server_replies({4, 4});
 
-    EXPECT_EQ(capio_copy_file_range_on_server(in, out, 8, tid), 8);
+    EXPECT_EQ(CopyHandlers::capio_copy_file_range_on_server(in, out, 8, tid), 8);
     EXPECT_EQ(pending_requests(), 2);
 }
 
@@ -516,7 +521,7 @@ TEST_F(CopyFileRangeHandlerTest, finishOfACapioEnd) {
     with.offset          = &offset;
     with.saved_fd_offset = 3;
     with.position        = 14;
-    capio_copy_file_range_finish(with, 4, tid);
+    CopyHandlers::capio_copy_file_range_finish(with, 4, tid);
     EXPECT_EQ(offset, 14);
     EXPECT_EQ(fd_table->offset(CAPIO_FD_IN), 3);
     EXPECT_EQ(pending_requests(), 0);
@@ -527,7 +532,7 @@ TEST_F(CopyFileRangeHandlerTest, finishOfACapioEnd) {
     without.is_capio = true;
     without.position = 6;
     server_replies({6});
-    capio_copy_file_range_finish(without, 6, tid);
+    CopyHandlers::capio_copy_file_range_finish(without, 6, tid);
     EXPECT_EQ(fd_table->offset(CAPIO_FD_OUT), 6);
     ASSERT_EQ(pending_requests(), 1);
     EXPECT_EQ(next_request(), expected_request("%04d %ld %d %zu", CAPIO_REQUEST_SEEK, tid,

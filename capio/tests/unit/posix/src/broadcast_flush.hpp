@@ -15,7 +15,7 @@
 #include "utils/filesystem.hpp"
 #include "utils/requests.hpp"
 
-#include "handlers/close.hpp"
+#include "handlers/syscall_adapter.hpp"
 
 class ReadCacheCloseTest : public testing::Test {
   protected:
@@ -59,7 +59,7 @@ class ReadCacheCloseTest : public testing::Test {
 TEST_F(ReadCacheCloseTest, CloseFlushesPendingReadDataBeforeDeletingFd) {
     const int fd = PreparePendingReadCache(/*tid*/ 1);
 
-    EXPECT_NO_THROW(close_handler(fd, 0, 0, 0, 0, 0));
+    EXPECT_NO_THROW(SyscallAdapter::close_handler(fd, 0, 0, 0, 0, 0));
     EXPECT_FALSE(fd_table->contains(fd));
     EXPECT_FALSE(ReadCacheHasPendingData(*read_cache));
 

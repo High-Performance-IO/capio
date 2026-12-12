@@ -23,7 +23,7 @@ typedef CPResult_t (*CPHandler_t)(long, long, long, long, long, long);
 
 /**
  * One end of a copy_file_range: the descriptor, what the copy needs to know about it, and the
- * position the next read or write happens at. capio_copy_file_range_end() fills it.
+ * position the next read or write happens at. CopyHandlers::capio_copy_file_range_end() fills it.
  */
 struct CPCopyFileRangeEnd_t {
     int fd                  = -1;      ///< Descriptor of this end of the copy
