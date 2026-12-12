@@ -6,10 +6,19 @@
 #include "utils/requests.hpp"
 #include "utils/tid.hpp"
 #include "utils/types.hpp"
+#if defined(SYS_io_uring_setup)
+#include "utils/uring.hpp"
+#endif
 
 CPResult_t close_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
     int fd = static_cast<int>(arg0);
     START_LOG(capio_tid(), "call(fd=%ld)", fd);
+
+#if defined(SYS_io_uring_setup)
+    if (const CPResult_t closed = uring_close(fd); closed != CAPIO_TO_KERNEL) {
+        return closed;
+    }
+#endif
 
     if (!fd_table->contains(fd)) {
         return CAPIO_TO_KERNEL;
