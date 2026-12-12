@@ -111,7 +111,7 @@ class FileDescriptorTable final {
     /// @brief The object of @p fd, or nullptr if @p fd is not the descriptor of one
     [[nodiscard]] std::shared_ptr<DescriptorObject> object(int fd) const;
 
-    /// @brief Whether the table knows @p fd: a CAPIO file, or an object
+    /// @brief Whether the table knows @p fd: a CAPIO file (contains), or an object such as a ring
     [[nodiscard]] bool tracked(int fd) const;
 
     /// @brief Whether an object has a descriptor from @p first to @p last, both included
@@ -159,6 +159,7 @@ class FileDescriptorTable final {
     /// directory and the descriptors open on all of them
     void renamePath(const std::string &old_path, const std::string &new_path);
 
+    /// @brief Whether @p fd is a CAPIO file. Not true for an object (see tracked)
     [[nodiscard]] bool contains(int fd) const;
 
     [[nodiscard]] bool containsPath(const std::string &path) const;
