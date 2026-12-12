@@ -8,7 +8,7 @@
 
 #include "common/env.hpp"
 
-#include "handlers/read.hpp"
+#include "handlers/capio_read.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
@@ -433,7 +433,7 @@ inline CPResult_t copy_file_range_handler(long arg0, long arg1, long arg2, long 
     FS_MODE({
         // The kernel copies, once there is data. It may copy less, but 0 only at the commit.
         if (len != 0) {
-            capio_wait_for_data_fs(fd_in, off_in != nullptr ? *off_in : -1, 1, capio_tid());
+            CapioRead::waitForDataFs(fd_in, off_in != nullptr ? *off_in : -1, 1, capio_tid());
         }
         return CAPIO_TO_KERNEL;
     })
