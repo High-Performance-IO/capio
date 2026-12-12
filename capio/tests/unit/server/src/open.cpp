@@ -126,7 +126,7 @@ class ProducerOpenTest : public testing::Test {
 TEST_F(ProducerOpenTest, producerOpeningAFileItHasNotCreatedGetsEnoent) {
     handle_open(PRODUCER_TID, FD, path);
 
-    // 1 is the reply the POSIX client turns into ENOENT (capio_openat).
+    // 1 is the reply the POSIX client turns into ENOENT (CapioOpen::openat).
     EXPECT_EQ(next_response(std::chrono::seconds(2)), 1)
         << "a producer's open of a file it has not created waited for the file instead of failing";
     EXPECT_FALSE(storage_manager->tryGet(path)) << "the failed open created the file";
