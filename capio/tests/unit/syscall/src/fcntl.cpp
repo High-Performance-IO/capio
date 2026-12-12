@@ -8,6 +8,8 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
+#include "helpers.hpp"
+
 TEST(SystemCallTest, TestFchmod) {
     auto fd = open("test.txt", O_CREAT | O_RDWR, 0777);
     EXPECT_EQ(fchmod(fd, S_IRWXU), 0);
@@ -126,6 +128,28 @@ TEST(SystemCallTest, TestFcntlLockNeedsTheMatchingAccessMode) {
     EXPECT_EQ(unlink("test.txt"), 0);
 }
 
+TEST(SystemCallTest, TestFcntlLockOfAWriteOnlyFileCannotBeRead) {
+    auto fd = open("test.txt", O_CREAT | O_WRONLY, 0777);
+    struct flock lock{};
+    lock.l_type   = F_RDLCK;
+    lock.l_whence = SEEK_SET;
+    EXPECT_EQ(fcntl(fd, F_SETLK, &lock), -1);
+    EXPECT_EQ(errno, EBADF);
+    // asking who holds a lock only needs the descriptor to exist
+    EXPECT_EQ(fcntl(fd, F_GETLK, &lock), 0);
+    EXPECT_EQ(lock.l_type, F_UNLCK);
+    EXPECT_EQ(close(fd), 0);
+    EXPECT_EQ(unlink("test.txt"), 0);
+}
+
+TEST(SystemCallTest, TestFcntlLockWithoutAStructFailsWithEfault) {
+    auto fd = open("test.txt", O_CREAT | O_RDWR, 0777);
+    EXPECT_EQ(fcntl(fd, F_SETLK, nullptr), -1);
+    EXPECT_EQ(errno, EFAULT);
+    EXPECT_EQ(close(fd), 0);
+    EXPECT_EQ(unlink("test.txt"), 0);
+}
+
 TEST(SystemCallTest, TestFcntlOpenFileDescriptionLocks) {
     auto fd = open("test.txt", O_CREAT | O_RDWR, 0777);
     struct flock lock{};
@@ -175,6 +199,20 @@ TEST(SystemCallTest, TestFcntlNotifyOnAFileFailsWithEnotdir) {
     EXPECT_EQ(unlink("test.txt"), 0);
 }
 
+TEST(SystemCallTest, TestFcntlNotifyOnADirectoryOnlyAcceptsRemoval) {
+    if (!memory_variant()) {
+        GTEST_SKIP() << "the kernel supports directory notifications of a real directory";
+    }
+    EXPECT_EQ(mkdir("notify_dir", 0777), 0);
+    auto fd = open("notify_dir", O_RDONLY | O_DIRECTORY);
+    ASSERT_GE(fd, 0);
+    EXPECT_EQ(fcntl(fd, F_NOTIFY, 0), 0);
+    EXPECT_EQ(fcntl(fd, F_NOTIFY, DN_MODIFY), -1);
+    EXPECT_EQ(errno, EINVAL);
+    EXPECT_EQ(close(fd), 0);
+    EXPECT_EQ(rmdir("notify_dir"), 0);
+}
+
 #ifdef F_DUPFD_QUERY
 TEST(SystemCallTest, TestFcntlDupfdQuery) {
     auto fd     = open("test.txt", O_CREAT | O_RDWR, 0777);
@@ -185,6 +223,10 @@ TEST(SystemCallTest, TestFcntlDupfdQuery) {
     EXPECT_EQ(fcntl(fd, F_DUPFD_QUERY, 1000), -1);
     EXPECT_EQ(errno, EBADF);
     EXPECT_EQ(close(dup_fd), 0);
+    EXPECT_EQ(fcntl(fd, F_SET_RW_HINT, nullptr), -1);
+    EXPECT_EQ(errno, EFAULT);
+    EXPECT_EQ(fcntl(fd, F_GET_RW_HINT, nullptr), -1);
+    EXPECT_EQ(errno, EFAULT);
     EXPECT_EQ(close(other), 0);
     EXPECT_EQ(close(fd), 0);
     EXPECT_EQ(unlink("test.txt"), 0);

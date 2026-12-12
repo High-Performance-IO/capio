@@ -143,3 +143,24 @@ TEST(SystemCallTest, TestDup3WithOCloexec) {
     EXPECT_NE(unlink(PATHNAME), -1);
     EXPECT_NE(access(PATHNAME, F_OK), 0);
 }
+TEST(SystemCallTest, TestDup3WithAnInvalidFlagFails) {
+    constexpr const char *PATHNAME = "test_file.txt";
+    int oldfd = open(PATHNAME, O_CREAT | O_WRONLY | O_TRUNC, S_IRUSR | S_IWUSR);
+    EXPECT_NE(oldfd, -1);
+    // only O_CLOEXEC is a flag of dup3: nothing is copied, and the descriptor stays usable
+    EXPECT_EQ(dup3(oldfd, oldfd + 10, O_APPEND), -1);
+    EXPECT_EQ(errno, EINVAL);
+    EXPECT_EQ(write(oldfd, "a", 1), 1);
+    EXPECT_NE(close(oldfd), -1);
+    EXPECT_NE(unlink(PATHNAME), -1);
+}
+
+TEST(SystemCallTest, TestDup2ToANumberOutOfRangeFails) {
+    constexpr const char *PATHNAME = "test_file.txt";
+    int oldfd = open(PATHNAME, O_CREAT | O_WRONLY | O_TRUNC, S_IRUSR | S_IWUSR);
+    EXPECT_NE(oldfd, -1);
+    EXPECT_EQ(dup2(oldfd, -1), -1);
+    EXPECT_EQ(errno, EBADF);
+    EXPECT_NE(close(oldfd), -1);
+    EXPECT_NE(unlink(PATHNAME), -1);
+}

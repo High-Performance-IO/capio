@@ -81,7 +81,7 @@ inline bool is_capio_path(const std::filesystem::path &path_to_check) {
 
 /// @brief The CAPIO files of the process. Created by init_filesystem.
 inline FileDescriptorTable *fd_table;
-std::unique_ptr<std::filesystem::path> current_dir;
+inline std::unique_ptr<std::filesystem::path> current_dir;
 
 /**
  * Get the current directory
@@ -104,7 +104,7 @@ inline std::filesystem::path capio_normal_path(const std::filesystem::path &path
     return {normal};
 }
 
-std::filesystem::path capio_posix_realpath(const std::filesystem::path &pathname) {
+inline std::filesystem::path capio_posix_realpath(const std::filesystem::path &pathname) {
     START_LOG(capio_tid(), "call(path=%s)", pathname.c_str());
     // Relative paths start from CAPIO's working directory, which differs from the kernel's after
     // a chdir into a CAPIO directory. CAPIO paths have no symlinks, so they are resolved
@@ -181,7 +181,7 @@ inline void destroy_filesystem() {
  * @param dirfd
  * @return the corresponding path
  */
-std::filesystem::path get_dir_path(int dirfd) {
+inline std::filesystem::path get_dir_path(int dirfd) {
     START_LOG(capio_tid(), "call(dirfd=%d)", dirfd);
 
     if (dirfd == AT_FDCWD) {
