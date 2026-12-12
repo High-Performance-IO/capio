@@ -23,21 +23,21 @@ class CapioCopy {
     // The steps of a copy. They are not private so that the unit tests reach them.
 
     /**
-     * Gather what a copy needs to know about @fd, and the position the copy starts at: the offset
+     * Gather what a copy needs to know about @p fd, and the position the copy starts at: the offset
      * passed by the caller, or else the descriptor offset.
      *
      * @param fd
      * @param offset the offset passed by the caller, or nullptr
      * @param tid
-     * @return the end of the copy; is_open is false, and the other fields are not set, if @fd is
+     * @return the end of the copy; is_open is false, and the other fields are not set, if @p fd is
      * not an open descriptor
      */
     static CPCopyFileRangeEnd_t gatherEnd(const int fd, loff_t *offset, const long tid);
 
     /**
-     * Move the CAPIO descriptor of @end to the position of the next read or write. The two ends may
-     * share the descriptor offset, as for the same descriptor or a duplicate, so the offset is set
-     * before each read and write and not only once.
+     * Move the CAPIO descriptor of @p end to the position of the next read or write. The two ends
+     * may share the descriptor offset, as for the same descriptor or a duplicate, so the offset is
+     * set before each read and write and not only once.
      *
      * @param end
      * @param tid
@@ -45,7 +45,7 @@ class CapioCopy {
     static void seekEnd(const CPCopyFileRangeEnd_t &end, const long tid);
 
     /**
-     * Read up to @count bytes from @end into @buffer.
+     * Read up to @p count bytes from @p end into @p buffer.
      *
      * @param end
      * @param buffer
@@ -57,7 +57,7 @@ class CapioCopy {
                            const long tid);
 
     /**
-     * Write up to @count bytes of @buffer to @end.
+     * Write up to @p count bytes of @p buffer to @p end.
      *
      * @param end
      * @param buffer
@@ -69,21 +69,22 @@ class CapioCopy {
                             const long tid);
 
     /**
-     * Write all the @count bytes of @buffer to @end, writing the rest again after a short write.
+     * Write all the @p count bytes of @p buffer to @p end, writing the rest again after a short
+     * write.
      *
      * @param end
      * @param buffer
      * @param count
      * @param error set to -errno when a write fails
      * @param tid
-     * @return the number of bytes written: @count, or fewer if a write failed
+     * @return the number of bytes written: @p count, or fewer if a write failed
      */
     static off64_t writeAll(CPCopyFileRangeEnd_t &end, const char *buffer, const off64_t count,
                             off64_t &error, const long tid);
 
     /**
-     * Give back to the input the @count bytes it was read past the data copied, when a write fails
-     * halfway: the next copy starts from the first byte not copied.
+     * Give back to the input the @p count bytes it was read past the data copied, when a write
+     * fails halfway: the next copy starts from the first byte not copied.
      *
      * @param end
      * @param count
@@ -91,8 +92,8 @@ class CapioCopy {
     static void unread(CPCopyFileRangeEnd_t &end, const off64_t count);
 
     /**
-     * Set the offsets of @end once the copy is done: the offset passed by the caller is advanced by
-     * the bytes copied and the CAPIO descriptor offset goes back to where it was, or the CAPIO
+     * Set the offsets of @p end once the copy is done: the offset passed by the caller is advanced
+     * by the bytes copied and the CAPIO descriptor offset goes back to where it was, or the CAPIO
      * descriptor offset moves past the bytes copied when no offset was passed.
      *
      * @param end
@@ -102,10 +103,10 @@ class CapioCopy {
     static void finishEnd(CPCopyFileRangeEnd_t &end, const off64_t copied, const long tid);
 
     /**
-     * Copy @count bytes between two CAPIO descriptors on the server: the server copies the data
+     * Copy @p count bytes between two CAPIO descriptors on the server: the server copies the data
      * from one file to the other, and the data never comes to the client. The server copies up to
      * the end of the data that follows the input position at each request, so the client asks until
-     * @count bytes are copied or the input ends.
+     * @p count bytes are copied or the input ends.
      *
      * @param in
      * @param out
@@ -117,11 +118,11 @@ class CapioCopy {
                             const off64_t count, const long tid);
 
     /**
-     * Copy @count bytes between a CAPIO descriptor and a descriptor of the kernel, through a buffer
-     * of one CAPIO cache line: each chunk is read from @in and written to @out, until @count bytes
-     * are copied, the input ends, or a read or a write fails. A chunk of one line fills one line of
-     * the read cache and one line of the write cache, as a read and write loop of the same size
-     * would.
+     * Copy @p count bytes between a CAPIO descriptor and a descriptor of the kernel, through a
+     * buffer of one CAPIO cache line: each chunk is read from @p in and written to @p out, until
+     * @p count bytes are copied, the input ends, or a read or a write fails. A chunk of one line
+     * fills one line of the read cache and one line of the write cache, as a read and write loop of
+     * the same size would.
      *
      * @param in
      * @param out
