@@ -16,7 +16,6 @@
 #include <unordered_map>
 #include <vector>
 
-#if defined(SYS_dup) || defined(SYS_dup2) || defined(SYS_dup3)
 CPResult_t DescriptorHandlers::capio_dup_onto(const long tid, const int fd, const int fd2,
                                               const int flags, const bool is_dup3) {
     START_LOG(tid, "call(fd=%d, fd2=%d, flags=%X)", fd, fd2, flags);
@@ -56,16 +55,12 @@ CPResult_t DescriptorHandlers::capio_dup_onto(const long tid, const int fd, cons
     }
     return res;
 }
-#endif
 
-#if defined(SYS_fcntl)
 std::unordered_map<std::string, uint64_t> &DescriptorHandlers::capio_rw_hints() {
     static std::unordered_map<std::string, uint64_t> hints;
     return hints;
 }
-#endif
 
-#if defined(SYS_fcntl)
 long DescriptorHandlers::capio_fcntl_dupfd(long tid, int fd, int min_fd, bool is_cloexec) {
     START_LOG(tid, "call(fd=%d, min_fd=%d, is_cloexec=%d)", fd, min_fd, is_cloexec);
     const long res =
@@ -77,9 +72,7 @@ long DescriptorHandlers::capio_fcntl_dupfd(long tid, int fd, int min_fd, bool is
     dup_request(fd, static_cast<int>(res), tid);
     return res;
 }
-#endif
 
-#if defined(SYS_fcntl)
 long DescriptorHandlers::capio_fcntl_lock(int fd, int cmd, struct flock *lock) {
     if (lock == nullptr) {
         return -EFAULT;
@@ -117,10 +110,7 @@ long DescriptorHandlers::capio_fcntl_lock(int fd, int cmd, struct flock *lock) {
     }
     return 0;
 }
-#endif
 
-#if defined(SYS_close)
-#if defined(SYS_close)
 CPResult_t DescriptorHandlers::capio_close(const int fd) {
     START_LOG(capio_tid(), "call(fd=%ld)", fd);
 
@@ -139,11 +129,7 @@ CPResult_t DescriptorHandlers::capio_close(const int fd) {
         close_request(fd, capio_tid(), res < 0 && res != -EINTR ? -res : 0);
     });
 }
-#endif
-#endif
 
-#if defined(SYS_close_range)
-#if defined(SYS_close_range)
 CPResult_t DescriptorHandlers::capio_close_range(const unsigned first, const unsigned last,
                                                  const unsigned flags) {
     START_LOG(capio_tid(), "call(first=%u, last=%u, flags=%u)", first, last, flags);
@@ -173,11 +159,7 @@ CPResult_t DescriptorHandlers::capio_close_range(const unsigned first, const uns
         });
     })
 }
-#endif
-#endif
 
-#if defined(SYS_dup) || defined(SYS_dup2) || defined(SYS_dup3)
-#if defined(SYS_dup) || defined(SYS_dup2) || defined(SYS_dup3)
 CPResult_t DescriptorHandlers::capio_dup(const int fd) {
 
     START_LOG(capio_tid(), "call(fd=%d)", fd);
@@ -203,11 +185,7 @@ CPResult_t DescriptorHandlers::capio_dup(const int fd) {
     }
     return CAPIO_TO_KERNEL;
 }
-#endif
-#endif
 
-#if defined(SYS_fcntl)
-#if defined(SYS_fcntl)
 CPResult_t DescriptorHandlers::capio_fcntl(const int fd, const int cmd, const long arg) {
 
     START_LOG(capio_tid(), "call(fd=%d, cmd=%d, arg=%ld)", fd, cmd, arg);
@@ -351,5 +329,3 @@ CPResult_t DescriptorHandlers::capio_fcntl(const int fd, const int cmd, const lo
         return -EINVAL;
     }
 }
-#endif
-#endif

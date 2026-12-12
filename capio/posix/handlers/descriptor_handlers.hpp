@@ -20,8 +20,6 @@ constexpr int CAPIO_FCNTL_SETFL_MASK = O_APPEND | O_ASYNC | O_DIRECT | O_NOATIME
 
 class DescriptorHandlers {
   public:
-#if defined(SYS_dup) || defined(SYS_dup2) || defined(SYS_dup3)
-
     /**
      * dup2 and dup3: make @p fd2 a copy of @p fd. If @p fd2 is open, the kernel closes it first,
      * without a close(2) that CAPIO sees, and drops the error of that close. So a CAPIO descriptor
@@ -30,10 +28,6 @@ class DescriptorHandlers {
      */
     static CPResult_t capio_dup_onto(const long tid, const int fd, const int fd2, const int flags,
                                      const bool is_dup3);
-
-#endif // SYS_dup || SYS_dup2 || SYS_dup3
-
-#if defined(SYS_fcntl)
 
     /**
      * Read/write hints set with F_SET_RW_HINT. The kernel keeps them on the inode, so they are kept
@@ -55,32 +49,14 @@ class DescriptorHandlers {
      */
     static long capio_fcntl_lock(int fd, int cmd, struct flock *lock);
 
-#endif // SYS_fcntl
-
-#if defined(SYS_close)
-#if defined(SYS_close)
     static CPResult_t capio_close(const int fd);
-#endif
-#endif
 
-#if defined(SYS_close_range)
-#if defined(SYS_close_range)
     static CPResult_t capio_close_range(const unsigned first, const unsigned last,
                                         const unsigned flags);
-#endif
-#endif
 
-#if defined(SYS_dup) || defined(SYS_dup2) || defined(SYS_dup3)
-#if defined(SYS_dup) || defined(SYS_dup2) || defined(SYS_dup3)
     static CPResult_t capio_dup(const int fd);
-#endif
-#endif
 
-#if defined(SYS_fcntl)
-#if defined(SYS_fcntl)
     static CPResult_t capio_fcntl(const int fd, const int cmd, const long arg);
-#endif
-#endif
 };
 
 #endif
