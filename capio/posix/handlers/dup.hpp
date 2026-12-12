@@ -25,8 +25,8 @@ inline CPResult_t capio_dup_onto(const long tid, const int fd, const int fd2, co
     }
     const bool fd_is_capio  = fd_table->contains(fd);
     const bool fd2_is_capio = fd_table->contains(fd2);
-    bool replaced = false;
-    long error    = 0;
+    bool replaced           = false;
+    long error              = 0;
     if (fd2_is_capio && syscall_no_intercept(SYS_fcntl, fd, F_GETFD) >= 0) { // else nothing closes
         replaced = true;
         MEMORY_MODE({
