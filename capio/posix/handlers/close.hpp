@@ -11,7 +11,7 @@ CPResult_t close_handler(long arg0, long arg1, long arg2, long arg3, long arg4, 
     int fd = static_cast<int>(arg0);
     START_LOG(capio_tid(), "call(fd=%ld)", fd);
 
-    if (!fd_table->tracked(fd)) {
+    if (!fd_table->contains(fd)) {
         return CAPIO_TO_KERNEL;
     }
     MEMORY_MODE({

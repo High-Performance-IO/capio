@@ -50,6 +50,9 @@ inline void initialize_new_thread(const bool wait = false) {
 inline void announce_inherited_descriptors_fs() {
     START_LOG(capio_tid(), "call()");
     for (const int fd : fd_table->fds()) {
+        if (fd_table->object(fd) != nullptr) {
+            continue; // not a file: no path for the server
+        }
         create_request_fs(fd_table->path(fd), fd, CAPIO_FS_NOT_PRODUCED, capio_tid());
     }
 }

@@ -3,6 +3,7 @@
 
 #if defined(SYS_close_range)
 
+#include <algorithm>
 #include <unordered_map>
 #include <vector>
 
@@ -24,14 +25,16 @@ CPResult_t close_range_handler(long arg0, long arg1, long arg2, long arg3, long 
             affected.push_back(fd);
         }
     }
-    if (affected.empty() && !fd_table->hasObjectBetween(first, last)) {
-        return CAPIO_TO_KERNEL; // e.g. before an exec, on descriptors of the program: not CAPIO's
+    if (affected.empty()) { // e.g. before an exec, on descriptors of the program: not CAPIO files
+        return CAPIO_TO_KERNEL;
     }
     MEMORY_MODE({
-        if (!affected.empty()) {
+        // The rings close with the range, as files of the table
+        if (std::any_of(affected.begin(), affected.end(),
+                        [](const int fd) { return fd_table->object(fd) == nullptr; })) {
             throw CapioUnimplementedException("close_range");
         }
-        return fd_table->closeRange(first, last, flags); // only rings: they close with the range
+        return fd_table->closeRange(first, last, flags);
     })
     FS_MODE({
         // The kernel drops the errors of these closes: flushed first to get them
