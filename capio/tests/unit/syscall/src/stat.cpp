@@ -285,8 +285,12 @@ TEST(SystemCallTest, TestStatOfANullPathFailsWithEfault) {
 #endif
 }
 
-TEST(SystemCallTest, TestStatUnderAMissingDirectoryFails) {
+TEST(SystemCallTest, TestStatOfARelativePathThatDoesNotResolveFails) {
+    // Outside CAPIO_DIR: under it, a stat of a missing file waits for a producer to create it
+    const auto cwd = std::filesystem::current_path();
+    ASSERT_EQ(chdir("/usr"), 0);
     struct stat buf{};
     EXPECT_EQ(stat("missing_directory/missing_file", &buf), -1);
     EXPECT_EQ(errno, ENOENT);
+    ASSERT_EQ(chdir(cwd.c_str()), 0);
 }
