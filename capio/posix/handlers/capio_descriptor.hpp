@@ -23,6 +23,13 @@
  * The members do not read the arguments of a system call: an entry point extracts and casts them.
  */
 class CapioDescriptor {
+  private:
+    /**
+     * The file status flags F_SETFL may change. The access mode and the creation flags stay as
+     * open() set them, as in the kernel.
+     */
+    static constexpr int setflMask = O_APPEND | O_ASYNC | O_DIRECT | O_NOATIME | O_NONBLOCK;
+
   public:
     /**
      * dup2 and dup3: make @p fd2 a copy of @p fd. If @p fd2 is open, the kernel closes it first,
@@ -98,13 +105,6 @@ class CapioDescriptor {
      * descriptor
      */
     static CPResult_t fcntl(const int fd, const int cmd, const long arg);
-
-  private:
-    /**
-     * The file status flags F_SETFL may change. The access mode and the creation flags stay as
-     * open() set them, as in the kernel.
-     */
-    static constexpr int setflMask = O_APPEND | O_ASYNC | O_DIRECT | O_NOATIME | O_NONBLOCK;
 };
 
 #endif // CAPIO_POSIX_HANDLERS_CAPIO_DESCRIPTOR_HPP
