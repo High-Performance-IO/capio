@@ -53,10 +53,29 @@ inline void uring_collect(CapioRing &ring) {
     uring_update_enter_hint(ring);
 }
 
+/// @brief Complete with @p err the SQEs that wait in the SQ of the kernel ring, and drop them. The
+/// CQEs of the wake-up NOPs never reach the application.
+inline void uring_kernel_fail_pending(CapioRing &ring, const int32_t err) {
+    KernelRing &k       = ring.kernel;
+    const uint32_t head = __atomic_load_n(k.sq_head, __ATOMIC_ACQUIRE);
+    for (uint32_t h = head; h != *k.sq_tail; ++h) {
+        const io_uring_sqe &sqe = k.sqes[k.sq_array[h & *k.sq_mask]];
+        if (!(sqe.flags & IOSQE_CQE_SKIP_SUCCESS) && k.inflight > 0) {
+            --k.inflight;
+        }
+        if (sqe.user_data != CAPIO_URING_WAKE_USER_DATA) {
+            uring_post_cqe(ring, sqe.user_data, err);
+        }
+    }
+    __atomic_store_n(k.sq_tail, head, __ATOMIC_RELEASE);
+    k.pending = 0;
+}
+
 /// @brief Submit the SQEs queued in the kernel ring. The ones the kernel refuses complete with its
-/// error.
+/// error, and so do the ones it still has not taken after many tries: none is left in the SQ.
 inline void uring_kernel_flush(CapioRing &ring) {
     KernelRing &k = ring.kernel;
+    int32_t err   = -EAGAIN;
     for (int tries = 0; k.pending > 0 && tries < 1000; ++tries) {
         const long r = syscall_no_intercept(SYS_io_uring_enter, k.fd, k.pending, 0, 0, nullptr, 0);
         if (r > 0) {
@@ -68,20 +87,12 @@ inline void uring_kernel_flush(CapioRing &ring) {
             syscall_no_intercept(SYS_io_uring_enter, k.fd, 0, 1, IORING_ENTER_GETEVENTS, nullptr,
                                  0);
         } else {
-            const int32_t err   = r == 0 ? -EAGAIN : static_cast<int32_t>(r);
-            const uint32_t head = __atomic_load_n(k.sq_head, __ATOMIC_ACQUIRE);
-            for (uint32_t h = head; h != *k.sq_tail; ++h) {
-                const io_uring_sqe &sqe = k.sqes[k.sq_array[h & *k.sq_mask]];
-                if (!(sqe.flags & IOSQE_CQE_SKIP_SUCCESS) && k.inflight > 0) {
-                    --k.inflight;
-                }
-                if (sqe.user_data != CAPIO_URING_WAKE_USER_DATA) {
-                    uring_post_cqe(ring, sqe.user_data, err);
-                }
-            }
-            __atomic_store_n(k.sq_tail, head, __ATOMIC_RELEASE);
-            k.pending = 0;
+            err = r == 0 ? -EAGAIN : static_cast<int32_t>(r);
+            break;
         }
+    }
+    if (k.pending > 0) {
+        uring_kernel_fail_pending(ring, err);
     }
 }
 

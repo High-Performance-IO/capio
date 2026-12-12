@@ -42,6 +42,9 @@
 #ifndef IOSQE_CQE_SKIP_SUCCESS
 #define IOSQE_CQE_SKIP_SUCCESS (1U << 6)
 #endif
+#ifndef IORING_SETUP_SQE128
+#define IORING_SETUP_SQE128 (1U << 10)
+#endif
 #ifndef IORING_FEAT_CQE_SKIP
 #define IORING_FEAT_CQE_SKIP (1U << 11)
 #endif
@@ -49,6 +52,7 @@
 /// @brief The hidden kernel ring of a CAPIO ring: it serves every SQE that is not for CAPIO
 struct KernelRing {
     int fd              = -1;
+    bool owns_fd        = true; ///< false for the ring of the application itself (see passthrough)
     uint32_t features   = 0;
     void *sq_ring       = nullptr;
     size_t sq_size      = 0;
@@ -76,7 +80,10 @@ struct KernelRing {
 struct CapioRing {
     uint32_t sq_entries;
     uint32_t cq_entries;
-    bool no_sqarray = false;
+    bool no_sqarray  = false;
+    /// The ring is the kernel ring of the application, which CAPIO only watches: io_uring_enter
+    /// waits for the data of the SQEs that read CAPIO files, then goes to the kernel (FS variant)
+    bool passthrough = false;
 
     void *sq_ring       = nullptr;
     size_t sq_ring_size = 0;
@@ -212,19 +219,9 @@ inline bool uring_layout(CapioRing &ring, io_uring_params *params, int memfd) {
     return true;
 }
 
-/// @brief Set up the kernel ring of @p ring, with the sizes of @p ring. @return 0, or -errno
-inline long uring_kernel_setup(CapioRing &ring) {
-    START_LOG(capio_tid(), "call(sq_entries=%u, cq_entries=%u)", ring.sq_entries, ring.cq_entries);
-    KernelRing &k = ring.kernel;
-    io_uring_params p{};
-    p.flags       = IORING_SETUP_CQSIZE;
-    p.cq_entries  = ring.cq_entries;
-    const long fd = syscall_no_intercept(SYS_io_uring_setup, ring.sq_entries, &p);
-    if (fd < 0) {
-        LOG("kernel io_uring_setup failed: %ld", fd);
-        return fd;
-    }
-    k.fd              = static_cast<int>(fd);
+/// @brief Map the kernel ring @p fd, set up with @p p, in @p k. @return 0, or -errno
+inline long uring_kernel_map(KernelRing &k, const int fd, const io_uring_params &p) {
+    k.fd              = fd;
     k.features        = p.features;
     k.sq_entries      = p.sq_entries;
     k.sq_size         = p.sq_off.array + p.sq_entries * sizeof(uint32_t);
@@ -243,7 +240,6 @@ inline long uring_kernel_setup(CapioRing &ring) {
     k.cq_ring = single ? k.sq_ring : map(k.cq_size, IORING_OFF_CQ_RING);
     k.sqes    = static_cast<io_uring_sqe *>(map(k.sqes_size, IORING_OFF_SQES));
     if (k.sq_ring == nullptr || k.cq_ring == nullptr || k.sqes == nullptr) {
-        LOG("mmap of the kernel ring failed");
         return -ENOMEM;
     }
     auto *sq   = static_cast<char *>(k.sq_ring);
@@ -259,6 +255,24 @@ inline long uring_kernel_setup(CapioRing &ring) {
     return 0;
 }
 
+/// @brief Set up the kernel ring of @p ring, with the sizes of @p ring. @return 0, or -errno
+inline long uring_kernel_setup(CapioRing &ring) {
+    START_LOG(capio_tid(), "call(sq_entries=%u, cq_entries=%u)", ring.sq_entries, ring.cq_entries);
+    io_uring_params p{};
+    p.flags       = IORING_SETUP_CQSIZE;
+    p.cq_entries  = ring.cq_entries;
+    const long fd = syscall_no_intercept(SYS_io_uring_setup, ring.sq_entries, &p);
+    if (fd < 0) {
+        LOG("kernel io_uring_setup failed: %ld", fd);
+        return fd;
+    }
+    const long res = uring_kernel_map(ring.kernel, static_cast<int>(fd), p);
+    if (res < 0) {
+        LOG("mmap of the kernel ring failed");
+    }
+    return res;
+}
+
 /// @brief Unmap and close the kernel ring @p k
 inline void uring_kernel_destroy(KernelRing &k) {
     if (k.cq_ring != nullptr && k.cq_ring != k.sq_ring) {
@@ -270,7 +284,7 @@ inline void uring_kernel_destroy(KernelRing &k) {
     if (k.sqes != nullptr) {
         syscall_no_intercept(SYS_munmap, k.sqes, k.sqes_size);
     }
-    if (k.fd >= 0) {
+    if (k.fd >= 0 && k.owns_fd) {
         syscall_no_intercept(SYS_close, k.fd);
     }
     k = KernelRing{};

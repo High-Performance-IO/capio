@@ -133,8 +133,8 @@ class Ring {
     }
 };
 
-/// @brief Whether the tests run with CAPIO's FS variant, which does not implement io_uring on
-/// CAPIO files yet (see TestIoUringOnACapioFileIsNotImplementedInTheFsVariant)
+/// @brief Whether the tests run with CAPIO's FS variant, where the ring is the kernel's and CAPIO
+/// only makes the reads wait (see the TestIoUringFs tests)
 bool fs_variant() { return !memory_variant() && std::getenv("LD_PRELOAD") != nullptr; }
 
 /// @brief Why the tests of io_uring cannot run here, or empty if they can: @p ring is set up
@@ -154,7 +154,7 @@ std::string unusable(Ring &ring) {
 /// @brief For the tests that serve CAPIO files through a ring
 #define SKIP_WITHOUT_IO_URING_ON_CAPIO_FILES(ring)                                                 \
     if (fs_variant()) {                                                                            \
-        GTEST_SKIP() << "the FS variant does not implement io_uring on CAPIO files yet";           \
+        GTEST_SKIP() << "the FS variant serves CAPIO files through the kernel ring";               \
     }                                                                                              \
     SKIP_WITHOUT_IO_URING(ring)
 
@@ -411,19 +411,58 @@ TEST(SystemCallTest, TestIoUringWhatIsNotImplementedOnACapioFileEndsTheProgram) 
     EXPECT_EQ(unlink(PATHNAME), 0);
 }
 
-TEST(SystemCallTest, TestIoUringOnACapioFileIsNotImplementedInTheFsVariant) {
+/// @brief The FS variant: the kernel serves the ring, so reads and writes of a CAPIO file work as
+/// without CAPIO
+TEST(SystemCallTest, TestIoUringFsReadsAndWritesACapioFile) {
     if (!fs_variant()) {
-        GTEST_SKIP() << "the memory variant implements it";
+        GTEST_SKIP() << "only the FS variant leaves the ring to the kernel";
     }
     constexpr const char *PATHNAME = "test_io_uring_fs.txt";
     Ring ring;
     SKIP_WITHOUT_IO_URING(ring)
     const int fd = open(PATHNAME, O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR);
     ASSERT_NE(fd, -1);
-    EXPECT_TRUE(is_not_implemented(
-        [fd](Ring &child) { child.run(read_or_write(IORING_OP_WRITE, fd, "data", 4, 0)); }));
+
+    EXPECT_EQ(ring.run(read_or_write(IORING_OP_WRITE, fd, "data", 4, 0)), 4);
+    char buffer[4]{};
+    EXPECT_EQ(ring.run(read_or_write(IORING_OP_READ, fd, buffer, 4, 0)), 4);
+    EXPECT_EQ(std::string_view(buffer, 4), "data");
     EXPECT_EQ(close(fd), 0);
     EXPECT_EQ(unlink(PATHNAME), 0);
+}
+
+/// @brief What the server must be told of cannot go through the kernel behind its back
+TEST(SystemCallTest, TestIoUringFsOpenAndCloseOfACapioFileAreNotImplemented) {
+    if (!fs_variant()) {
+        GTEST_SKIP() << "only the FS variant leaves the ring to the kernel";
+    }
+    constexpr const char *PATHNAME = "test_io_uring_fs_close.txt";
+    Ring ring;
+    SKIP_WITHOUT_IO_URING(ring)
+    write_file(PATHNAME, "data");
+
+    EXPECT_TRUE(is_not_implemented([PATHNAME](Ring &child) {
+        const int fd = open(PATHNAME, O_RDONLY);
+        io_uring_sqe sqe{};
+        sqe.opcode = IORING_OP_CLOSE;
+        sqe.fd     = fd;
+        child.run(sqe);
+    }));
+    EXPECT_EQ(unlink(PATHNAME), 0);
+}
+
+/// @brief Neither the SQPOLL thread, which takes the SQEs without io_uring_enter, nor the SQEs
+/// twice as large can be watched
+TEST(SystemCallTest, TestIoUringFsRefusesWhatItCannotWatch) {
+    if (!fs_variant()) {
+        GTEST_SKIP() << "only the FS variant leaves the ring to the kernel";
+    }
+    Ring probe;
+    SKIP_WITHOUT_IO_URING(probe)
+    Ring sqpoll;
+    EXPECT_EQ(sqpoll.setup(IORING_SETUP_SQPOLL), -EINVAL);
+    Ring wide;
+    EXPECT_EQ(wide.setup(IORING_SETUP_SQE128), -EINVAL);
 }
 
 TEST(SystemCallTest, TestIoUringRegistersOtherFilesButNotTheRing) {

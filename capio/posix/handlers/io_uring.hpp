@@ -30,7 +30,8 @@
  *
  * What CAPIO does not implement on a CAPIO file throws CapioUnimplementedException, as the system
  * calls do: an opcode or an SQE flag it does not serve, a chain that mixes CAPIO and other files,
- * the registration of a CAPIO file, and in the FS variant every SQE on a CAPIO file. A ring that
+ * the registration of a CAPIO file, and in the FS variant the SQEs that open, close or rename CAPIO
+ * files (see uring_fs_plan: there the ring is the kernel's, and CAPIO only waits). A ring that
  * never touches a CAPIO file works as without CAPIO, and what the kernel itself may refuse (an
  * SQPOLL ring, the registration of the ring) is refused as the kernel does.
  */
@@ -100,12 +101,53 @@ inline bool uring_ring_sizes(uint32_t entries, const io_uring_params *params, Ca
            ring.cq_entries >= ring.sq_entries;
 }
 
+/// @brief Whether CAPIO watches the kernel ring of the application instead of emulating it: in the
+/// FS variant the data are on the file system, and the kernel serves them
+constexpr bool CAPIO_URING_PASSTHROUGH = !CAPIO_MEM_STREAM;
+
+/**
+ * @brief io_uring_setup in the FS variant: the kernel ring of the application, which CAPIO maps to
+ * read its SQ at io_uring_enter (see uring_fs_gate). SQPOLL, whose thread takes the SQEs without
+ * io_uring_enter, and SQE128, whose SQEs are twice as large, are refused (-EINVAL).
+ * @return the descriptor of the ring, or the negated error of the kernel
+ */
+inline CPResult_t uring_setup_passthrough(unsigned entries, io_uring_params *params, long tid) {
+    START_LOG(tid, "call(entries=%u, params=%p)", entries, static_cast<void *>(params));
+    if (params == nullptr) {
+        return CAPIO_TO_KERNEL; // the kernel gives EFAULT
+    }
+    if (params->flags & (IORING_SETUP_SQPOLL | IORING_SETUP_SQE128)) {
+        LOG("rejecting setup: flags=0x%x", params->flags);
+        return -EINVAL;
+    }
+    const long fd = syscall_no_intercept(SYS_io_uring_setup, entries, params);
+    if (fd < 0) {
+        return fd;
+    }
+    auto ring            = std::make_shared<CapioRing>();
+    ring->passthrough    = true;
+    ring->no_sqarray     = params->flags & IORING_SETUP_NO_SQARRAY;
+    ring->sq_entries     = params->sq_entries;
+    ring->cq_entries     = params->cq_entries;
+    ring->kernel.owns_fd = false; // the application closes it
+    if (const long res = uring_kernel_map(ring->kernel, static_cast<int>(fd), *params); res < 0) {
+        syscall_no_intercept(SYS_close, fd);
+        return res;
+    }
+    ring_table().add(static_cast<int>(fd), std::move(ring));
+    return fd;
+}
+
 /**
  * @brief io_uring_setup: a CAPIO ring, with its hidden kernel ring.
  * @return the descriptor of the ring, or -EINVAL for flags CAPIO does not support, or the negated
  * error of the kernel if it does not support io_uring
  */
-inline CPResult_t capio_io_uring_setup(unsigned entries, io_uring_params *params, long tid) {
+inline CPResult_t capio_io_uring_setup(unsigned entries, io_uring_params *params, long tid,
+                                       bool passthrough = CAPIO_URING_PASSTHROUGH) {
+    if (passthrough) {
+        return uring_setup_passthrough(entries, params, tid);
+    }
     START_LOG(tid, "call(entries=%u, params=%p)", entries, static_cast<void *>(params));
 
     const unsigned flags = params == nullptr ? 0 : params->flags;
@@ -249,7 +291,6 @@ inline bool uring_capio_exec(const io_uring_sqe *sqe, long tid, int32_t &res) {
     START_LOG(tid, "call(opcode=%u, fd=%d, user_data=%llu)", sqe->opcode, sqe->fd,
               static_cast<unsigned long long>(sqe->user_data));
 
-    FS_MODE({ throw CapioUnimplementedException("io_uring on a CAPIO file"); })
     if (sqe->flags & ~CAPIO_URING_SQE_FLAGS) {
         throw CapioUnimplementedException("io_uring with SQE flags " + std::to_string(sqe->flags) +
                                           " on a CAPIO file");
@@ -437,6 +478,89 @@ inline uint32_t uring_submit(CapioRing &ring, unsigned to_submit, long tid, bool
     return submitted;
 }
 
+/// @brief What the FS variant does with an SQE before the kernel takes it
+enum class UringFsAction {
+    PASS,          ///< the kernel serves it as it is
+    WAIT,          ///< the kernel serves it after the data it reads are committed
+    UNIMPLEMENTED, ///< a CAPIO file the server must hear of, or an opcode CAPIO does not know
+};
+
+/// @brief An action of the FS variant, and for WAIT the bytes of descriptor @p fd to wait for: from
+/// @p offset (the offset of the descriptor if -1) to @p offset + @p count
+struct UringFsPlan {
+    UringFsAction action = UringFsAction::PASS;
+    int fd               = -1;
+    off64_t offset       = -1;
+    off64_t count        = 0;
+};
+
+/**
+ * @brief What the FS variant does with @p sqe. The data are on the file system, so the kernel reads
+ * and writes them: CAPIO only makes a read wait, as read and pread do, and a write needs nothing.
+ * What the server must be told of (open, close, rename, unlink, mkdir on a CAPIO file) is not
+ * implemented: the kernel would do it behind the server.
+ */
+inline UringFsPlan uring_fs_plan(const io_uring_sqe &sqe) {
+    // Registered files are not CAPIO files: io_uring_register refuses them
+    if ((sqe.flags & IOSQE_FIXED_FILE) || !uring_for_capio(&sqe)) {
+        return {};
+    }
+    switch (sqe.opcode) {
+    case IORING_OP_READ:
+    case IORING_OP_READ_FIXED:
+        return {UringFsAction::WAIT, sqe.fd, static_cast<off64_t>(sqe.off), sqe.len};
+    case IORING_OP_READV:
+        return {
+            UringFsAction::WAIT, sqe.fd, static_cast<off64_t>(sqe.off),
+            capio_iov_length(reinterpret_cast<const iovec *>(sqe.addr), static_cast<int>(sqe.len))};
+    case IORING_OP_SPLICE:
+    case IORING_OP_TEE:
+        if (fd_table->contains(sqe.splice_fd_in)) {
+            return {UringFsAction::WAIT, sqe.splice_fd_in,
+                    sqe.opcode == IORING_OP_TEE ? -1 : static_cast<off64_t>(sqe.splice_off_in),
+                    sqe.len};
+        }
+        return {};
+    case IORING_OP_NOP:
+    case IORING_OP_WRITE:
+    case IORING_OP_WRITE_FIXED:
+    case IORING_OP_WRITEV:
+    case IORING_OP_FSYNC:
+    case IORING_OP_STATX:
+        return {};
+    default:
+        return {UringFsAction::UNIMPLEMENTED};
+    }
+}
+
+/**
+ * @brief The FS variant, before the kernel takes the SQEs of an io_uring_enter: wait for the data
+ * of the SQEs that read CAPIO files. A thread that submits blocks until all of them can be read,
+ * even the SQEs that do not depend on them.
+ */
+inline void uring_fs_gate(CapioRing &ring, unsigned to_submit, long tid) {
+    START_LOG(tid, "call(to_submit=%u)", to_submit);
+    const KernelRing &k   = ring.kernel;
+    const uint32_t head   = __atomic_load_n(k.sq_head, __ATOMIC_ACQUIRE);
+    const uint32_t queued = __atomic_load_n(k.sq_tail, __ATOMIC_ACQUIRE) - head;
+    for (uint32_t i = 0; i < std::min<uint32_t>(to_submit, queued); ++i) {
+        const uint32_t slot = (head + i) & *k.sq_mask;
+        const uint32_t idx  = ring.no_sqarray ? slot : k.sq_array[slot];
+        if (idx >= k.sq_entries) {
+            continue; // the kernel drops it
+        }
+        const io_uring_sqe sqe = k.sqes[idx];
+        const UringFsPlan plan = uring_fs_plan(sqe);
+        if (plan.action == UringFsAction::UNIMPLEMENTED) {
+            throw CapioUnimplementedException("io_uring opcode " + std::to_string(sqe.opcode) +
+                                              " on a CAPIO file in the FS variant");
+        }
+        if (plan.action == UringFsAction::WAIT) {
+            capio_wait_for_data_fs(plan.fd, plan.offset, plan.count, tid);
+        }
+    }
+}
+
 /**
  * @brief io_uring_enter of a CAPIO ring: submit, then wait for @p min_complete CQEs with
  * IORING_ENTER_GETEVENTS.
@@ -450,6 +574,10 @@ inline CPResult_t capio_io_uring_enter(int ring_fd, unsigned to_submit, unsigned
 
     const std::shared_ptr<CapioRing> ring = ring_table().find(ring_fd);
     if (ring == nullptr) {
+        return CAPIO_TO_KERNEL;
+    }
+    if (ring->passthrough) {
+        uring_fs_gate(*ring, to_submit, tid);
         return CAPIO_TO_KERNEL;
     }
     if (flags & ~(IORING_ENTER_GETEVENTS | IORING_ENTER_SQ_WAKEUP | IORING_ENTER_SQ_WAIT |
