@@ -18,13 +18,13 @@
 inline CPResult_t capio_dup_onto(const long tid, const int fd, const int fd2, const int flags,
                                  const bool is_dup3) {
     START_LOG(tid, "call(fd=%d, fd2=%d, flags=%X)", fd, fd2, flags);
-    const bool fd_is_capio  = fd_table->contains(fd);
-    const bool fd2_is_capio = fd_table->contains(fd2);
-    const bool fd_tracked   = fd_is_capio || fd_table->tracked(fd); // a CAPIO file, or a ring
-    const bool fd2_tracked  = fd2_is_capio || fd_table->tracked(fd2);
+    const bool fd_tracked  = fd_table->tracked(fd);
+    const bool fd2_tracked = fd_table->tracked(fd2);
     if (fd == fd2 || (!fd_tracked && !fd2_tracked)) {
         return CAPIO_TO_KERNEL; // fd == fd2: the kernel neither copies nor closes
     }
+    const bool fd_is_capio  = fd_table->contains(fd);
+    const bool fd2_is_capio = fd_table->contains(fd2);
     bool replaced = false;
     long error    = 0;
     if (fd2_is_capio && syscall_no_intercept(SYS_fcntl, fd, F_GETFD) >= 0) { // else nothing closes
