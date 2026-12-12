@@ -43,7 +43,7 @@ class DescriptorObject {
  *
  * A descriptor can also stand for a DescriptorObject, with no path and no server: contains is false
  * for it, as it is not a CAPIO file, and tracked is true. close, closeRange, remove and dup treat
- * it as a file, but never tell the server (announce is called for files only).
+ * it as a file, announce included: the server ignores a descriptor it does not know.
  *
  * The getters of one descriptor (path, offset, ...) throw std::out_of_range if it is not in the
  * table: check with contains first, or use findPath.
@@ -133,7 +133,7 @@ class FileDescriptorTable final {
      * close fails: Linux frees the number anyway, except for a number that is not open (EBADF).
      * @param fd
      * @param announce called with what close(2) returned, to tell the server, before another thread
-     * can add the number again. It must not use the table. Not called for an object.
+     * can add the number again. It must not use the table.
      * @return what close(2) returned: 0, or -errno
      */
     long close(int fd, const std::function<void(long result)> &announce = {});
@@ -144,8 +144,8 @@ class FileDescriptorTable final {
      * @param first
      * @param last
      * @param flags
-     * @param announce called with each file forgotten, once the call worked, before another thread
-     * can add it again. It must not use the table.
+     * @param announce called with each descriptor forgotten, once the call worked, before another
+     * thread can add it again. It must not use the table.
      * @return what close_range(2) returned: 0, or -errno
      */
     long closeRange(unsigned first, unsigned last, unsigned flags,

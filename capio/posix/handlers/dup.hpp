@@ -12,8 +12,8 @@
  * dup2 and dup3: make @p fd2 a copy of @p fd. If @p fd2 is open, the kernel closes it first,
  * without a close(2) that CAPIO sees, and drops the error of that close. So a CAPIO descriptor
  * there is flushed first, as close does, and its close is told to the server once the call worked.
- * A ring there, or a ring copied, is kept in the table as a file is, but the server never hears of
- * it.
+ * A ring there, or a ring copied, is kept in the table and announced as a file is: the server
+ * ignores a descriptor it does not know.
  */
 inline CPResult_t capio_dup_onto(const long tid, const int fd, const int fd2, const int flags,
                                  const bool is_dup3) {
@@ -23,17 +23,15 @@ inline CPResult_t capio_dup_onto(const long tid, const int fd, const int fd2, co
     if (fd == fd2 || (!fd_tracked && !fd2_tracked)) {
         return CAPIO_TO_KERNEL; // fd == fd2: the kernel neither copies nor closes
     }
-    const bool fd_is_capio  = fd_table->contains(fd);
-    const bool fd2_is_capio = fd_table->contains(fd2);
-    bool replaced           = false;
-    long error              = 0;
-    if (fd2_is_capio && syscall_no_intercept(SYS_fcntl, fd, F_GETFD) >= 0) { // else nothing closes
+    bool replaced = false;
+    long error    = 0;
+    if (fd2_tracked && syscall_no_intercept(SYS_fcntl, fd, F_GETFD) >= 0) { // else nothing closes
         replaced = true;
         MEMORY_MODE({
             write_cache->flush();
             read_cache->flush();
         })
-        FS_MODE({ error = flush_capio_fd(fd2); })
+        FS_MODE({ error = fd_table->contains(fd2) ? flush_capio_fd(fd2) : 0; }) // a file only
     }
 #ifdef SYS_dup2
     const long res = is_dup3 ? syscall_no_intercept(SYS_dup3, fd, fd2, flags)
@@ -46,15 +44,13 @@ inline CPResult_t capio_dup_onto(const long tid, const int fd, const int fd2, co
     }
     if (fd2_tracked) {
         fd_table->remove(fd2);
-        if (fd2_is_capio && replaced) {
+        if (replaced) {
             close_request(fd2, tid, error);
         }
     }
     if (fd_tracked) {
         fd_table->dup(fd, fd2, (flags & O_CLOEXEC) == O_CLOEXEC);
-        if (fd_is_capio) {
-            dup_request(fd, fd2, tid);
-        }
+        dup_request(fd, fd2, tid);
     }
     return res;
 }

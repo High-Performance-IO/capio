@@ -872,7 +872,7 @@ TEST(FileDescriptorTableTest, ADupOfAnObjectSharesIt) {
     EXPECT_EQ(table.object(7), object); // still held by the copy
 }
 
-TEST(FileDescriptorTableTest, CloseOfAnObjectDoesNotAnnounce) {
+TEST(FileDescriptorTableTest, CloseOfAnObjectAnnouncesAsAFileDoes) {
     MockSyscalls system_calls;
     FileDescriptorTable table;
     auto object                             = std::make_shared<TestObject>();
@@ -882,7 +882,7 @@ TEST(FileDescriptorTableTest, CloseOfAnObjectDoesNotAnnounce) {
     bool announced = false;
     EXPECT_EQ(table.close(5, [&](long) { announced = true; }), 0);
     EXPECT_EQ(system_calls.closed, std::vector<int>{5});
-    EXPECT_FALSE(announced);
+    EXPECT_TRUE(announced); // the server ignores a descriptor it does not know
     EXPECT_FALSE(table.tracked(5));
     EXPECT_TRUE(watched.expired()); // freed with the descriptor
 }
@@ -899,7 +899,7 @@ TEST(FileDescriptorTableTest, CloseRangeClosesTheObjectsWithTheFiles) {
 
     std::vector<int> announced;
     EXPECT_EQ(table.closeRange(0, 5, 0, [&](const int fd) { announced.push_back(fd); }), 0);
-    EXPECT_EQ(announced, std::vector<int>{3}); // the ring is not announced
+    EXPECT_EQ(announced, (std::vector<int>{3, 4})); // the file, then the object
     EXPECT_FALSE(table.tracked(3));
     EXPECT_FALSE(table.tracked(4));
     EXPECT_TRUE(table.tracked(9));

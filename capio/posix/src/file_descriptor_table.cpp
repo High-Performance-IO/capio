@@ -235,10 +235,9 @@ void FileDescriptorTable::remove(const int fd) {
 
 long FileDescriptorTable::close(const int fd, const std::function<void(long result)> &announce) {
     const std::lock_guard lock(mutex());
-    const bool file = _descriptors.find(fd) != _descriptors.end();
     _remove(fd);
     const long result = syscall_no_intercept(SYS_close, fd);
-    if (announce && file) {
+    if (announce) {
         announce(result);
     }
     return result;
@@ -262,7 +261,10 @@ long FileDescriptorTable::closeRange(const unsigned first, const unsigned last,
         for (auto object = _objects.begin(); object != _objects.end();) {
             const bool inside = static_cast<unsigned>(object->first) >= first &&
                                 static_cast<unsigned>(object->first) <= last;
-            object            = inside ? _objects.erase(object) : std::next(object);
+            if (inside) {
+                in_range.push_back(object->first);
+            }
+            object = inside ? _objects.erase(object) : std::next(object);
         }
     }
     for (const int fd : in_range) {
