@@ -5,6 +5,7 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 void check_statbuf(struct stat &buf, unsigned long st_size) {
@@ -260,4 +261,32 @@ TEST(SystemCallTest, TestDirectoryCreateReopenCloseWithStat) {
     EXPECT_NE(fclose(fp), -1);
     EXPECT_NE(rmdir(PATHNAME), -1);
     EXPECT_NE(access(PATHNAME, F_OK), 0);
+}
+TEST(SystemCallTest, TestStatOfAForbiddenPathIsTheKernels) {
+    struct stat buf{};
+    EXPECT_EQ(stat("/proc/self/status", &buf), 0);
+    EXPECT_EQ(fstatat(AT_FDCWD, "/proc/self/status", &buf, 0), 0);
+    const int dirfd = open("/proc/self", O_RDONLY | O_DIRECTORY);
+    ASSERT_GE(dirfd, 0);
+    EXPECT_EQ(fstatat(dirfd, "status", &buf, 0), 0);
+    EXPECT_EQ(close(dirfd), 0);
+}
+
+TEST(SystemCallTest, TestStatOfANullPathFailsWithEfault) {
+    struct stat buf{};
+    // through syscall(): the C library declares these paths as never null
+    EXPECT_EQ(syscall(SYS_newfstatat, AT_FDCWD, nullptr, &buf, 0), -1);
+    EXPECT_EQ(errno, EFAULT);
+#ifdef SYS_stat
+    EXPECT_EQ(syscall(SYS_stat, nullptr, &buf), -1);
+    EXPECT_EQ(errno, EFAULT);
+    EXPECT_EQ(syscall(SYS_lstat, nullptr, &buf), -1);
+    EXPECT_EQ(errno, EFAULT);
+#endif
+}
+
+TEST(SystemCallTest, TestStatUnderAMissingDirectoryFails) {
+    struct stat buf{};
+    EXPECT_EQ(stat("missing_directory/missing_file", &buf), -1);
+    EXPECT_EQ(errno, ENOENT);
 }
