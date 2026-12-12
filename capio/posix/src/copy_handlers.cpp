@@ -1,33 +1,22 @@
-#ifndef CAPIO_POSIX_HANDLERS_COPY_FILE_RANGE_HPP
-#define CAPIO_POSIX_HANDLERS_COPY_FILE_RANGE_HPP
+#include "handlers/copy_handlers.hpp"
 
-#if defined(SYS_copy_file_range)
-
-#include <sys/mman.h>
-#include <sys/stat.h>
-
-#include "common/env.hpp"
-
-#include "handlers/read.hpp"
+#include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/requests.hpp"
 #include "utils/tid.hpp"
-#include "utils/types.hpp"
+#include "utils/umask.hpp"
 
-/**
- * Gather what a copy needs to know about @fd, and the position the copy starts at: the offset
- * passed by the caller, or else the descriptor offset.
- *
- * @param fd
- * @param offset the offset passed by the caller, or nullptr
- * @param tid
- * @return the end of the copy; is_open is false, and the other fields are not set, if @fd is not
- * an open descriptor
- */
-inline CPCopyFileRangeEnd_t capio_copy_file_range_end(const int fd, loff_t *offset,
-                                                      const long tid) {
+#include "common/env.hpp"
+#include "handlers/read_handlers.hpp"
+#include "utils/types.hpp"
+#include <sys/mman.h>
+#include <sys/stat.h>
+
+#if defined(SYS_copy_file_range)
+CPCopyFileRangeEnd_t CopyHandlers::capio_copy_file_range_end(const int fd, loff_t *offset,
+                                                             const long tid) {
     START_LOG(tid, "call(fd=%d, offset=0x%08x)", fd, offset);
 
     CPCopyFileRangeEnd_t end;
@@ -70,36 +59,23 @@ inline CPCopyFileRangeEnd_t capio_copy_file_range_end(const int fd, loff_t *offs
         end.is_dir ? "true" : "false", end.size, end.position);
     return end;
 }
+#endif
 
-/**
- * Move the CAPIO descriptor of @end to the position of the next read or write. The two ends may
- * share the descriptor offset, as for the same descriptor or a duplicate, so the offset is set
- * before each read and write and not only once.
- *
- * @param end
- * @param tid
- */
-inline void capio_copy_file_range_seek(const CPCopyFileRangeEnd_t &end, const long tid) {
+#if defined(SYS_copy_file_range)
+void CopyHandlers::capio_copy_file_range_seek(const CPCopyFileRangeEnd_t &end, const long tid) {
     if (fd_table->offset(end.fd) != end.position) {
         capio_set_fd_offset(end.fd, end.position, tid);
     }
 }
+#endif
 
-/**
- * Read up to @count bytes from @end into @buffer.
- *
- * @param end
- * @param buffer
- * @param count
- * @param tid
- * @return the number of bytes read, 0 at the end of the file, or -errno
- */
-inline off64_t capio_copy_file_range_read(CPCopyFileRangeEnd_t &end, char *buffer,
-                                          const off64_t count, const long tid) {
+#if defined(SYS_copy_file_range)
+off64_t CopyHandlers::capio_copy_file_range_read(CPCopyFileRangeEnd_t &end, char *buffer,
+                                                 const off64_t count, const long tid) {
     START_LOG(tid, "call(fd=%d, count=%ld)", end.fd, count);
 
     if (end.is_capio) {
-        capio_copy_file_range_seek(end, tid);
+        CopyHandlers::capio_copy_file_range_seek(end, tid);
         const off64_t bytes_read = capio_cached_read(end.fd, buffer, count);
         end.position += bytes_read;
         return bytes_read;
@@ -114,22 +90,15 @@ inline off64_t capio_copy_file_range_read(CPCopyFileRangeEnd_t &end, char *buffe
     }
     return syscall_no_intercept(SYS_read, end.fd, buffer, count);
 }
+#endif
 
-/**
- * Write up to @count bytes of @buffer to @end.
- *
- * @param end
- * @param buffer
- * @param count
- * @param tid
- * @return the number of bytes written, or -errno
- */
-inline off64_t capio_copy_file_range_write(CPCopyFileRangeEnd_t &end, const char *buffer,
-                                           const off64_t count, const long tid) {
+#if defined(SYS_copy_file_range)
+off64_t CopyHandlers::capio_copy_file_range_write(CPCopyFileRangeEnd_t &end, const char *buffer,
+                                                  const off64_t count, const long tid) {
     START_LOG(tid, "call(fd=%d, count=%ld)", end.fd, count);
 
     if (end.is_capio) {
-        capio_copy_file_range_seek(end, tid);
+        CopyHandlers::capio_copy_file_range_seek(end, tid);
         capio_cached_write(end.fd, buffer, count);
         end.position += count;
         return count;
@@ -144,26 +113,18 @@ inline off64_t capio_copy_file_range_write(CPCopyFileRangeEnd_t &end, const char
     }
     return syscall_no_intercept(SYS_write, end.fd, buffer, count);
 }
+#endif
 
-/**
- * Write all the @count bytes of @buffer to @end, writing the rest again after a short write.
- *
- * @param end
- * @param buffer
- * @param count
- * @param error set to -errno when a write fails
- * @param tid
- * @return the number of bytes written: @count, or fewer if a write failed
- */
-inline off64_t capio_copy_file_range_write_all(CPCopyFileRangeEnd_t &end, const char *buffer,
-                                               const off64_t count, off64_t &error,
-                                               const long tid) {
+#if defined(SYS_copy_file_range)
+off64_t CopyHandlers::capio_copy_file_range_write_all(CPCopyFileRangeEnd_t &end, const char *buffer,
+                                                      const off64_t count, off64_t &error,
+                                                      const long tid) {
     START_LOG(tid, "call(fd=%d, count=%ld)", end.fd, count);
 
     off64_t bytes_written = 0;
     while (bytes_written < count) {
-        const off64_t res =
-            capio_copy_file_range_write(end, buffer + bytes_written, count - bytes_written, tid);
+        const off64_t res = CopyHandlers::capio_copy_file_range_write(end, buffer + bytes_written,
+                                                                      count - bytes_written, tid);
         if (res <= 0) {
             LOG("write returned %ld after %ld bytes", res, bytes_written);
             // a write of 0 bytes makes no progress: it is reported as an I/O error
@@ -174,58 +135,37 @@ inline off64_t capio_copy_file_range_write_all(CPCopyFileRangeEnd_t &end, const 
     }
     return bytes_written;
 }
+#endif
 
-/**
- * Give back to the input the @count bytes it was read past the data copied, when a write fails
- * halfway: the next copy starts from the first byte not copied.
- *
- * @param end
- * @param count
- */
-inline void capio_copy_file_range_unread(CPCopyFileRangeEnd_t &end, const off64_t count) {
+#if defined(SYS_copy_file_range)
+void CopyHandlers::capio_copy_file_range_unread(CPCopyFileRangeEnd_t &end, const off64_t count) {
     if (end.is_capio || end.offset != nullptr) {
         end.position -= count;
     } else {
         syscall_no_intercept(SYS_lseek, end.fd, -count, SEEK_CUR);
     }
 }
+#endif
 
-/**
- * Set the offsets of @end once the copy is done: the offset passed by the caller is advanced by the
- * bytes copied and the CAPIO descriptor offset goes back to where it was, or the CAPIO descriptor
- * offset moves past the bytes copied when no offset was passed.
- *
- * @param end
- * @param copied
- * @param tid
- */
-inline void capio_copy_file_range_finish(CPCopyFileRangeEnd_t &end, const off64_t copied,
-                                         const long tid) {
+#if defined(SYS_copy_file_range)
+void CopyHandlers::capio_copy_file_range_finish(CPCopyFileRangeEnd_t &end, const off64_t copied,
+                                                const long tid) {
     if (end.offset != nullptr) {
         *end.offset += copied;
         if (end.is_capio) {
             end.position = end.saved_fd_offset;
-            capio_copy_file_range_seek(end, tid);
+            CopyHandlers::capio_copy_file_range_seek(end, tid);
         }
     } else if (end.is_capio) {
-        capio_copy_file_range_seek(end, tid);
+        CopyHandlers::capio_copy_file_range_seek(end, tid);
     }
 }
+#endif
 
-/**
- * Copy @count bytes between two CAPIO descriptors on the server: the server copies the data from
- * one file to the other, and the data never comes to the client. The server copies up to the end
- * of the data that follows the input position at each request, so the client asks until @count
- * bytes are copied or the input ends.
- *
- * @param in
- * @param out
- * @param count
- * @param tid
- * @return the number of bytes copied
- */
-inline off64_t capio_copy_file_range_on_server(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
-                                               const off64_t count, const long tid) {
+#if defined(SYS_copy_file_range)
+off64_t CopyHandlers::capio_copy_file_range_on_server(CPCopyFileRangeEnd_t &in,
+                                                      CPCopyFileRangeEnd_t &out,
+                                                      const off64_t count, const long tid) {
     START_LOG(tid, "call(fd_in=%d, fd_out=%d, count=%ld)", in.fd, out.fd, count);
 
     // the server copies the data it holds: the data this thread wrote must reach it first, and the
@@ -247,23 +187,13 @@ inline off64_t capio_copy_file_range_on_server(CPCopyFileRangeEnd_t &in, CPCopyF
     }
     return copied;
 }
+#endif
 
-/**
- * Copy @count bytes between a CAPIO descriptor and a descriptor of the kernel, through a buffer of
- * one CAPIO cache line: each chunk is read from @in and written to @out, until @count bytes are
- * copied, the input ends, or a read or a write fails. A chunk of one line fills one line of the
- * read cache and one line of the write cache, as a read and write loop of the same size would.
- *
- * @param in
- * @param out
- * @param count
- * @param error set to -errno when a read or a write fails, or the buffer cannot be mapped
- * @param tid
- * @return the number of bytes copied
- */
-inline off64_t capio_copy_file_range_through_buffer(CPCopyFileRangeEnd_t &in,
-                                                    CPCopyFileRangeEnd_t &out, const off64_t count,
-                                                    off64_t &error, const long tid) {
+#if defined(SYS_copy_file_range)
+off64_t CopyHandlers::capio_copy_file_range_through_buffer(CPCopyFileRangeEnd_t &in,
+                                                           CPCopyFileRangeEnd_t &out,
+                                                           const off64_t count, off64_t &error,
+                                                           const long tid) {
     START_LOG(tid, "call(fd_in=%d, fd_out=%d, count=%ld)", in.fd, out.fd, count);
 
     // TODO: read and write CAPIO data in place in the shared memory caches, to avoid the copy into
@@ -282,8 +212,8 @@ inline off64_t capio_copy_file_range_through_buffer(CPCopyFileRangeEnd_t &in,
     auto *buffer   = reinterpret_cast<char *>(mapping);
     off64_t copied = 0;
     while (copied < count) {
-        const off64_t bytes_read =
-            capio_copy_file_range_read(in, buffer, std::min(count - copied, chunk_size), tid);
+        const off64_t bytes_read = CopyHandlers::capio_copy_file_range_read(
+            in, buffer, std::min(count - copied, chunk_size), tid);
         if (bytes_read == 0) {
             LOG("end of fd_in reached");
             break;
@@ -295,23 +225,33 @@ inline off64_t capio_copy_file_range_through_buffer(CPCopyFileRangeEnd_t &in,
         }
 
         const off64_t bytes_written =
-            capio_copy_file_range_write_all(out, buffer, bytes_read, error, tid);
+            CopyHandlers::capio_copy_file_range_write_all(out, buffer, bytes_read, error, tid);
         copied += bytes_written;
         if (bytes_written < bytes_read) {
             // the bytes read but not written are not copied: the input goes back to the first one
-            capio_copy_file_range_unread(in, bytes_read - bytes_written);
+            CopyHandlers::capio_copy_file_range_unread(in, bytes_read - bytes_written);
             break;
         }
     }
     syscall_no_intercept(SYS_munmap, buffer, chunk_size);
     return copied;
 }
+#endif
 
-inline CPResult_t capio_copy_file_range(const int fd_in, loff_t *off_in, const int fd_out,
-                                        loff_t *off_out, const size_t len, const unsigned int flags,
-                                        const long tid) {
+#if defined(SYS_copy_file_range)
+CPResult_t CopyHandlers::capio_copy_file_range(const int fd_in, loff_t *off_in, const int fd_out,
+                                               loff_t *off_out, const size_t len,
+                                               const unsigned int flags, const long tid) {
     START_LOG(tid, "call(fd_in=%d, off_in=0x%08x, fd_out=%d, off_out=0x%08x, len=%ld, flags=%u)",
               fd_in, off_in, fd_out, off_out, len, flags);
+
+    FS_MODE({
+        // The kernel copies, once there is data. It may copy less, but 0 only at the commit.
+        if (len != 0) {
+            ReadHandlers::capio_wait_for_data_fs(fd_in, off_in != nullptr ? *off_in : -1, 1, tid);
+        }
+        return CAPIO_TO_KERNEL;
+    })
 
     if (!fd_table->contains(fd_in) && !fd_table->contains(fd_out)) {
         LOG("neither fd_in nor fd_out is a capio fd. skipping");
@@ -323,12 +263,12 @@ inline CPResult_t capio_copy_file_range(const int fd_in, loff_t *off_in, const i
         return -EINVAL;
     }
 
-    CPCopyFileRangeEnd_t in = capio_copy_file_range_end(fd_in, off_in, tid);
+    CPCopyFileRangeEnd_t in = CopyHandlers::capio_copy_file_range_end(fd_in, off_in, tid);
     if (!in.is_open) {
         return -EBADF;
     }
 
-    CPCopyFileRangeEnd_t out = capio_copy_file_range_end(fd_out, off_out, tid);
+    CPCopyFileRangeEnd_t out = CopyHandlers::capio_copy_file_range_end(fd_out, off_out, tid);
     if (!out.is_open) {
         return -EBADF;
     }
@@ -396,20 +336,21 @@ inline CPResult_t capio_copy_file_range(const int fd_in, loff_t *off_in, const i
     // as in the kernel, a single call copies at most capio_max_rw_count() bytes
     const auto count = static_cast<off64_t>(std::min<size_t>(len, capio_max_rw_count()));
 
-    off64_t error        = 0;
-    const off64_t copied = in.is_capio && out.is_capio
-                               ? capio_copy_file_range_on_server(in, out, count, tid)
-                               : capio_copy_file_range_through_buffer(in, out, count, error, tid);
+    off64_t error = 0;
+    const off64_t copied =
+        in.is_capio && out.is_capio
+            ? CopyHandlers::capio_copy_file_range_on_server(in, out, count, tid)
+            : CopyHandlers::capio_copy_file_range_through_buffer(in, out, count, error, tid);
     LOG("copied %ld bytes", copied);
 
     // when the two ends share the descriptor offset, the end without an offset passed by the caller
     // moves it, so it is finished last
     if (in.offset == nullptr) {
-        capio_copy_file_range_finish(out, copied, tid);
-        capio_copy_file_range_finish(in, copied, tid);
+        CopyHandlers::capio_copy_file_range_finish(out, copied, tid);
+        CopyHandlers::capio_copy_file_range_finish(in, copied, tid);
     } else {
-        capio_copy_file_range_finish(in, copied, tid);
-        capio_copy_file_range_finish(out, copied, tid);
+        CopyHandlers::capio_copy_file_range_finish(in, copied, tid);
+        CopyHandlers::capio_copy_file_range_finish(out, copied, tid);
     }
 
     // as in the kernel, an error is reported only when no byte was copied
@@ -418,27 +359,27 @@ inline CPResult_t capio_copy_file_range(const int fd_in, loff_t *off_in, const i
     }
     return copied;
 }
+#endif
 
-inline CPResult_t copy_file_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
-                                          long arg5) {
-    const auto fd_in  = static_cast<int>(arg0);
-    auto *off_in      = reinterpret_cast<loff_t *>(arg1);
-    const auto fd_out = static_cast<int>(arg2);
-    auto *off_out     = reinterpret_cast<loff_t *>(arg3);
-    const auto len    = static_cast<size_t>(arg4);
-    const auto flags  = static_cast<unsigned int>(arg5);
-    START_LOG(capio_tid(), "call(fd_in=%d, fd_out=%d, len=%zu, flags=%u)", fd_in, fd_out, len,
-              flags);
+#if defined(SYS_splice) || defined(SYS_sendfile)
+CPResult_t CopyHandlers::capio_in_kernel_copy(int fd_in, const loff_t *off_in, size_t count,
+                                              int fd_out) {
+    START_LOG(capio_tid(), "call(fd_in=%d, fd_out=%d)", fd_in, fd_out);
 
     FS_MODE({
-        // The kernel copies, once there is data. It may copy less, but 0 only at the commit.
-        if (len != 0) {
-            capio_wait_for_data_fs(fd_in, off_in != nullptr ? *off_in : -1, 1, capio_tid());
+        // It may copy less, but 0 only at the commit
+        if (count != 0) {
+            ReadHandlers::capio_wait_for_data_fs(fd_in, off_in != nullptr ? *off_in : -1, 1,
+                                                 capio_tid());
         }
         return CAPIO_TO_KERNEL;
     })
-    return capio_copy_file_range(fd_in, off_in, fd_out, off_out, len, flags, capio_tid());
-}
 
-#endif // SYS_copy_file_range
-#endif // CAPIO_POSIX_HANDLERS_COPY_FILE_RANGE_HPP
+    MEMORY_MODE({
+        if (fd_table->contains(fd_in) || fd_table->contains(fd_out)) {
+            return -EINVAL;
+        }
+        return CAPIO_TO_KERNEL;
+    })
+}
+#endif

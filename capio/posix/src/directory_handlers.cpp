@@ -1,0 +1,458 @@
+#include "handlers/directory_handlers.hpp"
+
+#include "utils/cache.hpp"
+#include "utils/common.hpp"
+#include "utils/data.hpp"
+#include "utils/filesystem.hpp"
+#include "utils/requests.hpp"
+#include "utils/tid.hpp"
+#include "utils/umask.hpp"
+
+#include "common/constants.hpp"
+#include "common/dirent.hpp"
+#include "utils/types.hpp"
+#include <cstdio> // RENAME_EXCHANGE
+#include <cstring>
+#include <system_error>
+
+#if defined(SYS_mkdir) || defined(SYS_mkdirat) || defined(SYS_rmdir)
+CPResult_t DirectoryHandlers::capio_mkdirat(int dirfd, const std::string_view &pathname,
+                                            mode_t mode, long tid) {
+    START_LOG(tid, "call(dirfd=%d, pathname=%s, mode=%o)", dirfd, pathname.data(), mode);
+
+    if (is_forbidden_path(pathname)) {
+        LOG("Path %s is forbidden: skip", pathname.data());
+        return CAPIO_TO_KERNEL;
+    }
+
+    std::filesystem::path path(pathname);
+    if (path.is_relative()) {
+        if (dirfd == AT_FDCWD) {
+            path = capio_posix_realpath(path);
+            if (path.empty()) {
+                return CAPIO_TO_KERNEL;
+            }
+        } else {
+            if (!is_directory(dirfd)) {
+                return CAPIO_TO_KERNEL;
+            }
+            const std::filesystem::path dir_path = get_dir_path(dirfd);
+            if (dir_path.empty()) {
+                return CAPIO_TO_KERNEL;
+            }
+            path = (dir_path / path).lexically_normal();
+        }
+    }
+
+    if (is_capio_path(path)) {
+        MEMORY_MODE({
+            if (fd_table->containsPath(path)) {
+                return -EEXIST;
+            }
+            const off64_t res = mkdir_request(path, tid, capio_creation_mode(mode));
+            if (res == 1) { // the server has the directory already
+                return -EEXIST;
+            }
+            LOG("Adding %s to capio_files_path", path.c_str());
+            fd_table->addPath(path);
+            return res;
+        })
+        FS_MODE({
+            // Announced once it worked: a failed mkdir must not make a producer
+            const long res = syscall_no_intercept(SYS_mkdirat, dirfd, pathname.data(), mode);
+            if (res == 0) {
+                create_request_fs(path, -1, CAPIO_FS_PRODUCED, tid);
+            }
+            return res;
+        })
+    } else {
+        return CAPIO_TO_KERNEL;
+    }
+}
+#endif
+
+#if defined(SYS_mkdir) || defined(SYS_mkdirat) || defined(SYS_rmdir)
+CPResult_t DirectoryHandlers::capio_rmdir(const std::string_view &pathname, long tid) {
+    START_LOG(tid, "call(pathname=%s)", pathname.data());
+
+    if (is_forbidden_path(pathname)) {
+        LOG("Path %s is forbidden: skip", pathname.data());
+        return CAPIO_TO_KERNEL;
+    }
+
+    std::filesystem::path path(pathname);
+    if (path.is_relative()) {
+        path = capio_posix_realpath(path);
+        if (path.empty()) {
+            LOG("path_to_check.len = 0!");
+            return CAPIO_TO_KERNEL;
+        }
+    }
+
+    if (is_capio_path(path)) {
+        FS_MODE({
+            const long res =
+                syscall_no_intercept(SYS_unlinkat, AT_FDCWD, path.c_str(), AT_REMOVEDIR);
+            if (res == 0 && fd_table->containsPath(path)) {
+                fd_table->removePath(path);
+            }
+            return res;
+        })
+        if (!fd_table->containsPath(path)) {
+            LOG("capio_files_path.find == end: ENOENT");
+            return -ENOENT;
+        }
+        // The server replies 1 when it removed the directory and 2 when it had no such directory,
+        // or asks to skip an excluded path. 1 is not rmdir's result: success is 0.
+        off64_t res = rmdir_request(path, tid);
+        if (res == CAPIO_REPLY_EXCLUDED) {
+            return CAPIO_TO_KERNEL;
+        }
+        if (res == 2) {
+            LOG("res == 2: ENOENT");
+            return -ENOENT;
+        }
+        fd_table->removePath(path);
+        return 0;
+    } else {
+        return CAPIO_TO_KERNEL;
+    }
+}
+#endif
+
+#if defined(SYS_unlink) || defined(SYS_unlinkat)
+CPResult_t DirectoryHandlers::capio_unlink_abs(const std::filesystem::path &abs_path, long tid,
+                                               bool is_dir) {
+    START_LOG(tid, "call(abs_path=%s, is_dir=%s)", abs_path.c_str(), is_dir ? "true" : "false");
+
+    if (!is_capio_path(abs_path)) {
+        return CAPIO_TO_KERNEL;
+    }
+    if (is_capio_dir(abs_path)) {
+        ERR_EXIT("ERROR: unlink to the capio_dir %s", abs_path.c_str());
+    }
+
+    // unlinkat(AT_REMOVEDIR) is rmdir: this is how glibc issues rmdir() on architectures without
+    // SYS_rmdir (e.g. aarch64), so handle it exactly as SYS_rmdir is handled.
+    if (is_dir) {
+        return DirectoryHandlers::capio_rmdir(abs_path.native(), tid);
+    }
+
+    MEMORY_MODE({
+        const off64_t res = unlink_request(abs_path, tid);
+        if (res == CAPIO_REPLY_EXCLUDED) {
+            return CAPIO_TO_KERNEL;
+        }
+        if (res < 0) {
+            return -ENOENT;
+        }
+        if (fd_table->containsPath(abs_path)) {
+            LOG("Removing %s from capio_files_path", abs_path.c_str());
+            fd_table->removePath(abs_path);
+        }
+        return res;
+    })
+    FS_MODE({
+        const long res = syscall_no_intercept(SYS_unlinkat, AT_FDCWD, abs_path.c_str(), 0);
+        if (res == 0 && fd_table->containsPath(abs_path)) {
+            fd_table->removePath(abs_path);
+        }
+        return res;
+    })
+}
+#endif
+
+#if defined(SYS_unlink) || defined(SYS_unlinkat)
+CPResult_t DirectoryHandlers::capio_unlinkat(int dirfd, const std::string_view &pathname, int flags,
+                                             long tid) {
+    START_LOG(tid, "call(dirfd=%d, pathname=%s, flags=%X)", dirfd, pathname.data(), flags);
+
+    if (is_forbidden_path(pathname)) {
+        LOG("Path %s is forbidden: skip", pathname.data());
+        return CAPIO_TO_KERNEL;
+    }
+
+    CPResult_t res;
+    bool is_dir = flags & AT_REMOVEDIR;
+    std::filesystem::path path(pathname);
+    if (path.is_relative()) {
+        if (dirfd == AT_FDCWD) {
+            path = capio_posix_realpath(path);
+            if (path.empty()) {
+                return CAPIO_TO_KERNEL;
+            }
+            res = DirectoryHandlers::capio_unlink_abs(path, tid, is_dir);
+        } else {
+            if (!is_directory(dirfd)) {
+                return CAPIO_TO_KERNEL;
+            }
+            const std::filesystem::path dir_path = get_dir_path(dirfd);
+            if (dir_path.empty()) {
+                return CAPIO_TO_KERNEL;
+            }
+            path = (dir_path / path).lexically_normal();
+            res  = DirectoryHandlers::capio_unlink_abs(path, tid, is_dir);
+        }
+    } else {
+        res = DirectoryHandlers::capio_unlink_abs(path, tid, is_dir);
+    }
+
+    return res;
+}
+#endif
+
+#if defined(SYS_chdir) || defined(SYS_fchdir)
+void DirectoryHandlers::follow_kernel_current_dir() {
+    char buf[PATH_MAX];
+    if (syscall_no_intercept(SYS_getcwd, buf, PATH_MAX) > 0) {
+        set_current_dir(buf);
+    }
+}
+#endif
+
+#if defined(SYS_chdir)
+CPResult_t DirectoryHandlers::capio_chdir(const std::string_view pathname) {
+    START_LOG(capio_tid(), "call(path=%s)", pathname.data());
+
+    if (is_forbidden_path(pathname)) {
+        LOG("Path %s is forbidden: skip", pathname.data());
+        return CAPIO_TO_KERNEL;
+    }
+
+    std::filesystem::path path(pathname);
+    if (path.is_relative()) {
+        path = capio_posix_realpath(path);
+        if (path.empty()) {
+            return -errno;
+        }
+    }
+
+    if (is_capio_path(path)) {
+        MEMORY_MODE({
+            const off64_t res = access_request(path, capio_tid());
+            if (res == CAPIO_REPLY_EXCLUDED) {
+                // Excluded from CAPIO: the kernel's. By the resolved path, as the kernel stays in
+                // the directory before a chdir into CAPIO_DIR
+                const long ret = syscall_no_intercept(SYS_chdir, path.c_str());
+                if (ret == 0) {
+                    DirectoryHandlers::follow_kernel_current_dir();
+                }
+                return ret;
+            }
+            if (res < 0) {
+                return -ENOENT;
+            }
+            if (!S_ISDIR(stat_request(path, capio_tid()).st_mode)) {
+                return -ENOTDIR;
+            }
+            set_current_dir(path);
+            return 0;
+        })
+        FS_MODE({
+            // A real directory: wait for it, then the kernel changes directory as for any other
+            // path
+            consent_request_cache->consent_request(path, capio_tid(), __FUNCTION__);
+            const long ret = syscall_no_intercept(SYS_chdir, pathname.data());
+            if (ret == 0) {
+                set_current_dir(path);
+            }
+            return ret;
+        })
+    }
+
+    // Not a CAPIO path: the kernel changes directory, and CAPIO follows it, since it resolves
+    // relative paths against its own working directory.
+    const long ret = syscall_no_intercept(SYS_chdir, pathname.data());
+    if (ret == 0) {
+        DirectoryHandlers::follow_kernel_current_dir();
+    }
+    return ret;
+}
+#endif
+
+#if defined(SYS_fchdir)
+CPResult_t DirectoryHandlers::capio_fchdir(const int fd) {
+    START_LOG(capio_tid(), "call(fd=%d)", fd);
+
+    MEMORY_MODE({
+        if (fd_table->contains(fd)) {
+            set_current_dir(fd_table->path(fd));
+            return 0;
+        }
+    })
+    // FS variant: a CAPIO directory is a real one too
+    const long ret = syscall_no_intercept(SYS_fchdir, fd);
+    if (ret == 0) {
+        DirectoryHandlers::follow_kernel_current_dir();
+    }
+    return ret;
+}
+#endif
+
+CPResult_t DirectoryHandlers::capio_renameat2(const int old_dirfd, const char *old_name,
+                                              const int new_dirfd, const char *new_name,
+                                              const long flags) {
+
+    const std::filesystem::path old_dir_fd_path = get_dir_path(old_dirfd);
+    const std::filesystem::path old_path(old_name);
+    const std::filesystem::path new_dir_fd_path = get_dir_path(new_dirfd);
+    const std::filesystem::path new_path(new_name);
+
+    START_LOG(capio_tid(),
+              "call(old_dir_fd_path=%s, old_path=%s, new_dir_fd_path=%s, newpath=%s, flags=%d)",
+              old_dir_fd_path.c_str(), old_path.c_str(), new_dir_fd_path.c_str(), new_path.c_str(),
+              flags);
+
+    // Resolve paths relative to path of dir_fd ONLY if input path is not absolute
+    const auto old_path_abs =
+        old_path.is_absolute() ? old_path : capio_absolute(old_dir_fd_path / old_path);
+    const auto new_path_abs =
+        new_path.is_absolute() ? new_path : capio_absolute(new_dir_fd_path / new_path);
+
+    const bool old_is_capio = is_capio_path(old_path_abs);
+    const bool new_is_capio = is_capio_path(new_path_abs);
+    if (!old_is_capio && !new_is_capio) {
+        return CAPIO_TO_KERNEL;
+    }
+
+    FS_MODE({
+        // Let the kernel do the rename and its error checks. If it worked, update our descriptors
+        // and tell the server, which moves what it knows about the file to the new name.
+        // RENAME_EXCHANGE swaps two files without giving either a new name, so the server is not
+        // told.
+        const long res =
+            syscall_no_intercept(SYS_renameat2, old_dirfd, old_name, new_dirfd, new_name, flags);
+        if (res < 0 || old_path_abs == new_path_abs || (flags & RENAME_EXCHANGE) != 0) {
+            return res;
+        }
+        if (old_is_capio) {
+            // Descriptors follow the file. A file moved out of CAPIO_DIR is no longer ours
+            new_is_capio ? fd_table->renamePath(old_path_abs, new_path_abs)
+                         : fd_table->removePath(old_path_abs);
+        }
+        rename_request_fs(old_path_abs, old_is_capio, new_path_abs, new_is_capio, capio_tid());
+        return res;
+    })
+
+    MEMORY_MODE({
+        // Only RENAME_NOREPLACE: Linux fails the other flags with EINVAL on the file systems that
+        // lack them
+        if ((flags & ~RENAME_NOREPLACE) != 0) {
+            return -EINVAL;
+        }
+        const off64_t old_access = old_is_capio ? access_request(old_path_abs, capio_tid()) : 0;
+        if (old_access == CAPIO_REPLY_EXCLUDED) { // excluded from CAPIO
+            return CAPIO_TO_KERNEL;
+        }
+        if (old_access != 0) {
+            return -ENOENT;
+        }
+        if (old_path_abs == new_path_abs) { // a rename of a file to itself does nothing
+            return 0;
+        }
+        if (is_prefix(old_path_abs, new_path_abs)) {
+            // Into a directory's own subtree, or under a file, which is not a directory
+            const bool old_is_dir =
+                !old_is_capio || S_ISDIR(stat_request(old_path_abs, capio_tid()).st_mode);
+            return old_is_dir ? -EINVAL : -ENOTDIR;
+        }
+        if ((flags & RENAME_NOREPLACE) != 0 &&
+            (new_is_capio ? access_request(new_path_abs, capio_tid()) == 0
+                          : syscall_no_intercept(SYS_faccessat, AT_FDCWD, new_path_abs.c_str(),
+                                                 F_OK) == 0)) {
+            return -EEXIST;
+        }
+
+        if (old_is_capio) {
+            // The descriptors stay CAPIO's: the memory server keeps the file for them, even when it
+            // leaves CAPIO_DIR
+            fd_table->renamePath(old_path_abs, new_path_abs);
+            // The server answers 1 if it does not have the file
+            const off64_t res =
+                rename_request(capio_tid(), old_path_abs, new_path_abs, new_is_capio);
+            return res == 0 ? 0 : -ENOENT;
+        }
+        std::error_code error; // moved into CAPIO_DIR from outside
+        std::filesystem::copy(old_path_abs, new_path_abs, error);
+        return -error.value();
+    })
+}
+
+#if defined(SYS_getcwd)
+CPResult_t DirectoryHandlers::capio_getcwd(char *buf, const size_t size) {
+    FS_MODE({ return CAPIO_TO_KERNEL; })
+    START_LOG(capio_tid(), "call(buf=0x%08x, size=%ld)", buf, size);
+
+    const std::filesystem::path &cwd = get_current_dir();
+
+    /*
+     * Returning control to the kernel when current directory is
+     * not a CAPIO path helps to solve timing issues with network
+     * file systems such as NFS.
+     */
+    if (!is_capio_path(cwd)) {
+        return CAPIO_TO_KERNEL;
+    }
+
+    const size_t length = cwd.native().length();
+    if ((length + 1) * sizeof(char) > size) {
+        return -ERANGE;
+    }
+    LOG("CWD: %s", cwd.c_str());
+    cwd.native().copy(buf, size);
+    buf[length] = '\0';
+    return static_cast<long>(length) + 1;
+}
+#endif
+
+CPResult_t DirectoryHandlers::capio_getdents(const int fd, struct linux_dirent64 *buffer,
+                                             const off64_t count, const bool is64bit) {
+    START_LOG(capio_tid(), "call(fd=%d, dirp=0x%08x, count=%ld, is64bit=%s)", fd, buffer, count,
+              is64bit ? "true" : "false");
+
+    if (fd_table->contains(fd)) {
+        LOG("fd=%d, is a capio file descriptor", fd);
+        // The FS server lets the kernel list the directory, once it may be listed, unless it
+        // returns the entries itself: for a consumer of an on_n_files directory in no_update mode
+        FS_MODE({
+            if (read_request_cache->isListedByKernel(fd)) {
+                return CAPIO_TO_KERNEL;
+            }
+        })
+
+        const off64_t bytes = capio_cached_read(fd, buffer, count, true, is64bit);
+        FS_MODE({
+            if (bytes == sizeof(linux_dirent64) &&
+                memcmp(buffer, KERNEL_LISTS_MARKER.data(), KERNEL_LISTS_MARKER.size()) == 0) {
+                fd_table->setOffset(fd, fd_table->offset(fd) - bytes);
+                read_request_cache->setListedByKernel(fd);
+                return CAPIO_TO_KERNEL;
+            }
+        })
+
+        DBG(capio_tid(), [](char *buf, off64_t count) {
+            START_LOG(capio_tid(), "call (count=%ld)", count);
+            struct linux_dirent64 *d;
+            LOG("%25s %12s %13s %15s   %s", "INODE", "TYPE", "RECORD_LENGTH", "OFFSET", "NAME");
+            for (off64_t bpos = 0, i = 0; bpos < count && i < 10; i++) {
+                d = (struct linux_dirent64 *) (buf + bpos);
+                LOG("%25lu %12s %13ld %15ld   %s\n", d->d_ino,
+                    (d->d_type == 8)    ? "regular"
+                    : (d->d_type == 4)  ? "directory"
+                    : (d->d_type == 1)  ? "FIFO"
+                    : (d->d_type == 12) ? "socket"
+                    : (d->d_type == 10) ? "symlink"
+                    : (d->d_type == 6)  ? "block dev"
+                    : (d->d_type == 2)  ? "char dev"
+                                        : "???",
+                    d->d_reclen, d->d_off, d->d_name);
+                bpos += d->d_reclen;
+            }
+        }(reinterpret_cast<char *>(buffer), bytes));
+
+        return bytes;
+    } else {
+        LOG("fd=%d, is not a capio file descriptor", fd);
+    }
+    return CAPIO_TO_KERNEL;
+}

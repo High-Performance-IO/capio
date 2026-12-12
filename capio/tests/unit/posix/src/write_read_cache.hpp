@@ -15,7 +15,7 @@
 #include "utils/filesystem.hpp"
 #include "utils/requests.hpp"
 
-#include "handlers/write.hpp"
+#include "handlers/write_handlers.hpp"
 
 /*
  * A process that reads one file and writes another (a pipeline stage) alternates read() and
@@ -70,7 +70,8 @@ TEST_F(WriteReadCacheTest, WriteToAnotherFileKeepsPrefetchedReadData) {
     fd_table->add(OUTPUT_FD, "/capio/p1_0.dat", 0, 0, O_WRONLY, false);
 
     const char data[8] = "payload";
-    EXPECT_EQ(capio_write(OUTPUT_FD, data, sizeof(data), 11), static_cast<off64_t>(sizeof(data)));
+    EXPECT_EQ(WriteHandlers::capio_write(OUTPUT_FD, data, sizeof(data), 11),
+              static_cast<off64_t>(sizeof(data)));
 
     EXPECT_TRUE(ReadCacheHasPrefetchedData())
         << "a write to p1_0.dat dropped the prefetched bytes of p0_0.dat";
@@ -83,7 +84,8 @@ TEST_F(WriteReadCacheTest, WriteToTheCachedFileDropsPrefetchedReadData) {
     fd_table->add(OUTPUT_FD, "/capio/inout_0.dat", 0, 0, O_WRONLY, false);
 
     const char data[8] = "payload";
-    EXPECT_EQ(capio_write(OUTPUT_FD, data, sizeof(data), 12), static_cast<off64_t>(sizeof(data)));
+    EXPECT_EQ(WriteHandlers::capio_write(OUTPUT_FD, data, sizeof(data), 12),
+              static_cast<off64_t>(sizeof(data)));
 
     // The write may change bytes the cache holds: they must not be served afterwards.
     EXPECT_FALSE(ReadCacheHasPrefetchedData());

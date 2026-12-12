@@ -1,15 +1,16 @@
-#ifndef CAPIO_POSIX_HANDLERS_OPENAT_HPP
-#define CAPIO_POSIX_HANDLERS_OPENAT_HPP
+#include "handlers/open_handlers.hpp"
 
-#if defined(SYS_creat) || defined(SYS_open) || defined(SYS_openat)
-
+#include "utils/cache.hpp"
 #include "utils/common.hpp"
+#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/requests.hpp"
 #include "utils/tid.hpp"
 #include "utils/umask.hpp"
 
-inline CPResult_t capio_openat(int dirfd, const std::string_view &pathname, int flags, mode_t mode,
-                               long tid) {
+#if defined(SYS_creat) || defined(SYS_open) || defined(SYS_openat)
+CPResult_t OpenHandlers::capio_openat(int dirfd, const std::string_view &pathname, int flags,
+                                      mode_t mode, long tid) {
     START_LOG(tid, "call(dirfd=%d, pathname=%s, flags=%X)", dirfd, pathname.data(), flags);
 
     if (is_forbidden_path(pathname)) {
@@ -122,30 +123,4 @@ inline CPResult_t capio_openat(int dirfd, const std::string_view &pathname, int 
         return CAPIO_TO_KERNEL;
     }
 }
-
-CPResult_t creat_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    const std::string_view pathname(reinterpret_cast<const char *>(arg0));
-
-    return capio_openat(AT_FDCWD, pathname, O_CREAT | O_WRONLY | O_TRUNC, static_cast<mode_t>(arg1),
-                        capio_tid());
-}
-
-CPResult_t open_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    const std::string_view pathname(reinterpret_cast<const char *>(arg0));
-    int flags = static_cast<int>(arg1);
-    auto mode = static_cast<mode_t>(arg2);
-
-    return capio_openat(AT_FDCWD, pathname, flags, mode, capio_tid());
-}
-
-CPResult_t openat_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    int dirfd = static_cast<int>(arg0);
-    const std::string_view pathname(reinterpret_cast<const char *>(arg1));
-    int flags = static_cast<int>(arg2);
-    auto mode = static_cast<mode_t>(arg3);
-
-    return capio_openat(dirfd, pathname, flags, mode, capio_tid());
-}
-
-#endif // SYS_creat || SYS_open || SYS_openat
-#endif // CAPIO_POSIX_HANDLERS_OPENAT_HPP
+#endif
