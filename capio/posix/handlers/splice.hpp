@@ -13,7 +13,7 @@
 
 #if defined(SYS_splice) || defined(SYS_sendfile)
 
-#include "handlers/read.hpp"
+#include "handlers/capio_read.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
@@ -25,7 +25,7 @@ inline CPResult_t capio_in_kernel_copy(int fd_in, const loff_t *off_in, size_t c
     FS_MODE({
         // It may copy less, but 0 only at the commit
         if (count != 0) {
-            capio_wait_for_data_fs(fd_in, off_in != nullptr ? *off_in : -1, 1, capio_tid());
+            CapioRead::waitForDataFs(fd_in, off_in != nullptr ? *off_in : -1, 1, capio_tid());
         }
         return CAPIO_TO_KERNEL;
     })

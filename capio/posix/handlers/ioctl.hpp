@@ -5,7 +5,7 @@
 
 #include <linux/fs.h>
 
-#include "handlers/read.hpp"
+#include "handlers/capio_read.hpp"
 #include "utils/tid.hpp"
 #include "utils/types.hpp"
 
@@ -26,7 +26,7 @@ CPResult_t ioctl_handler(long arg0, long arg1, long arg2, long arg3, long arg4, 
                 static_cast<int>(reinterpret_cast<const struct file_clone_range *>(arg2)->src_fd);
         }
         if (source >= 0) {
-            capio_wait_for_data_fs(source, 0, CAPIO_UNTIL_COMMIT_FS, capio_tid());
+            CapioRead::waitForDataFs(source, 0, CAPIO_UNTIL_COMMIT_FS, capio_tid());
         }
         return CAPIO_TO_KERNEL;
     })

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 namespace {
@@ -120,4 +121,16 @@ TEST(SystemCallTest, TestLargeReadAfterASmallOneStaysInItsBuffer) {
 
     EXPECT_EQ(close(fd), 0);
     EXPECT_EQ(unlink(PATHNAME), 0);
+}
+
+TEST(SystemCallTest, TestReadvOfADescriptorThatIsNotCapios) {
+    int pipe_fd[2];
+    ASSERT_EQ(pipe(pipe_fd), 0);
+    ASSERT_EQ(write(pipe_fd[1], "abcd", 4), 4);
+    char first[2], second[2];
+    const struct iovec iov[2] = {{first, sizeof(first)}, {second, sizeof(second)}};
+    EXPECT_EQ(readv(pipe_fd[0], iov, 2), 4);
+    EXPECT_EQ(std::string(first, 2) + std::string(second, 2), "abcd");
+    EXPECT_EQ(close(pipe_fd[0]), 0);
+    EXPECT_EQ(close(pipe_fd[1]), 0);
 }

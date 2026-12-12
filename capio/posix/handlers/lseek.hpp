@@ -3,7 +3,7 @@
 
 #if defined(SYS_lseek)
 
-#include "handlers/read.hpp"
+#include "handlers/capio_read.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/tid.hpp"
@@ -95,9 +95,9 @@ inline CPResult_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
         // waits for them first. The other whence values only move the offset of a real descriptor.
         const bool looks_for_data = whence == SEEK_DATA || whence == SEEK_HOLE;
         if (whence == SEEK_END) {
-            capio_wait_for_data_fs(fd, 0, CAPIO_UNTIL_COMMIT_FS, tid);
+            CapioRead::waitForDataFs(fd, 0, CAPIO_UNTIL_COMMIT_FS, tid);
         } else if (looks_for_data && offset >= 0) {
-            capio_wait_for_data_fs(fd, offset, 1, tid);
+            CapioRead::waitForDataFs(fd, offset, 1, tid);
         }
         if (!looks_for_data) {
             return CAPIO_TO_KERNEL;
@@ -105,7 +105,7 @@ inline CPResult_t capio_lseek(int fd, off64_t offset, int whence, long tid) {
         long res = syscall_no_intercept(SYS_lseek, fd, offset, whence);
         if (res == -ENXIO) {
             // Only a hole so far. Whether data follows is known at the commit.
-            capio_wait_for_data_fs(fd, 0, CAPIO_UNTIL_COMMIT_FS, tid);
+            CapioRead::waitForDataFs(fd, 0, CAPIO_UNTIL_COMMIT_FS, tid);
             res = syscall_no_intercept(SYS_lseek, fd, offset, whence);
         }
         return res;
