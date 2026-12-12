@@ -15,12 +15,6 @@
 #include "utils/types.hpp"
 
 /**
- * The file status flags F_SETFL may change. The access mode and the creation flags stay as open()
- * set them, as in the kernel.
- */
-constexpr int CAPIO_FCNTL_SETFL_MASK = O_APPEND | O_ASYNC | O_DIRECT | O_NOATIME | O_NONBLOCK;
-
-/**
  * What CAPIO does for the system calls that act on a descriptor itself: close, close_range, the
  * dup family and fcntl. Each member returns CAPIO_TO_KERNEL for a descriptor that is not a CAPIO
  * one, so that the kernel runs the call; otherwise it returns what the call returns, or the
@@ -127,6 +121,13 @@ class DescriptorHandlers {
      * descriptor
      */
     static CPResult_t capio_fcntl(const int fd, const int cmd, const long arg);
+
+  private:
+    /**
+     * The file status flags F_SETFL may change. The access mode and the creation flags stay as
+     * open() set them, as in the kernel.
+     */
+    static constexpr int SETFL_MASK = O_APPEND | O_ASYNC | O_DIRECT | O_NOATIME | O_NONBLOCK;
 };
 
 #endif // CAPIO_POSIX_HANDLERS_DESCRIPTOR_HANDLERS_HPP

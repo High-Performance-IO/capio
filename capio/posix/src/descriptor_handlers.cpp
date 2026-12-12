@@ -233,8 +233,8 @@ CPResult_t DescriptorHandlers::capio_fcntl(const int fd, const int cmd, const lo
         return fd_table->flags(fd);
 
     case F_SETFL:
-        fd_table->setFlags(fd, (fd_table->flags(fd) & ~CAPIO_FCNTL_SETFL_MASK) |
-                                   (static_cast<int>(arg) & CAPIO_FCNTL_SETFL_MASK));
+        fd_table->setFlags(fd, (fd_table->flags(fd) & ~SETFL_MASK) |
+                                   (static_cast<int>(arg) & SETFL_MASK));
         return 0;
 
     case F_GETLK:
