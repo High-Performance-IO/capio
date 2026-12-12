@@ -60,18 +60,26 @@ CPResult_t dup_handler(long arg0, long arg1, long arg2, long arg3, long arg4, lo
 
     if (fd_table->contains(fd)) {
         int res;
-        MEMORY_MODE({
-            res = open("/dev/null", O_WRONLY);
-            if (res == -1) {
-                return -errno;
-            }
-        })
-        FS_MODE({
+        // A ring is a descriptor of the kernel in both variants: the copy is a real one
+        if (fd_table->object(fd) != nullptr) {
             res = static_cast<int>(syscall_no_intercept(SYS_dup, fd));
             if (res < 0) {
                 return res;
             }
-        })
+        } else {
+            MEMORY_MODE({
+                res = open("/dev/null", O_WRONLY);
+                if (res == -1) {
+                    return -errno;
+                }
+            })
+            FS_MODE({
+                res = static_cast<int>(syscall_no_intercept(SYS_dup, fd));
+                if (res < 0) {
+                    return res;
+                }
+            })
+        }
         fd_table->dup(fd, res, false);
         dup_request(fd, res, capio_tid());
 
