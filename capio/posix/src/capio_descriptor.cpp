@@ -1,4 +1,4 @@
-#include "handlers/descriptor_handlers.hpp"
+#include "handlers/capio_descriptor.hpp"
 
 #include "utils/cache.hpp"
 #include "utils/common.hpp"
@@ -14,8 +14,8 @@
 #include <string>
 #include <unordered_map>
 
-CPResult_t DescriptorHandlers::capio_dup_onto(const long tid, const int fd, const int fd2,
-                                              const int flags, const bool is_dup3) {
+CPResult_t CapioDescriptor::dupOnto(const long tid, const int fd, const int fd2, const int flags,
+                                    const bool is_dup3) {
     START_LOG(tid, "call(fd=%d, fd2=%d, flags=%X)", fd, fd2, flags);
     const bool fd_is_capio  = fd_table->contains(fd);
     const bool fd2_is_capio = fd_table->contains(fd2);
@@ -54,12 +54,12 @@ CPResult_t DescriptorHandlers::capio_dup_onto(const long tid, const int fd, cons
     return res;
 }
 
-std::unordered_map<std::string, uint64_t> &DescriptorHandlers::capio_rw_hints() {
+std::unordered_map<std::string, uint64_t> &CapioDescriptor::rwHints() {
     static std::unordered_map<std::string, uint64_t> hints;
     return hints;
 }
 
-long DescriptorHandlers::capio_fcntl_dupfd(long tid, int fd, int min_fd, bool is_cloexec) {
+long CapioDescriptor::fcntlDupFd(long tid, int fd, int min_fd, bool is_cloexec) {
     START_LOG(tid, "call(fd=%d, min_fd=%d, is_cloexec=%d)", fd, min_fd, is_cloexec);
     const long res =
         syscall_no_intercept(SYS_fcntl, fd, is_cloexec ? F_DUPFD_CLOEXEC : F_DUPFD, min_fd);
@@ -71,7 +71,7 @@ long DescriptorHandlers::capio_fcntl_dupfd(long tid, int fd, int min_fd, bool is
     return res;
 }
 
-long DescriptorHandlers::capio_fcntl_lock(int fd, int cmd, struct flock *lock) {
+long CapioDescriptor::fcntlLock(int fd, int cmd, struct flock *lock) {
     if (lock == nullptr) {
         return -EFAULT;
     }
@@ -109,7 +109,7 @@ long DescriptorHandlers::capio_fcntl_lock(int fd, int cmd, struct flock *lock) {
     return 0;
 }
 
-CPResult_t DescriptorHandlers::capio_dup(const int fd) {
+CPResult_t CapioDescriptor::dup(const int fd) {
 
     START_LOG(capio_tid(), "call(fd=%d)", fd);
 
@@ -135,7 +135,7 @@ CPResult_t DescriptorHandlers::capio_dup(const int fd) {
     return CAPIO_TO_KERNEL;
 }
 
-CPResult_t DescriptorHandlers::capio_fcntl(const int fd, const int cmd, const long arg) {
+CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
 
     START_LOG(capio_tid(), "call(fd=%d, cmd=%d, arg=%ld)", fd, cmd, arg);
 
@@ -146,8 +146,8 @@ CPResult_t DescriptorHandlers::capio_fcntl(const int fd, const int cmd, const lo
     FS_MODE({
         // A real descriptor: the kernel runs it, and CAPIO tracks the copies and close-on-exec
         if (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC) {
-            return DescriptorHandlers::capio_fcntl_dupfd(capio_tid(), fd, static_cast<int>(arg),
-                                                         cmd == F_DUPFD_CLOEXEC);
+            return CapioDescriptor::fcntlDupFd(capio_tid(), fd, static_cast<int>(arg),
+                                               cmd == F_DUPFD_CLOEXEC);
         }
         if (cmd == F_SETFD) {
             const long res = syscall_no_intercept(SYS_fcntl, fd, cmd, arg);
@@ -161,10 +161,10 @@ CPResult_t DescriptorHandlers::capio_fcntl(const int fd, const int cmd, const lo
 
     switch (cmd) {
     case F_DUPFD:
-        return DescriptorHandlers::capio_fcntl_dupfd(capio_tid(), fd, static_cast<int>(arg), false);
+        return CapioDescriptor::fcntlDupFd(capio_tid(), fd, static_cast<int>(arg), false);
 
     case F_DUPFD_CLOEXEC:
-        return DescriptorHandlers::capio_fcntl_dupfd(capio_tid(), fd, static_cast<int>(arg), true);
+        return CapioDescriptor::fcntlDupFd(capio_tid(), fd, static_cast<int>(arg), true);
 
     case F_GETFD:
         return fd_table->cloexec(fd) ? FD_CLOEXEC : 0;
@@ -182,8 +182,8 @@ CPResult_t DescriptorHandlers::capio_fcntl(const int fd, const int cmd, const lo
         return fd_table->flags(fd);
 
     case F_SETFL:
-        fd_table->setFlags(fd, (fd_table->flags(fd) & ~SETFL_MASK) |
-                                   (static_cast<int>(arg) & SETFL_MASK));
+        fd_table->setFlags(fd, (fd_table->flags(fd) & ~setflMask) |
+                                   (static_cast<int>(arg) & setflMask));
         return 0;
 
     case F_GETLK:
@@ -194,7 +194,7 @@ CPResult_t DescriptorHandlers::capio_fcntl(const int fd, const int cmd, const lo
     case F_OFD_SETLK:
     case F_OFD_SETLKW:
 #endif
-        return DescriptorHandlers::capio_fcntl_lock(fd, cmd, reinterpret_cast<struct flock *>(arg));
+        return CapioDescriptor::fcntlLock(fd, cmd, reinterpret_cast<struct flock *>(arg));
 
     // Signal-driven I/O: the owner and the signal are kept on the descriptor of /dev/null, which
     // stores them as for any file. No signal is ever sent for a CAPIO file.
@@ -260,13 +260,12 @@ CPResult_t DescriptorHandlers::capio_fcntl(const int fd, const int cmd, const lo
         }
         const std::string &path = fd_table->path(fd);
         if (cmd == F_GET_RW_HINT) {
-            const auto it = DescriptorHandlers::capio_rw_hints().find(path);
-            *hint = it == DescriptorHandlers::capio_rw_hints().end() ? RWH_WRITE_LIFE_NOT_SET
-                                                                     : it->second;
+            const auto it = CapioDescriptor::rwHints().find(path);
+            *hint = it == CapioDescriptor::rwHints().end() ? RWH_WRITE_LIFE_NOT_SET : it->second;
         } else if (*hint > RWH_WRITE_LIFE_EXTREME) {
             return -EINVAL;
         } else {
-            DescriptorHandlers::capio_rw_hints()[path] = *hint;
+            CapioDescriptor::rwHints()[path] = *hint;
         }
         return 0;
     }

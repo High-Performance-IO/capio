@@ -3,13 +3,13 @@
 
 #if defined(SYS_close_range)
 
-#include "handlers/close_handlers.hpp"
+#include "handlers/capio_close.hpp"
 #include "utils/tid.hpp"
 
 inline CPResult_t close_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
                                       long arg5) {
-    return CloseHandlers::capio_close_range(
-        static_cast<unsigned>(arg0), static_cast<unsigned>(arg1), static_cast<unsigned>(arg2));
+    return CapioClose::closeRange(static_cast<unsigned>(arg0), static_cast<unsigned>(arg1),
+                                  static_cast<unsigned>(arg2));
 }
 
 #endif // SYS_close_range

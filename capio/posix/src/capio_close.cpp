@@ -1,4 +1,4 @@
-#include "handlers/close_handlers.hpp"
+#include "handlers/capio_close.hpp"
 
 #include <unordered_map>
 #include <vector>
@@ -11,7 +11,7 @@
 #include "utils/requests.hpp"
 #include "utils/tid.hpp"
 
-CPResult_t CloseHandlers::capio_close(const int fd) {
+CPResult_t CapioClose::close(const int fd) {
     START_LOG(capio_tid(), "call(fd=%ld)", fd);
 
     if (!fd_table->contains(fd)) {
@@ -30,8 +30,7 @@ CPResult_t CloseHandlers::capio_close(const int fd) {
     });
 }
 
-CPResult_t CloseHandlers::capio_close_range(const unsigned first, const unsigned last,
-                                            const unsigned flags) {
+CPResult_t CapioClose::closeRange(const unsigned first, const unsigned last, const unsigned flags) {
     START_LOG(capio_tid(), "call(first=%u, last=%u, flags=%u)", first, last, flags);
 
     std::vector<int> affected;

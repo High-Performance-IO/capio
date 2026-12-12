@@ -1,5 +1,5 @@
-#ifndef CAPIO_POSIX_HANDLERS_DESCRIPTOR_HANDLERS_HPP
-#define CAPIO_POSIX_HANDLERS_DESCRIPTOR_HANDLERS_HPP
+#ifndef CAPIO_POSIX_HANDLERS_CAPIO_DESCRIPTOR_HPP
+#define CAPIO_POSIX_HANDLERS_CAPIO_DESCRIPTOR_HPP
 
 #include <cstdint>
 #include <string>
@@ -16,13 +16,13 @@
 
 /**
  * What CAPIO does for the system calls that duplicate or control a descriptor: the dup family and
- * fcntl. Closing is in CloseHandlers. Each member returns CAPIO_TO_KERNEL for a descriptor that is
+ * fcntl. Closing is in CapioClose. Each member returns CAPIO_TO_KERNEL for a descriptor that is
  * not a CAPIO one, so that the kernel runs the call; otherwise it returns what the call returns, or
  * the negated errno.
  *
  * The members do not read the arguments of a system call: an entry point extracts and casts them.
  */
-class DescriptorHandlers {
+class CapioDescriptor {
   public:
     /**
      * dup2 and dup3: make @p fd2 a copy of @p fd. If @p fd2 is open, the kernel closes it first,
@@ -38,8 +38,8 @@ class DescriptorHandlers {
      * @return @p fd2 if it worked, a negated errno if not, CAPIO_TO_KERNEL if neither descriptor is
      * a CAPIO one, or if the two are the same
      */
-    static CPResult_t capio_dup_onto(const long tid, const int fd, const int fd2, const int flags,
-                                     const bool is_dup3);
+    static CPResult_t dupOnto(const long tid, const int fd, const int fd2, const int flags,
+                              const bool is_dup3);
 
     /**
      * Read/write hints set with F_SET_RW_HINT. The kernel keeps them on the inode, so they are kept
@@ -47,7 +47,7 @@ class DescriptorHandlers {
      *
      * @return the hints of this process, by path
      */
-    static std::unordered_map<std::string, uint64_t> &capio_rw_hints();
+    static std::unordered_map<std::string, uint64_t> &rwHints();
 
     /**
      * Duplicate a CAPIO descriptor onto the lowest free descriptor not below @p min_fd. A CAPIO
@@ -60,7 +60,7 @@ class DescriptorHandlers {
      * @param is_cloexec whether the copy is close-on-exec (F_DUPFD_CLOEXEC)
      * @return the number of the copy, or a negated errno
      */
-    static long capio_fcntl_dupfd(long tid, int fd, int min_fd, bool is_cloexec);
+    static long fcntlDupFd(long tid, int fd, int min_fd, bool is_cloexec);
 
     /**
      * Advisory locks. CAPIO files have no kernel inode the processes share, so locks are not
@@ -73,7 +73,7 @@ class DescriptorHandlers {
      * @return 0, or a negated errno: EFAULT for no lock, EINVAL for a type or a pid the command
      * does not take, EBADF for a lock the access mode of the descriptor does not allow
      */
-    static long capio_fcntl_lock(int fd, int cmd, struct flock *lock);
+    static long fcntlLock(int fd, int cmd, struct flock *lock);
 
     /**
      * dup of a CAPIO descriptor: the copy is a descriptor of /dev/null in the memory variant, and
@@ -83,7 +83,7 @@ class DescriptorHandlers {
      * @return the number of the copy, a negated errno, or CAPIO_TO_KERNEL if @p fd is not a CAPIO
      * descriptor
      */
-    static CPResult_t capio_dup(const int fd);
+    static CPResult_t dup(const int fd);
 
     /**
      * fcntl on a CAPIO descriptor. The duplicating commands and F_SETFD go to the kernel too,
@@ -97,14 +97,14 @@ class DescriptorHandlers {
      * @return what the command returns, a negated errno, or CAPIO_TO_KERNEL if @p fd is not a CAPIO
      * descriptor
      */
-    static CPResult_t capio_fcntl(const int fd, const int cmd, const long arg);
+    static CPResult_t fcntl(const int fd, const int cmd, const long arg);
 
   private:
     /**
      * The file status flags F_SETFL may change. The access mode and the creation flags stay as
      * open() set them, as in the kernel.
      */
-    static constexpr int SETFL_MASK = O_APPEND | O_ASYNC | O_DIRECT | O_NOATIME | O_NONBLOCK;
+    static constexpr int setflMask = O_APPEND | O_ASYNC | O_DIRECT | O_NOATIME | O_NONBLOCK;
 };
 
-#endif // CAPIO_POSIX_HANDLERS_DESCRIPTOR_HANDLERS_HPP
+#endif // CAPIO_POSIX_HANDLERS_CAPIO_DESCRIPTOR_HPP

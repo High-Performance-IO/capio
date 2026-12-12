@@ -1,5 +1,5 @@
-#ifndef CAPIO_POSIX_HANDLERS_CLOSE_HANDLERS_HPP
-#define CAPIO_POSIX_HANDLERS_CLOSE_HANDLERS_HPP
+#ifndef CAPIO_POSIX_HANDLERS_CAPIO_CLOSE_HPP
+#define CAPIO_POSIX_HANDLERS_CAPIO_CLOSE_HPP
 
 #include <sys/syscall.h>
 
@@ -12,7 +12,7 @@
  *
  * The members do not read the arguments of a system call: an entry point extracts and casts them.
  */
-class CloseHandlers {
+class CapioClose {
   public:
     /**
      * close of a CAPIO descriptor. The kernel closes it, then the server is told, so that the
@@ -22,7 +22,7 @@ class CloseHandlers {
      * @param fd the descriptor
      * @return the result of the close, or CAPIO_TO_KERNEL if @p fd is not a CAPIO descriptor
      */
-    static CPResult_t capio_close(const int fd);
+    static CPResult_t close(const int fd);
 
     /**
      * close_range on CAPIO descriptors. Only the FS variant handles them: it flushes them to get
@@ -34,8 +34,7 @@ class CloseHandlers {
      * @param flags CLOSE_RANGE_CLOEXEC marks the descriptors close-on-exec instead of closing them
      * @return the result of the call, or CAPIO_TO_KERNEL if the range holds no CAPIO descriptor
      */
-    static CPResult_t capio_close_range(const unsigned first, const unsigned last,
-                                        const unsigned flags);
+    static CPResult_t closeRange(const unsigned first, const unsigned last, const unsigned flags);
 };
 
-#endif // CAPIO_POSIX_HANDLERS_CLOSE_HANDLERS_HPP
+#endif // CAPIO_POSIX_HANDLERS_CAPIO_CLOSE_HPP
