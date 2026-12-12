@@ -35,15 +35,14 @@ CPResult_t CapioRead::pread(const int fd, [[maybe_unused]] const off64_t count,
         if (fd_table->contains(fd)) {
             throw CapioUnimplementedException("pread");
         }
-        return CAPIO_TO_KERNEL;
     })
     FS_MODE({
         // A negative offset is EINVAL, from the kernel
         if (offset >= 0) {
             waitForDataFs(fd, offset, count, tid);
         }
-        return CAPIO_TO_KERNEL;
     })
+    return CAPIO_TO_KERNEL;
 }
 
 CPResult_t CapioRead::preadv(const int fd, [[maybe_unused]] const struct iovec *iov,
@@ -55,14 +54,13 @@ CPResult_t CapioRead::preadv(const int fd, [[maybe_unused]] const struct iovec *
         if (fd_table->contains(fd)) {
             throw CapioUnimplementedException("preadv");
         }
-        return CAPIO_TO_KERNEL;
     })
     FS_MODE({
         if (offset >= -1) {
             waitForDataFs(fd, offset, iovLength(iov, iovcnt), tid);
         }
-        return CAPIO_TO_KERNEL;
     })
+    return CAPIO_TO_KERNEL;
 }
 
 CPResult_t CapioRead::readMemory(int fd, void *buffer, off64_t count, long tid) {
