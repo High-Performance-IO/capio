@@ -3,7 +3,6 @@
 
 #if defined(SYS_close_range)
 
-#include <algorithm>
 #include <unordered_map>
 #include <vector>
 
@@ -14,9 +13,9 @@
 #include "utils/tid.hpp"
 
 CPResult_t close_range_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    const auto first                  = static_cast<unsigned>(arg0);
-    const auto last                   = static_cast<unsigned>(arg1);
-    [[maybe_unused]] const auto flags = static_cast<unsigned>(arg2); // FS variant, and the log
+    const auto first = static_cast<unsigned>(arg0);
+    const auto last  = static_cast<unsigned>(arg1);
+    const auto flags = static_cast<unsigned>(arg2);
     START_LOG(capio_tid(), "call(first=%u, last=%u, flags=%u)", first, last, flags);
 
     std::vector<int> affected;
@@ -28,28 +27,25 @@ CPResult_t close_range_handler(long arg0, long arg1, long arg2, long arg3, long 
     if (affected.empty()) { // e.g. before an exec, on descriptors of the program: not CAPIO files
         return CAPIO_TO_KERNEL;
     }
-    MEMORY_MODE({
-        // The rings close with the range, as files of the table
-        if (std::any_of(affected.begin(), affected.end(),
-                        [](const int fd) { return fd_table->object(fd) == nullptr; })) {
-            throw CapioUnimplementedException("close_range");
-        }
-        return fd_table->closeRange(first, last, flags);
-    })
-    FS_MODE({
-        // The kernel drops the errors of these closes: flushed first to get them
-        const bool only_cloexec = (flags & CLOSE_RANGE_CLOEXEC) != 0;
-        std::unordered_map<int, long> errors;
-        if (!only_cloexec) {
+    // The kernel drops the errors of these closes: the FS variant flushes first to get them, the
+    // memory variant sends the caches to the server, as close does
+    const bool only_cloexec = (flags & CLOSE_RANGE_CLOEXEC) != 0;
+    std::unordered_map<int, long> errors;
+    if (!only_cloexec) {
+        MEMORY_MODE({
+            write_cache->flush();
+            read_cache->flush();
+        })
+        FS_MODE({
             for (const int fd : affected) {
                 errors.emplace(fd, flush_capio_fd(fd));
             }
-        }
-        return fd_table->closeRange(first, last, flags, [&errors](const int fd) {
-            const auto error = errors.find(fd);
-            close_request(fd, capio_tid(), error == errors.end() ? 0 : error->second);
-        });
-    })
+        })
+    }
+    return fd_table->closeRange(first, last, flags, [&errors](const int fd) {
+        const auto error = errors.find(fd);
+        close_request(fd, capio_tid(), error == errors.end() ? 0 : error->second);
+    });
 }
 
 #endif // SYS_close_range

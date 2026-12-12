@@ -81,22 +81,17 @@ TEST(DescriptorsTest, CloseRangeWithoutCapioDescriptorsGoesToTheKernel) {
 TEST(DescriptorsTest, CloseRangeOfCapioDescriptors) {
     constexpr const char *PATHNAME = "descriptors_close_range.txt";
     write_file(PATHNAME, "data");
-    if (memory_variant()) {
-        // Not implemented: the hook ends the process, so in a child
-        EXPECT_EQ(run_in_child([PATHNAME] {
-                      const int fd = open(PATHNAME, O_RDONLY);
-                      return fd < 0 ? 2 : static_cast<int>(syscall(SYS_close_range, fd, fd, 0));
-                  }),
-                  EXIT_FAILURE);
-        EXPECT_EQ(unlink(PATHNAME), 0);
-        return;
-    }
-
     const int cloexec = open(PATHNAME, O_RDONLY);
     ASSERT_NE(cloexec, -1);
     EXPECT_EQ(syscall(SYS_close_range, cloexec, cloexec, CLOSE_RANGE_CLOEXEC), 0);
     EXPECT_EQ(fcntl(cloexec, F_GETFD), FD_CLOEXEC); // still open
     EXPECT_EQ(close(cloexec), 0);
+
+    const int read_only = open(PATHNAME, O_RDONLY);
+    ASSERT_NE(read_only, -1);
+    EXPECT_EQ(syscall(SYS_close_range, read_only, read_only, 0), 0);
+    EXPECT_EQ(fcntl(read_only, F_GETFD), -1);
+    EXPECT_EQ(errno, EBADF);
 
     const int written = open(PATHNAME, O_WRONLY | O_APPEND);
     ASSERT_NE(written, -1);
