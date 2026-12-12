@@ -137,3 +137,33 @@ TEST(SystemCallTest, TestChmodAndChownRelativeToADirectory) {
     EXPECT_EQ(unlink("paths_mode/file"), 0);
     EXPECT_EQ(rmdir("paths_mode"), 0);
 }
+
+TEST(SystemCallTest, TestLseekWithANegativeOffsetOrAnUnknownWhenceFails) {
+    const int fd = open("lseek_errors", O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR);
+    ASSERT_GE(fd, 0);
+    EXPECT_EQ(lseek(fd, -1, SEEK_SET), -1);
+    EXPECT_EQ(errno, EINVAL);
+    EXPECT_EQ(lseek(fd, 0, 99), -1);
+    EXPECT_EQ(errno, EINVAL);
+    EXPECT_EQ(close(fd), 0);
+    EXPECT_EQ(unlink("lseek_errors"), 0);
+}
+
+TEST(SystemCallTest, TestLseekOnADirectory) {
+    ASSERT_EQ(mkdir("lseek_directory", S_IRWXU), 0);
+    const int fd = open("lseek_directory", O_RDONLY | O_DIRECTORY);
+    ASSERT_GE(fd, 0);
+    // rewinddir and seekdir only move the offset, which telldir reads back
+    EXPECT_EQ(lseek(fd, 2, SEEK_SET), 2);
+    EXPECT_EQ(lseek(fd, 0, SEEK_CUR), 2);
+    EXPECT_EQ(lseek(fd, -3, SEEK_CUR), -1);
+    EXPECT_EQ(errno, EINVAL);
+    if (!memory_variant()) {
+        // the end of a directory has no offset
+        EXPECT_EQ(lseek(fd, 0, SEEK_END), -1);
+        EXPECT_EQ(errno, EINVAL);
+    }
+    EXPECT_EQ(lseek(fd, 0, SEEK_SET), 0);
+    EXPECT_EQ(close(fd), 0);
+    EXPECT_EQ(rmdir("lseek_directory"), 0);
+}
