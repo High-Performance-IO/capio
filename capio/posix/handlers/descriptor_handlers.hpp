@@ -15,10 +15,10 @@
 #include "utils/types.hpp"
 
 /**
- * What CAPIO does for the system calls that act on a descriptor itself: close, close_range, the
- * dup family and fcntl. Each member returns CAPIO_TO_KERNEL for a descriptor that is not a CAPIO
- * one, so that the kernel runs the call; otherwise it returns what the call returns, or the
- * negated errno.
+ * What CAPIO does for the system calls that duplicate or control a descriptor: the dup family and
+ * fcntl. Closing is in CloseHandlers. Each member returns CAPIO_TO_KERNEL for a descriptor that is
+ * not a CAPIO one, so that the kernel runs the call; otherwise it returns what the call returns, or
+ * the negated errno.
  *
  * The members do not read the arguments of a system call: an entry point extracts and casts them.
  */
@@ -74,29 +74,6 @@ class DescriptorHandlers {
      * does not take, EBADF for a lock the access mode of the descriptor does not allow
      */
     static long capio_fcntl_lock(int fd, int cmd, struct flock *lock);
-
-    /**
-     * close of a CAPIO descriptor. The kernel closes it, then the server is told, so that the
-     * number may be reused by another thread only after that. The write cache is flushed first, and
-     * the read cache drops the lines of the descriptor.
-     *
-     * @param fd the descriptor
-     * @return the result of the close, or CAPIO_TO_KERNEL if @p fd is not a CAPIO descriptor
-     */
-    static CPResult_t capio_close(const int fd);
-
-    /**
-     * close_range on CAPIO descriptors. Only the FS variant handles them: it flushes them to get
-     * the errors the kernel drops, closes them, and tells the server. The memory variant throws
-     * CapioUnimplementedException if the range holds a CAPIO descriptor.
-     *
-     * @param first the first descriptor of the range
-     * @param last the last descriptor of the range
-     * @param flags CLOSE_RANGE_CLOEXEC marks the descriptors close-on-exec instead of closing them
-     * @return the result of the call, or CAPIO_TO_KERNEL if the range holds no CAPIO descriptor
-     */
-    static CPResult_t capio_close_range(const unsigned first, const unsigned last,
-                                        const unsigned flags);
 
     /**
      * dup of a CAPIO descriptor: the copy is a descriptor of /dev/null in the memory variant, and
