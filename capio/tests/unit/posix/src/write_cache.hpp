@@ -5,6 +5,7 @@
 
 #include <climits>
 #include <fcntl.h>
+#include <memory>
 #include <semaphore.h>
 #include <stdexcept>
 #include <string>
@@ -26,6 +27,9 @@ class WriteCacheTest : public testing::Test {
 
     long tid                  = 0;
     sem_t *requests_available = nullptr;
+    // The server's end of the data queue. One for the whole test: destroying it removes the queue,
+    // with the data not read yet.
+    std::unique_ptr<SPSCQueue> server;
 
     static void SetUpTestSuite() { init_filesystem(); }
     static void TearDownTestSuite() { destroy_filesystem(); }
@@ -35,6 +39,9 @@ class WriteCacheTest : public testing::Test {
         tid                  = next_tid++;
         client_requests      = new ClientRequests(tid);
         initialize_data_queues(tid);
+        server = std::make_unique<SPSCQueue>(SHM_SPSC_PREFIX_WRITE + std::to_string(tid),
+                                             get_cache_lines(), get_cache_line_size(),
+                                             get_capio_workflow_name());
         const std::string channel = get_capio_workflow_name() + SHM_SEM_ELEMS + SHM_COMM_CHAN_NAME;
         requests_available        = sem_open(channel.c_str(), 0);
         ASSERT_NE(requests_available, SEM_FAILED);
@@ -44,6 +51,7 @@ class WriteCacheTest : public testing::Test {
     void TearDown() override {
         fd_table->remove(FD);
         sem_close(requests_available);
+        server.reset();
         TestCache::close();
         TestClientRequests::close();
     }
@@ -63,10 +71,8 @@ class WriteCacheTest : public testing::Test {
         sprintf(wanted, "%04d %ld %d %ld", CAPIO_REQUEST_WRITE, tid, FD, count);
         EXPECT_STREQ(request, wanted);
 
-        SPSCQueue server(SHM_SPSC_PREFIX_WRITE + std::to_string(tid), get_cache_lines(),
-                         get_cache_line_size(), get_capio_workflow_name());
         std::vector<char> received(expected.size());
-        server.read(received.data(), count);
+        server->read(received.data(), count);
         EXPECT_EQ(received, expected);
     }
 };
