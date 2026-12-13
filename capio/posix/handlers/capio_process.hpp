@@ -17,6 +17,15 @@
  */
 class CapioProcess {
     /**
+     * What exit and exit_group share: flush the caches and tell the server.
+     *
+     * @param tid the thread that exits
+     * @param whole_process exit_group, or exit of what may be the last thread
+     */
+    static void exitThread(const long tid, const bool whole_process);
+
+  protected:
+    /**
      * FS variant: at the exit of the process the kernel closes every descriptor, after CAPIO can
      * tell the server. Each CAPIO descriptor is flushed first, so that its data is on the file
      * system before the server commits the file, then its close is announced.
@@ -29,14 +38,6 @@ class CapioProcess {
      * @return whether the calling thread is the last one of the process
      */
     static bool isLastThreadFs();
-
-    /**
-     * What exit and exit_group share: flush the caches and tell the server.
-     *
-     * @param tid the thread that exits
-     * @param whole_process exit_group, or exit of what may be the last thread
-     */
-    static void exitThread(const long tid, const bool whole_process);
 
   public:
     /**
