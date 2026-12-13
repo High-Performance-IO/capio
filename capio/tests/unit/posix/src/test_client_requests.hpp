@@ -1,7 +1,7 @@
 #ifndef CAPIO_TEST_UNIT_POSIX_TEST_CLIENT_REQUESTS_HPP
 #define CAPIO_TEST_UNIT_POSIX_TEST_CLIENT_REQUESTS_HPP
 
-#include "handlers/client_requests.hpp"
+#include "utils/client_requests.hpp"
 
 /**
  * There is no server in the unit tests: they reach the queues of the requests of the calling

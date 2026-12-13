@@ -11,19 +11,19 @@
 #include "utils/cache.hpp"
 #undef private
 
+#include "test_cache.hpp"
 #include "test_client_requests.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
 
-#include "handlers/close.hpp"
+#include "syscall/capio_syscall_adapter.hpp"
 
 class ReadCacheCloseTest : public testing::Test {
   protected:
     static void SetUpTestSuite() { init_filesystem(); }
 
     static void TearDownTestSuite() {
-        delete read_cache;
-        delete write_cache;
+        TestCache::close();
         TestClientRequests::close();
         destroy_filesystem();
     }
@@ -36,9 +36,9 @@ class ReadCacheCloseTest : public testing::Test {
         client_requests  = new ClientRequests(tid);
         initialize_data_queues(tid);
         fd_table->add(fd, "/capio/file_0.dat", 0, 0, O_RDONLY, false);
-        read_cache->_lines[0]   = {fd, nullptr, 200, 100, 0};
+        TestCache::reads()._lines[0] = {fd, nullptr, 200, 100, 0};
         // The pending flush() sends a seek request; supply the reply it awaits.
-        constexpr off64_t reply = 0;
+        constexpr off64_t reply      = 0;
         TestClientRequests::responses().write(&reply);
         return fd;
     }
@@ -58,12 +58,12 @@ class ReadCacheCloseTest : public testing::Test {
 TEST_F(ReadCacheCloseTest, CloseFlushesPendingReadDataBeforeDeletingFd) {
     const int fd = PreparePendingReadCache(/*tid*/ 1);
 
-    EXPECT_NO_THROW(close_handler(fd, 0, 0, 0, 0, 0));
+    EXPECT_NO_THROW(CapioSyscallAdapter::close(fd, 0, 0, 0, 0, 0));
     EXPECT_FALSE(fd_table->contains(fd));
-    EXPECT_FALSE(ReadCacheHasPendingData(*read_cache));
+    EXPECT_FALSE(ReadCacheHasPendingData(TestCache::reads()));
 
     // A later teardown flush is then a no-op on the closed fd.
-    EXPECT_NO_THROW(read_cache->flush());
+    EXPECT_NO_THROW(cache->flushReads());
 }
 
 #endif // CAPIO_TEST_UNIT_POSIX_BROADCAST_FLUSH_HPP

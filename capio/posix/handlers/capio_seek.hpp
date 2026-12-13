@@ -11,7 +11,7 @@
  * In the memory variant CAPIO keeps the offset and answers from what the server knows of the file.
  * In the FS variant the kernel moves the offset, once the data the call looks for can be there.
  *
- * The members do not read the arguments of a system call: an entry point extracts and casts them.
+ * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
  */
 class CapioSeek {
   private:

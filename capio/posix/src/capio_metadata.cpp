@@ -6,8 +6,8 @@
 
 #include <fcntl.h>
 
-#include "handlers/client_requests.hpp"
 #include "utils/cache.hpp"
+#include "utils/client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
@@ -22,7 +22,7 @@ CPResult_t CapioMetadata::changeMetadata(int dirfd, const char *pathname, int fl
             return CAPIO_TO_KERNEL;
         }
         FS_MODE({
-            consent_request_cache->consent_request(fd_table->path(dirfd), tid, __FUNCTION__);
+            cache->requestConsent(fd_table->path(dirfd), tid, __FUNCTION__);
             return CAPIO_TO_KERNEL;
         })
         return client_requests->setattr(dirfd, {}, mode, uid, gid) < 0 ? -ENOENT : 0;
@@ -50,7 +50,7 @@ CPResult_t CapioMetadata::changeMetadata(int dirfd, const char *pathname, int fl
         return CAPIO_TO_KERNEL;
     }
     FS_MODE({
-        consent_request_cache->consent_request(path, tid, __FUNCTION__);
+        cache->requestConsent(path, tid, __FUNCTION__);
         return CAPIO_TO_KERNEL;
     })
 
@@ -94,7 +94,7 @@ CPResult_t CapioMetadata::fchmod(const int fd, [[maybe_unused]] const mode_t mod
     })
     FS_MODE({
         // The kernel runs it, once the file is there
-        consent_request_cache->consent_request(fd_table->path(fd), tid, __FUNCTION__);
+        cache->requestConsent(fd_table->path(fd), tid, __FUNCTION__);
         return CAPIO_TO_KERNEL;
     })
 }
@@ -124,7 +124,7 @@ CPResult_t CapioMetadata::fchown(const int fd, [[maybe_unused]] const uid_t uid,
     })
     FS_MODE({
         // The kernel runs it, once the file is there
-        consent_request_cache->consent_request(fd_table->path(fd), tid, __FUNCTION__);
+        cache->requestConsent(fd_table->path(fd), tid, __FUNCTION__);
         return CAPIO_TO_KERNEL;
     })
 }

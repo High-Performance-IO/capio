@@ -65,6 +65,32 @@ find_package(Threads REQUIRED)
 #####################################
 add_compile_definitions(CAPIO_VERSION="${CAPIO_FULL_VERSION}")
 
+# The size of the syscall table of the posix component: one past the largest system call number of
+# the kernel headers that CAPIO is built with, which are those the SYS_* constants come from
+execute_process(
+        COMMAND ${CMAKE_CXX_COMPILER} -E -dM -include asm/unistd.h -x c++ /dev/null
+        OUTPUT_VARIABLE CAPIO_UNISTD_MACROS
+        RESULT_VARIABLE CAPIO_UNISTD_RESULT
+)
+IF (NOT CAPIO_UNISTD_RESULT EQUAL 0)
+    message(FATAL_ERROR "Cannot read the system call numbers of asm/unistd.h")
+ENDIF ()
+# __NR_syscalls, that some architectures define, is a count and not a system call
+string(REGEX MATCHALL "#define __NR_[a-z0-9_]+ [0-9]+" CAPIO_SYSCALL_DEFINES "${CAPIO_UNISTD_MACROS}")
+list(FILTER CAPIO_SYSCALL_DEFINES EXCLUDE REGEX "__NR_syscalls ")
+set(CAPIO_SYSCALL_TABLE_SIZE 0)
+foreach (CAPIO_SYSCALL_DEFINE IN LISTS CAPIO_SYSCALL_DEFINES)
+    string(REGEX REPLACE ".* " "" CAPIO_SYSCALL_NUMBER "${CAPIO_SYSCALL_DEFINE}")
+    IF (CAPIO_SYSCALL_NUMBER GREATER_EQUAL CAPIO_SYSCALL_TABLE_SIZE)
+        math(EXPR CAPIO_SYSCALL_TABLE_SIZE "${CAPIO_SYSCALL_NUMBER} + 1")
+    ENDIF ()
+endforeach ()
+IF (CAPIO_SYSCALL_TABLE_SIZE EQUAL 0)
+    message(FATAL_ERROR "No system call number found in asm/unistd.h")
+ENDIF ()
+message(STATUS "Size of the syscall table: ${CAPIO_SYSCALL_TABLE_SIZE}")
+add_compile_definitions(CAPIO_SYSCALL_TABLE_SIZE=${CAPIO_SYSCALL_TABLE_SIZE})
+
 set(CAPIO_LOG_ENABLED FALSE)
 IF (CAPIO_LOG AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(CAPIO_LOG_ENABLED TRUE)

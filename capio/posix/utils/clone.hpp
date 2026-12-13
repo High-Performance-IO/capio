@@ -4,7 +4,10 @@
 #include "calf/SyscallLogger.h"
 #include "common/syscall.hpp"
 #include "data.hpp"
-#include "handlers/client_requests.hpp"
+#include "utils/cache.hpp"
+#include "utils/client_requests.hpp"
+#include "utils/env.hpp"
+#include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
 
 /**
@@ -63,7 +66,7 @@ inline void hook_clone_parent(long child_tid) {
     }
     // A child process starts with no read cache and goes on from the offsets the server gives it,
     // which must be the ones it sees
-    MEMORY_MODE({ read_cache->flush(); })
+    MEMORY_MODE({ cache->flushReads(); })
     client_requests->clone(child_tid);
 }
 
@@ -71,8 +74,8 @@ inline void hook_clone_parent(long child_tid) {
  * Called in the child after a successful clone/clone3. When the child is a new thread, wait for
  * the server to acknowledge the handshake. When it is a new process (fork semantics, i.e. no
  * CLONE_THREAD, as issued by fork() on architectures without SYS_fork such as aarch64), behave
- * like fork_handler and do not wait: the child may be the one that is about to exec the CAPIO
- * server, so waiting for a reply would deadlock.
+ * like CapioSyscallAdapter::fork and do not wait: the child may be the one that is about to exec
+ * the CAPIO server, so waiting for a reply would deadlock.
  */
 inline void hook_clone_child() {
     initialize_new_thread(syscall_no_intercept(SYS_getpid) != capio_reset_tid());

@@ -10,8 +10,8 @@
 
 #include "common/constants.hpp"
 
+#include "utils/cache.hpp"
 #include "utils/common.hpp"
-#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
 
@@ -67,7 +67,7 @@ CPResult_t CapioRead::readMemory(int fd, void *buffer, off64_t count, long tid) 
     START_LOG(tid, "call(fd=%d, buf=0x%08x, count=%ld)", fd, buffer, count);
 
     if (fd_table->contains(fd)) {
-        return capio_cached_read(fd, buffer, count);
+        return cache->read(fd, buffer, count);
     } else {
         return CAPIO_TO_KERNEL;
     }
@@ -83,7 +83,7 @@ CPResult_t CapioRead::readvMemory(int fd, const struct iovec *iov, int iovcnt, l
         LOG("iov setup completed. starting read request loop");
         for (int i = 0; i < iovcnt; ++i) {
             if (iov[i].iov_len != 0) {
-                tot_bytes += capio_cached_read(fd, iov[i].iov_base, iov[i].iov_len);
+                tot_bytes += cache->read(fd, iov[i].iov_base, iov[i].iov_len);
             }
         }
         return tot_bytes;
@@ -105,7 +105,7 @@ void CapioRead::waitForDataFs(int fd, off64_t offset, off64_t count, long tid) {
     if (offset < 0) {
         offset = std::max<long>(syscall_no_intercept(SYS_lseek, fd, 0, SEEK_CUR), 0);
     }
-    read_request_cache->read(fd, count > LLONG_MAX - offset ? LLONG_MAX : offset + count, tid);
+    cache->waitForData(fd, count > LLONG_MAX - offset ? LLONG_MAX : offset + count, tid);
 }
 
 CPResult_t CapioRead::readFs(int fd, void *buffer, off64_t count, long tid) {

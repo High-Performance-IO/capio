@@ -9,9 +9,9 @@
 
 #include "common/constants.hpp"
 
-#include "handlers/client_requests.hpp"
+#include "utils/cache.hpp"
+#include "utils/client_requests.hpp"
 #include "utils/common.hpp"
-#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
 #include "utils/umask.hpp"
@@ -307,17 +307,17 @@ CPResult_t CapioDirectory::readEntries(int fd, linux_dirent64 *buffer, off64_t c
         // The FS server lets the kernel list the directory, once it may be listed, unless it
         // returns the entries itself: for a consumer of an on_n_files directory in no_update mode
         FS_MODE({
-            if (read_request_cache->isListedByKernel(fd)) {
+            if (cache->isListedByKernel(fd)) {
                 return CAPIO_TO_KERNEL;
             }
         })
 
-        const off64_t bytes = capio_cached_read(fd, buffer, count, true, is64bit);
+        const off64_t bytes = cache->read(fd, buffer, count, true, is64bit);
         FS_MODE({
             if (bytes == sizeof(linux_dirent64) &&
                 memcmp(buffer, KERNEL_LISTS_MARKER.data(), KERNEL_LISTS_MARKER.size()) == 0) {
                 fd_table->setOffset(fd, fd_table->offset(fd) - bytes);
-                read_request_cache->setListedByKernel(fd);
+                cache->setListedByKernel(fd);
                 return CAPIO_TO_KERNEL;
             }
         })
@@ -404,7 +404,7 @@ CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
         FS_MODE({
             // A real directory: wait for it, then the kernel changes directory as for any other
             // path
-            consent_request_cache->consent_request(path, capio_tid(), __FUNCTION__);
+            cache->requestConsent(path, capio_tid(), __FUNCTION__);
             const long ret = syscall_no_intercept(SYS_chdir, pathname.data());
             if (ret == 0) {
                 set_current_dir(path);

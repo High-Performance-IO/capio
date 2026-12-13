@@ -16,8 +16,9 @@
 #include <unistd.h>
 
 #include "handlers/capio_process.hpp"
-#include "handlers/exit_group.hpp"
+#include "syscall/capio_syscall_adapter.hpp"
 
+#include "test_cache.hpp"
 #include "test_client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
@@ -68,8 +69,7 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
         }
         close(open_fd);
         sem_close(requests_available);
-        delete read_cache;
-        delete write_cache;
+        TestCache::close();
         TestClientRequests::close();
         std::filesystem::remove(file);
     }
@@ -100,7 +100,7 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
 };
 
 TEST_F(CapioProcessTest, exitGroupTellsTheServer) {
-    EXPECT_EQ(exit_group_handler(0, 0, 0, 0, 0, 0), CAPIO_TO_KERNEL);
+    EXPECT_EQ(CapioSyscallAdapter::exitGroup(0, 0, 0, 0, 0, 0), CAPIO_TO_KERNEL);
 
     ASSERT_EQ(pendingRequests(), 1);
     EXPECT_EQ(nextRequest(), exitRequest(requests_tid));

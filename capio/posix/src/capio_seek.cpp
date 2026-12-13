@@ -7,9 +7,9 @@
 #include "common/constants.hpp"
 
 #include "handlers/capio_read.hpp"
-#include "handlers/client_requests.hpp"
+#include "utils/cache.hpp"
+#include "utils/client_requests.hpp"
 #include "utils/common.hpp"
-#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
 
@@ -34,13 +34,13 @@ off64_t CapioSeek::seekTarget(const off64_t base, const off64_t offset) {
 CPResult_t CapioSeek::lseekMemory(int fd, off64_t offset, int whence, long tid) {
     START_LOG(tid, "call(fd=%d, offset=%ld, whence=%d)", fd, offset, whence);
 
-    read_cache->flush(fd); // the other files' lines stay
-    write_cache->flush();
+    cache->flushReads(fd); // the other files' lines stay
+    cache->flushWrites();
     off64_t file_offset = fd_table->offset(fd);
     if (whence == SEEK_SET) {
         LOG("whence %d is SEEK_SET", whence);
         if (offset >= 0) {
-            capio_set_fd_offset(fd, offset);
+            cache->setOffset(fd, offset);
             LOG("the new offset of file %d is %ld", fd, offset);
             return offset;
         } else {
@@ -50,7 +50,7 @@ CPResult_t CapioSeek::lseekMemory(int fd, off64_t offset, int whence, long tid) 
         LOG("whence %d is SEEK_CUR", whence);
         off64_t new_offset = seekTarget(file_offset, offset);
         if (new_offset >= 0) {
-            capio_set_fd_offset(fd, new_offset);
+            cache->setOffset(fd, new_offset);
             LOG("the new offset of file %d is %ld", fd, new_offset);
             return new_offset;
         } else {
@@ -62,7 +62,7 @@ CPResult_t CapioSeek::lseekMemory(int fd, off64_t offset, int whence, long tid) 
         if (new_offset < 0) {
             return -EINVAL;
         }
-        capio_set_fd_offset(fd, new_offset);
+        cache->setOffset(fd, new_offset);
         LOG("the new offset of file %d is %ld", fd, new_offset);
         return new_offset;
     } else if (whence == SEEK_DATA) {
@@ -92,7 +92,7 @@ CPResult_t CapioSeek::lseekMemory(int fd, off64_t offset, int whence, long tid) 
 CPResult_t CapioSeek::lseekFs(int fd, off64_t offset, int whence, long tid) {
     // A directory that the server lists (see getdents) is sent the offset: a seek, as
     // rewinddir and seekdir make, only moves it. telldir reads it back.
-    if ((fd_table->flags(fd) & O_DIRECTORY) != 0 && !read_request_cache->isListedByKernel(fd)) {
+    if ((fd_table->flags(fd) & O_DIRECTORY) != 0 && !cache->isListedByKernel(fd)) {
         const off64_t new_offset = whence == SEEK_SET   ? offset
                                    : whence == SEEK_CUR ? seekTarget(fd_table->offset(fd), offset)
                                                         : -1;

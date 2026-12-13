@@ -2,8 +2,8 @@
 
 #include <climits>
 
+#include "utils/cache.hpp"
 #include "utils/common.hpp"
-#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
 
@@ -17,7 +17,7 @@ CPResult_t CapioWrite::write(int fd, const void *buffer, off64_t count, long tid
                      "SSIZE_MAX yet");
         }
 
-        capio_cached_write(fd, buffer, count);
+        cache->write(fd, buffer, count);
 
         return count;
     } else {
