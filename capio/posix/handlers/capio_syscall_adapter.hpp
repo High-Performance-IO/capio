@@ -1,7 +1,6 @@
 #ifndef CAPIO_POSIX_HANDLERS_CAPIO_SYSCALL_ADAPTER_HPP
 #define CAPIO_POSIX_HANDLERS_CAPIO_SYSCALL_ADAPTER_HPP
 
-#include <algorithm>
 #include <array>
 #include <string_view>
 
@@ -53,171 +52,9 @@ class CapioSyscallAdapter {
     }
 
   public:
-    /// @brief The size of the syscall table: one past the largest system call number in it
-    static constexpr long nrSyscalls = 1 + std::max({
-#ifdef SYS_access
-                                               SYS_access,
-#endif
-#ifdef SYS_chdir
-                                               SYS_chdir,
-#endif
-#ifdef SYS_fchdir
-                                               SYS_fchdir,
-#endif
-#ifdef SYS_chmod
-                                               SYS_chmod,
-#endif
-#ifdef SYS_chown
-                                               SYS_chown,
-#endif
-#ifdef SYS_close
-                                               SYS_close,
-#endif
-#ifdef SYS_close_range
-                                               SYS_close_range,
-#endif
-#ifdef SYS_copy_file_range
-                                               SYS_copy_file_range,
-#endif
-#ifdef SYS_creat
-                                               SYS_creat,
-#endif
-#ifdef SYS_dup
-                                               SYS_dup,
-#endif
-#ifdef SYS_dup2
-                                               SYS_dup2,
-#endif
-#ifdef SYS_dup3
-                                               SYS_dup3,
-#endif
-#ifdef SYS_execve
-                                               SYS_execve,
-#endif
-#ifdef SYS_exit
-                                               SYS_exit,
-#endif
-#ifdef SYS_exit_group
-                                               SYS_exit_group,
-#endif
-#ifdef SYS_faccessat
-                                               SYS_faccessat,
-#endif
-#ifdef SYS_faccessat2
-                                               SYS_faccessat2,
-#endif
-#ifdef SYS_fcntl
-                                               SYS_fcntl,
-#endif
-#ifdef SYS_fgetxattr
-                                               SYS_fgetxattr,
-#endif
-#ifdef SYS_flistxattr
-                                               SYS_flistxattr,
-#endif
-#ifdef SYS_fork
-                                               SYS_fork,
-#endif
-#ifdef SYS_fstat
-                                               SYS_fstat,
-#endif
-#ifdef SYS_fstatfs
-                                               SYS_fstatfs,
-#endif
-#ifdef SYS_getcwd
-                                               SYS_getcwd,
-#endif
-#ifdef SYS_getdents
-                                               SYS_getdents,
-#endif
-#ifdef SYS_getdents64
-                                               SYS_getdents64,
-#endif
-#ifdef SYS_getxattr
-                                               SYS_getxattr,
-#endif
-#ifdef SYS_ioctl
-                                               SYS_ioctl,
-#endif
-#ifdef SYS_lgetxattr
-                                               SYS_lgetxattr,
-#endif
-#ifdef SYS_lseek
-                                               SYS_lseek,
-#endif
-#ifdef SYS_lstat
-                                               SYS_lstat,
-#endif
-#ifdef SYS_mkdir
-                                               SYS_mkdir,
-#endif
-#ifdef SYS_mkdirat
-                                               SYS_mkdirat,
-#endif
-#ifdef SYS_newfstatat
-                                               SYS_newfstatat,
-#endif
-#ifdef SYS_open
-                                               SYS_open,
-#endif
-#ifdef SYS_openat
-                                               SYS_openat,
-#endif
-#ifdef SYS_pread64
-                                               SYS_pread64,
-#endif
-#ifdef SYS_preadv
-                                               SYS_preadv,
-#endif
-#ifdef SYS_preadv2
-                                               SYS_preadv2,
-#endif
-#ifdef SYS_read
-                                               SYS_read,
-#endif
-#ifdef SYS_readv
-                                               SYS_readv,
-#endif
-#ifdef SYS_rename
-                                               SYS_rename,
-#endif
-#ifdef SYS_rmdir
-                                               SYS_rmdir,
-#endif
-#ifdef SYS_sendfile
-                                               SYS_sendfile,
-#endif
-#ifdef SYS_splice
-                                               SYS_splice,
-#endif
-#ifdef SYS_stat
-                                               SYS_stat,
-#endif
-#ifdef SYS_statx
-                                               SYS_statx,
-#endif
-#ifdef SYS_sync_file_range
-                                               SYS_sync_file_range,
-#endif
-#ifdef SYS_sync_file_range2
-                                               SYS_sync_file_range2,
-#endif
-#ifdef SYS_umask
-                                               SYS_umask,
-#endif
-#ifdef SYS_unlink
-                                               SYS_unlink,
-#endif
-#ifdef SYS_unlinkat
-                                               SYS_unlinkat,
-#endif
-#ifdef SYS_write
-                                               SYS_write,
-#endif
-#ifdef SYS_writev
-                                               SYS_writev,
-#endif
-                                           });
+    /// @brief The size of the syscall table: larger than the number of any system call in it. A
+    /// number that does not fit does not compile, as the table is built at compile time
+    static constexpr long tableSize = 512;
 
     /**
      * access(pathname, mode).
@@ -794,8 +631,8 @@ class CapioSyscallAdapter {
     /**
      * @return the table of the hook: at the number of each system call, the member that handles it
      */
-    static constexpr std::array<CPHandler_t, nrSyscalls> buildSyscallTable() {
-        std::array<CPHandler_t, nrSyscalls> table{0};
+    static constexpr std::array<CPHandler_t, tableSize> buildSyscallTable() {
+        std::array<CPHandler_t, tableSize> table{0};
 
         for (auto &entry : table) {
             entry = notHandled;

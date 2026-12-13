@@ -24,6 +24,12 @@ TEST(HookTest, ASystemCallNumberPastTheTableGoesToTheKernel) {
     EXPECT_EQ(errno, ENOSYS);
 }
 
+TEST(HookTest, ANegativeSystemCallNumberGoesToTheKernel) {
+    errno = 0;
+    EXPECT_EQ(syscall(-1), -1);
+    EXPECT_EQ(errno, ENOSYS);
+}
+
 TEST(HookTest, AnExceptionInAHandlerEndsTheProcess) {
     // A call that CAPIO does not implement on a CAPIO file throws in its handler: the hook prints
     // a report and exits with EXIT_FAILURE, instead of letting the exception unwind into libc

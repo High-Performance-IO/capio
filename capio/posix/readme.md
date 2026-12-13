@@ -23,5 +23,5 @@ To capture a new system call:
 
 * Add the public member that does the work to the class of its domain
 * Add to `CapioSyscallAdapter` a member named after the system call, which casts the arguments and calls it
-* Add the system call number to the list that computes `CapioSyscallAdapter::nrSyscalls`, and in
-  `buildSyscallTable()` a new entry of the table: the index is the number of the system call, the value is the member
+* In `CapioSyscallAdapter::buildSyscallTable()` add a new entry to the table: the index is the number of the system
+  call, the value is the member

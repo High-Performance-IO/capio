@@ -77,9 +77,9 @@ static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3,
         }
     }());
 
-    // If the syscall_number is higher than the maximum
-    // syscall captured by CAPIO, simply return
-    if (syscall_number >= CapioSyscallAdapter::nrSyscalls) {
+    // A number outside the table is left to the kernel. As unsigned, a negative one is past the end
+    // of the table too
+    if (static_cast<unsigned long>(syscall_number) >= CapioSyscallAdapter::tableSize) {
         return 1;
     }
 
