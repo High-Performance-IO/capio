@@ -5,9 +5,15 @@ when it writes or changes code. The file is a work in progress: it grows as more
 
 ## Classes
 
-- No free functions and no global state in a component: everything is a member of a class, and the
-  execution is the interaction of those classes.
-- The name of a class is in CamelCase and starts with `Capio` (`CapioClose`, `CapioDescriptor`).
+- No free functions in a component: everything is a member of a class, and the execution is the
+  interaction of those classes.
+- An object that several classes use is reached through a global pointer, declared after its class in
+  the header: `inline thread_local ClientRequests *client_requests;` for one of each thread,
+  `inline FileDescriptorTable *fd_table;` for one of the process. It is not a static member of the
+  class. There is no other global state.
+- The name of a class is in CamelCase. That of a class that handles system calls starts with `Capio`
+  (`CapioClose`, `CapioDescriptor`); that of a class that holds state need not (`ClientRequests`,
+  `FileDescriptorTable`).
 - The name of a member, function or attribute, is in camelCase (`closeRange`, `fcntlDupFd`,
   `setflMask`). It has no `capio_` prefix: the class already says it.
 - The members are declared in this order: private, then protected, then public.
