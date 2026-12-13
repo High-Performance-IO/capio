@@ -3,23 +3,10 @@
 
 #if defined(SYS_fork)
 
-#include "utils/clone.hpp"
-#include "utils/requests.hpp"
-#include "utils/tid.hpp"
-#include "utils/types.hpp"
+#include "handlers/capio_process.hpp"
 
-CPResult_t fork_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    auto pid = static_cast<pid_t>(syscall_no_intercept(SYS_fork));
-    if (pid == 0) {
-        capio_reset_tid(); // the child has the id of its parent until here
-    }
-    START_LOG(capio_tid(), "call(pid=%ld)", pid);
-
-    if (pid == 0) { // child
-        initialize_new_thread();
-    }
-
-    return pid;
+inline CPResult_t fork_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
+    return CapioProcess::fork();
 }
 
 #endif // SYS_fork

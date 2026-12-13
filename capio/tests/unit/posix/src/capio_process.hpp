@@ -1,0 +1,153 @@
+#ifndef CAPIO_TEST_UNIT_POSIX_CAPIO_PROCESS_HPP
+#define CAPIO_TEST_UNIT_POSIX_CAPIO_PROCESS_HPP
+
+#include <gtest/gtest.h>
+
+#include <cerrno>
+#include <filesystem>
+#include <set>
+#include <string>
+#include <thread>
+
+#include <fcntl.h>
+#include <semaphore.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "handlers/capio_process.hpp"
+#include "handlers/exit_group.hpp"
+
+#include "utils/common.hpp"
+#include "utils/data.hpp"
+#include "utils/filesystem.hpp"
+#include "utils/requests.hpp"
+
+#include "file_descriptor_table.hpp" // MockSyscalls, forkKeepingCoverage, exitChild
+
+/*
+ * What a process leaves behind when it ends or execs. There is no server: the tests read back the
+ * requests the client sent.
+ */
+class CapioProcessTest : public testing::Test, protected CapioProcess {
+  protected:
+    // Only an entry of the CAPIO descriptor table: never open
+    static constexpr int CLOSED_FD = 1003;
+
+    sem_t *requests_available = nullptr;
+    std::filesystem::path file;
+    int open_fd = -1;
+
+    static void SetUpTestSuite() { init_filesystem(); }
+    static void TearDownTestSuite() { destroy_filesystem(); }
+
+    void SetUp() override {
+        static long next_tid = 3500;
+        const long tid       = next_tid++;
+        init_client(tid);
+        initialize_data_queues(tid);
+        const std::string channel = get_capio_workflow_name() + SHM_SEM_ELEMS + SHM_COMM_CHAN_NAME;
+        requests_available        = sem_open(channel.c_str(), 0);
+        ASSERT_NE(requests_available, SEM_FAILED);
+
+        for (const int fd : fd_table->fds()) {
+            fd_table->remove(fd);
+        }
+        file    = std::filesystem::temp_directory_path() /
+                  ("capio_process_" + std::to_string(getpid()) + "_" + std::to_string(tid));
+        open_fd = open(file.c_str(), O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600);
+        ASSERT_NE(open_fd, -1);
+        fd_table->add(open_fd, file, 0, 0, O_WRONLY, false);
+    }
+
+    void TearDown() override {
+        for (const int fd : fd_table->fds()) {
+            fd_table->remove(fd);
+        }
+        close(open_fd);
+        sem_close(requests_available);
+        delete read_cache;
+        delete write_cache;
+        delete buf_requests;
+        delete buff_response;
+        std::filesystem::remove(file);
+    }
+
+    int pendingRequests() const {
+        int value = 0;
+        sem_getvalue(requests_available, &value);
+        return value;
+    }
+
+    static std::string nextRequest() {
+        char request[CAPIO_REQ_MAX_SIZE];
+        buf_requests->read(request);
+        return request;
+    }
+
+    static std::string closeRequest(const long tid, const int fd) {
+        char request[CAPIO_REQ_MAX_SIZE];
+        sprintf(request, "%04d %ld %d %ld", CAPIO_REQUEST_CLOSE, tid, fd, 0L);
+        return request;
+    }
+
+    static std::string exitRequest(const long tid) {
+        char request[CAPIO_REQ_MAX_SIZE];
+        sprintf(request, "%04d %ld", CAPIO_REQUEST_EXIT_GROUP, tid);
+        return request;
+    }
+};
+
+TEST_F(CapioProcessTest, exitGroupTellsTheServer) {
+    EXPECT_EQ(exit_group_handler(0, 0, 0, 0, 0, 0), CAPIO_TO_KERNEL);
+
+    ASSERT_EQ(pendingRequests(), 1);
+    EXPECT_EQ(nextRequest(), exitRequest(capio_tid()));
+}
+
+TEST_F(CapioProcessTest, closeAllFsAnnouncesTheCloseOfEveryDescriptor) {
+    closeAllFs(42);
+
+    ASSERT_EQ(pendingRequests(), 1);
+    EXPECT_EQ(nextRequest(), closeRequest(42, open_fd));
+    // the kernel closes the descriptor itself, at the exit
+    EXPECT_NE(fcntl(open_fd, F_GETFD), -1);
+}
+
+TEST_F(CapioProcessTest, aProcessWithOneThreadIsAtItsLastOne) {
+    const pid_t child = forkKeepingCoverage();
+    ASSERT_NE(child, -1);
+    if (child == 0) {
+        exitChild(isLastThreadFs() ? 0 : 1);
+    }
+    int status = 0;
+    ASSERT_EQ(waitpid(child, &status, 0), child);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+TEST_F(CapioProcessTest, aProcessWithTwoThreadsIsNotAtItsLastOne) {
+    std::thread other([] { EXPECT_FALSE(isLastThreadFs()); });
+    other.join();
+}
+
+TEST_F(CapioProcessTest, withoutProcTheThreadIsNotTakenForTheLastOne) {
+    MockSyscalls mock;
+    mock.results[SYS_newfstatat] = -ENOENT;
+    EXPECT_FALSE(isLastThreadFs());
+}
+
+TEST_F(CapioProcessTest, execveSavesTheDescriptorsThatAreStillOpen) {
+    fd_table->add(CLOSED_FD, "/capio/closed", 0, 0, O_RDONLY, false);
+    const auto snapshot = SHM_SNAPSHOT_PREFIX + std::to_string(getpid());
+
+    EXPECT_EQ(CapioProcess::execve(), CAPIO_TO_KERNEL);
+
+    EXPECT_FALSE(fd_table->contains(CLOSED_FD));
+    ASSERT_TRUE(fd_table->contains(open_fd));
+    EXPECT_TRUE(fd_table->cloexec(open_fd));
+    EXPECT_TRUE(std::filesystem::exists(snapshot));
+    std::filesystem::remove(snapshot);
+}
+
+#endif // CAPIO_TEST_UNIT_POSIX_CAPIO_PROCESS_HPP

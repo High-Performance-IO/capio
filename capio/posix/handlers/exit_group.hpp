@@ -3,61 +3,16 @@
 
 #if defined(SYS_exit) || defined(SYS_exit_group)
 
-#include "utils/requests.hpp"
+#include "handlers/capio_process.hpp"
 #include "utils/tid.hpp"
-#include "utils/types.hpp"
 
-/*
- * At an exit, the server removes the shared memory of the thread (its response and data queues).
- * A client killed by a signal never tells it, so its queues stay until the server exits (#319).
- */
-
-/**
- * FS variant: at the exit of the process the kernel closes every descriptor, after CAPIO can tell
- * the server. Each CAPIO descriptor is flushed first, so that its data is on the file system before
- * the server commits the file, then its close is announced.
- */
-inline void capio_close_all_fs(const long tid) {
-    START_LOG(tid, "call()");
-    for (const int fd : fd_table->fds()) {
-        close_request(fd, tid, flush_capio_fd(fd));
-    }
+inline CPResult_t exit_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
+    return CapioProcess::exit(capio_tid());
 }
 
-/// @brief Whether the calling thread is the last one of the process
-inline bool capio_is_last_thread_fs() {
-    struct stat tasks{};
-    // a directory has a link for each subdirectory, plus two
-    return syscall_no_intercept(SYS_newfstatat, AT_FDCWD, "/proc/self/task", &tasks, 0) == 0 &&
-           tasks.st_nlink <= 3;
-}
-
-/// @param whole_process exit_group, or exit of what may be the last thread
-inline void capio_exit(const long tid, const bool whole_process) {
-    START_LOG(tid, "call(whole_process=%s)", whole_process ? "true" : "false");
-
-    LOG("Thread %d is a CAPIO thread: clean up", tid);
-    MEMORY_MODE({
-        read_cache->flush();
-        write_cache->flush();
-    })
-    FS_MODE({
-        // The end of a thread closes nothing: only the last one is the exit of the process
-        if (whole_process || capio_is_last_thread_fs()) {
-            capio_close_all_fs(tid);
-        }
-    })
-    exit_group_request(tid);
-}
-
-CPResult_t exit_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    capio_exit(capio_tid(), false);
-    return CAPIO_TO_KERNEL;
-}
-
-CPResult_t exit_group_handler(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-    capio_exit(capio_tid(), true);
-    return CAPIO_TO_KERNEL;
+inline CPResult_t exit_group_handler(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                     long arg5) {
+    return CapioProcess::exitGroup(capio_tid());
 }
 
 #endif // SYS_exit || SYS_exit_group
