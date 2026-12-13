@@ -17,10 +17,19 @@
  * and the queue of the answers to this one. It has a member for each request. A request carries the
  * id of the thread the object belongs to.
  *
- * A thread makes its object before it sends anything, and reaches it through current.
+ * A thread makes its object before it sends anything, and reaches it through client_requests.
  */
 class ClientRequests {
     const long _tid; ///< the thread the requests are of
+
+    /**
+     * Format a request and send it: "<code> <tid>", followed by the text of @p format. Every
+     * request is sent by this member.
+     *
+     * @param code the request
+     * @param format the arguments of the request, as for printf, starting with a space
+     */
+    void send(const int code, const char *format, ...) __attribute__((format(printf, 3, 4)));
 
     /**
      * Send a request that carries a path (open, stat, mkdir, rename, ...), in either variant.
@@ -61,9 +70,6 @@ class ClientRequests {
     CircularBuffer<char> _requests;   ///< the requests to the server
 
   public:
-    /// @brief The requests of the calling thread, nullptr until it makes them
-    static inline thread_local ClientRequests *current = nullptr;
-
     /**
      * Open the queues of a thread.
      *
@@ -338,5 +344,8 @@ class ClientRequests {
      */
     off64_t readFs(const int fd, const off64_t end_of_read);
 };
+
+/// @brief The requests of the calling thread, nullptr until it makes them
+inline thread_local ClientRequests *client_requests = nullptr;
 
 #endif // CAPIO_POSIX_HANDLERS_CLIENT_REQUESTS_HPP

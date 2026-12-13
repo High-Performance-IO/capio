@@ -64,7 +64,7 @@ class ReadCache {
 
     void _drop(Line &line) const {
         if (fd_table->contains(line.fd)) {
-            ClientRequests::current->seek(line.fd, fd_table->offset(line.fd));
+            client_requests->seek(line.fd, fd_table->offset(line.fd));
         }
         line = Line{};
     }
@@ -175,9 +175,9 @@ class ReadCache {
             if (read_size > _max_line_size || is_getdents) {
                 LOG("count - remaining_bytes %ld > _max_line_size %ld", read_size, _max_line_size);
                 LOG("Reading exactly requested size");
-                off64_t end_of_read =
-                    is_getdents ? ClientRequests::current->getdents(fd, read_size, is64bit)
-                                : ClientRequests::current->read(fd, read_size);
+                off64_t end_of_read    = is_getdents
+                                             ? client_requests->getdents(fd, read_size, is64bit)
+                                             : client_requests->read(fd, read_size);
                 // The server sends what follows the bytes taken from the cache, already copied
                 bytes_read             = end_of_read - file_offset;
                 const off64_t received = bytes_read - remaining_bytes;
@@ -186,9 +186,9 @@ class ReadCache {
             } else {
                 LOG("count - remaining_bytes %ld <= _max_line_size %ld", read_size, _max_line_size);
                 LOG("Reading more to use pre fetching and caching");
-                off64_t end_of_read =
-                    is_getdents ? ClientRequests::current->getdents(fd, _max_line_size, is64bit)
-                                : ClientRequests::current->read(fd, _max_line_size);
+                off64_t end_of_read = is_getdents
+                                          ? client_requests->getdents(fd, _max_line_size, is64bit)
+                                          : client_requests->read(fd, _max_line_size);
                 LOG("request return value is %ld", end_of_read);
                 const off64_t size = end_of_read - file_offset - remaining_bytes;
                 LOG("ReaderCache actual size, after requested read is: %ld bytes", size);
@@ -241,7 +241,7 @@ class WriteCache {
         START_LOG(capio_tid(), "call()");
 
         if (_actual_size != 0) {
-            ClientRequests::current->write(_fd, _actual_size);
+            client_requests->write(_fd, _actual_size);
             _cache       = nullptr;
             _actual_size = 0;
         }
@@ -267,7 +267,7 @@ class WriteCache {
             if (count - _actual_size > _max_line_size) {
                 LOG("count - _actual_size %ld > _max_line_size %ld", count - _actual_size,
                     _max_line_size);
-                ClientRequests::current->write(_fd, count);
+                client_requests->write(_fd, count);
                 _queue.write(reinterpret_cast<const char *>(buffer), count);
             } else {
                 LOG("count - _actual_size %ld <= _max_line_size %ld", count - _actual_size,
@@ -295,7 +295,7 @@ class ConsentRequestCache {
             return;
         }
         // 0 holds only now: the path may be created or committed later
-        if (ClientRequests::current->consentToProceed(path, source_func) != 0) {
+        if (client_requests->consentToProceed(path, source_func) != 0) {
 #ifdef SYS_statx
             // NFS may still have the size from before the wait cached
             struct statx fresh{};
@@ -324,7 +324,7 @@ class ReadCacheFS {
             (known->second == -1 || end_of_read <= known->second)) {
             return;
         }
-        available_read_cache[path] = ClientRequests::current->readFs(fd, end_of_read);
+        available_read_cache[path] = client_requests->readFs(fd, end_of_read);
 #ifdef SYS_statx
         // NFS may still have the old size cached, and would answer end of file
         struct statx fresh{};

@@ -26,7 +26,7 @@ CPResult_t CapioClose::close(const int fd) {
     // committed before. The server does not count a close that failed. EINTR: Linux has closed it
     // anyway.
     return fd_table->close(fd, [fd](const long res) {
-        ClientRequests::current->close(fd, res < 0 && res != -EINTR ? -res : 0);
+        client_requests->close(fd, res < 0 && res != -EINTR ? -res : 0);
     });
 }
 
@@ -54,7 +54,7 @@ CPResult_t CapioClose::closeRange(const unsigned first, const unsigned last, con
         }
         return fd_table->closeRange(first, last, flags, [&errors](const int fd) {
             const auto error = errors.find(fd);
-            ClientRequests::current->close(fd, error == errors.end() ? 0 : error->second);
+            client_requests->close(fd, error == errors.end() ? 0 : error->second);
         });
     })
 }

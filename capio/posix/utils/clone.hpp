@@ -31,9 +31,9 @@ inline void initialize_new_thread(const bool wait = false) {
     START_LOG(capio_tid(), "call(tid=%d, pid=%d, app_name=%s)", capio_tid(), pid, capio_app_name);
 
     initialize_data_queues(capio_tid());
-    ClientRequests::current = new ClientRequests(capio_tid());
+    client_requests = new ClientRequests(capio_tid());
 
-    ClientRequests::current->handshake(pid, capio_app_name, wait);
+    client_requests->handshake(pid, capio_app_name, wait);
     LOG("Starting child thread %d", capio_tid());
     syscall_no_intercept_flag = flag_was_set;
 }
@@ -50,7 +50,7 @@ inline void initialize_new_thread(const bool wait = false) {
 inline void announce_inherited_descriptors_fs() {
     START_LOG(capio_tid(), "call()");
     for (const int fd : fd_table->fds()) {
-        ClientRequests::current->createFs(fd_table->path(fd), fd, CAPIO_FS_NOT_PRODUCED);
+        client_requests->createFs(fd_table->path(fd), fd, CAPIO_FS_NOT_PRODUCED);
     }
 }
 
@@ -64,7 +64,7 @@ inline void hook_clone_parent(long child_tid) {
     // A child process starts with no read cache and goes on from the offsets the server gives it,
     // which must be the ones it sees
     MEMORY_MODE({ read_cache->flush(); })
-    ClientRequests::current->clone(child_tid);
+    client_requests->clone(child_tid);
 }
 
 /**

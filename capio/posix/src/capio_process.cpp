@@ -17,7 +17,7 @@
 void CapioProcess::closeAllFs(const long tid) {
     START_LOG(tid, "call()");
     for (const int fd : fd_table->fds()) {
-        ClientRequests::current->close(fd, flush_capio_fd(fd));
+        client_requests->close(fd, flush_capio_fd(fd));
     }
 }
 
@@ -42,7 +42,7 @@ void CapioProcess::exitThread(const long tid, const bool whole_process) {
             closeAllFs(tid);
         }
     })
-    ClientRequests::current->exitGroup();
+    client_requests->exitGroup();
 }
 
 CPResult_t CapioProcess::fork() {

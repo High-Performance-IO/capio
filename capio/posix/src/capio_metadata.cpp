@@ -25,7 +25,7 @@ CPResult_t CapioMetadata::changeMetadata(int dirfd, const char *pathname, int fl
             consent_request_cache->consent_request(fd_table->path(dirfd), tid, __FUNCTION__);
             return CAPIO_TO_KERNEL;
         })
-        return ClientRequests::current->setattr(dirfd, {}, mode, uid, gid) < 0 ? -ENOENT : 0;
+        return client_requests->setattr(dirfd, {}, mode, uid, gid) < 0 ? -ENOENT : 0;
     }
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname);
@@ -54,7 +54,7 @@ CPResult_t CapioMetadata::changeMetadata(int dirfd, const char *pathname, int fl
         return CAPIO_TO_KERNEL;
     })
 
-    const off64_t res = ClientRequests::current->setattr(-1, path, mode, uid, gid);
+    const off64_t res = client_requests->setattr(-1, path, mode, uid, gid);
     if (res == CAPIO_REPLY_EXCLUDED) {
         return CAPIO_TO_KERNEL;
     }
@@ -87,8 +87,8 @@ CPResult_t CapioMetadata::fchmod(const int fd, [[maybe_unused]] const mode_t mod
 
     MEMORY_MODE({
         const auto permissions = mode & 07777;
-        return ClientRequests::current->setattr(fd, {}, permissions, CAPIO_ATTRIBUTE_UNCHANGED,
-                                                CAPIO_ATTRIBUTE_UNCHANGED) < 0
+        return client_requests->setattr(fd, {}, permissions, CAPIO_ATTRIBUTE_UNCHANGED,
+                                        CAPIO_ATTRIBUTE_UNCHANGED) < 0
                    ? -ENOENT
                    : 0;
     })
@@ -119,9 +119,8 @@ CPResult_t CapioMetadata::fchown(const int fd, [[maybe_unused]] const uid_t uid,
     }
 
     MEMORY_MODE({
-        return ClientRequests::current->setattr(fd, {}, CAPIO_ATTRIBUTE_UNCHANGED, uid, gid) < 0
-                   ? -ENOENT
-                   : 0;
+        return client_requests->setattr(fd, {}, CAPIO_ATTRIBUTE_UNCHANGED, uid, gid) < 0 ? -ENOENT
+                                                                                         : 0;
     })
     FS_MODE({
         // The kernel runs it, once the file is there

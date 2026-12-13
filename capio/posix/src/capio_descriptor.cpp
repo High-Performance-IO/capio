@@ -44,12 +44,12 @@ CPResult_t CapioDescriptor::dupOnto(const long tid, const int fd, const int fd2,
     if (fd2_is_capio) {
         fd_table->remove(fd2);
         if (replaced) {
-            ClientRequests::current->close(fd2, error);
+            client_requests->close(fd2, error);
         }
     }
     if (fd_is_capio) {
         fd_table->dup(fd, fd2, (flags & O_CLOEXEC) == O_CLOEXEC);
-        ClientRequests::current->dup(fd, fd2);
+        client_requests->dup(fd, fd2);
     }
     return res;
 }
@@ -67,7 +67,7 @@ long CapioDescriptor::fcntlDupFd(long tid, int fd, int min_fd, bool is_cloexec) 
         return res;
     }
     fd_table->dup(fd, static_cast<int>(res), is_cloexec);
-    ClientRequests::current->dup(fd, static_cast<int>(res));
+    client_requests->dup(fd, static_cast<int>(res));
     return res;
 }
 
@@ -128,7 +128,7 @@ CPResult_t CapioDescriptor::dup(const int fd) {
             }
         })
         fd_table->dup(fd, res, false);
-        ClientRequests::current->dup(fd, res);
+        client_requests->dup(fd, res);
 
         return res;
     }

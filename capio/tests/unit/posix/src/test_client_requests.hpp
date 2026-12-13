@@ -9,16 +9,18 @@
  */
 class TestClientRequests : public ClientRequests {
   public:
-    static CircularBuffer<char> &requests() { return current->*(&TestClientRequests::_requests); }
+    static CircularBuffer<char> &requests() {
+        return client_requests->*(&TestClientRequests::_requests);
+    }
 
     static CircularBuffer<off_t> &responses() {
-        return current->*(&TestClientRequests::_responses);
+        return client_requests->*(&TestClientRequests::_responses);
     }
 
     /// @brief Destroy the requests of the calling thread, which removes its shared memory
     static void close() {
-        delete current;
-        current = nullptr;
+        delete client_requests;
+        client_requests = nullptr;
     }
 };
 

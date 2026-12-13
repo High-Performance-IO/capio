@@ -1,5 +1,8 @@
 #include "handlers/client_requests.hpp"
 
+#include <cstdarg>
+#include <cstdio>
+
 #include <sys/syscall.h>
 
 #include "common/requests.hpp"
@@ -15,24 +18,31 @@ ClientRequests::ClientRequests(const long tid)
       _requests(SHM_COMM_CHAN_NAME, CAPIO_REQ_BUFF_CNT, CAPIO_REQ_MAX_SIZE,
                 get_capio_workflow_name()) {}
 
+void ClientRequests::send(const int code, const char *format, ...) {
+    START_LOG(capio_tid(), "call(code=%d)", code);
+    char req[CAPIO_REQ_MAX_SIZE];
+    const int header = snprintf(req, sizeof(req), "%04d %ld", code, _tid);
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(req + header, sizeof(req) - header, format, arguments);
+    va_end(arguments);
+    LOG("req=%s", req);
+    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+}
+
 void ClientRequests::pathRequest(const int code, const std::string &arguments,
                                  const std::string_view path) {
-    char req[CAPIO_REQ_MAX_SIZE];
-    const size_t part_header =
-        snprintf(req, sizeof(req), "%04d %ld ", CAPIO_REQUEST_PATH_PART, _tid);
-    const size_t header = part_header + arguments.size();
+    // what send() puts before the text of a part
+    const size_t part_header = snprintf(nullptr, 0, "%04d %ld ", CAPIO_REQUEST_PATH_PART, _tid);
+    const size_t header      = part_header + arguments.size();
 
     std::string_view rest = path;
-    while (header + rest.size() >= sizeof(req)) {
-        const auto chunk = rest.substr(0, sizeof(req) - part_header - 1);
-        snprintf(req, sizeof(req), "%04d %ld %.*s", CAPIO_REQUEST_PATH_PART, _tid,
-                 static_cast<int>(chunk.size()), chunk.data());
-        _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    while (header + rest.size() >= CAPIO_REQ_MAX_SIZE) {
+        const auto chunk = rest.substr(0, CAPIO_REQ_MAX_SIZE - part_header - 1);
+        send(CAPIO_REQUEST_PATH_PART, " %.*s", static_cast<int>(chunk.size()), chunk.data());
         rest.remove_prefix(chunk.size());
     }
-    snprintf(req, sizeof(req), "%04d %ld %s%.*s", code, _tid, arguments.c_str(),
-             static_cast<int>(rest.size()), rest.data());
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(code, " %s%.*s", arguments.c_str(), static_cast<int>(rest.size()), rest.data());
 }
 
 struct stat ClientRequests::readStat() {
@@ -51,18 +61,12 @@ off64_t ClientRequests::access(const std::filesystem::path &path) {
 
 void ClientRequests::clone(const long child_tid) {
     START_LOG(capio_tid(), "call(parent_tid=%ld, child_tid=%ld)", _tid, child_tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d  %ld %ld", CAPIO_REQUEST_CLONE, _tid, child_tid);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_CLONE, " %ld", child_tid);
 }
 
 void ClientRequests::close(const int fd, const long error) {
     START_LOG(capio_tid(), "call(fd=%ld, tid=%ld, error=%ld)", fd, _tid, error);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld %d %ld", CAPIO_REQUEST_CLOSE, _tid, fd, error);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_CLOSE, " %d %ld", fd, error);
 }
 
 off64_t ClientRequests::rename(const std::filesystem::path &old_path,
@@ -125,30 +129,21 @@ off64_t ClientRequests::createExclusive(const int fd, const std::filesystem::pat
 
 void ClientRequests::dup(const int old_fd, const int new_fd) {
     START_LOG(capio_tid(), "call(old_fd=%ld, new_fd=%ld, tid)", old_fd, new_fd, _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld %d %d", CAPIO_REQUEST_DUP, _tid, old_fd, new_fd);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_DUP, " %d %d", old_fd, new_fd);
 }
 
 void ClientRequests::exitGroup() {
     START_LOG(capio_tid(), "call(tid=%ld)", _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld", CAPIO_REQUEST_EXIT_GROUP, _tid);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_EXIT_GROUP, "%s", "");
 }
 
 off64_t ClientRequests::getdents(const int fd, const off64_t count, bool is64bit) {
     START_LOG(capio_tid(), "call(fd=%ld, count=%ld, is_64_bit=%s, tid=%ld)", fd, count,
               is64bit ? "true" : "false", _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
     // The offset is for the FS server, which reads the directory on the file system: the memory
     // server knows it already
-    sprintf(req, "%04d %ld %d %ld %ld", is64bit ? CAPIO_REQUEST_GETDENTS64 : CAPIO_REQUEST_GETDENTS,
-            _tid, fd, count, fd_table->offset(fd));
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(is64bit ? CAPIO_REQUEST_GETDENTS64 : CAPIO_REQUEST_GETDENTS, " %d %ld %ld", fd, count,
+         fd_table->offset(fd));
     off64_t res;
     _responses.read(&res);
     return res;
@@ -198,10 +193,7 @@ off64_t ClientRequests::setattr(const int fd, const std::filesystem::path &path,
 
 struct stat ClientRequests::fstat(const int fd) {
     START_LOG(capio_tid(), "call(fd=%ld, tid=%ld)", fd, _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld %d", CAPIO_REQUEST_FSTAT, _tid, fd);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_FSTAT, " %d", fd);
     return readStat();
 }
 
@@ -226,11 +218,8 @@ off64_t ClientRequests::copyFileRange(const int fd_in, const int fd_out, const o
     START_LOG(capio_tid(),
               "call(fd_in=%d, fd_out=%d, offset_in=%ld, offset_out=%ld, count=%ld, tid=%ld)", fd_in,
               fd_out, offset_in, offset_out, count, _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld %d %d %ld %ld %ld", CAPIO_REQUEST_COPY_FILE_RANGE, _tid, fd_in, fd_out,
-            offset_in, offset_out, count);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_COPY_FILE_RANGE, " %d %d %ld %ld %ld", fd_in, fd_out, offset_in, offset_out,
+         count);
     off64_t res;
     _responses.read(&res);
     LOG("Response to request is %ld", res);
@@ -247,10 +236,7 @@ bool ClientRequests::openFs(const std::filesystem::path &path) {
 
 off64_t ClientRequests::read(const int fd, const off64_t count) {
     START_LOG(capio_tid(), "call(fd=%ld, count=%ld, tid=%ld)", fd, count, _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld %d %ld", CAPIO_REQUEST_READ, _tid, fd, count);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_READ, " %d %ld", fd, count);
     off64_t res;
     _responses.read(&res);
     LOG("Response to request is %ld", res);
@@ -259,10 +245,7 @@ off64_t ClientRequests::read(const int fd, const off64_t count) {
 
 off64_t ClientRequests::seekData(const int fd, const off64_t offset) {
     START_LOG(capio_tid(), "call(fd=%ld, offset=%ld, tid=%ld)", fd, offset, _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld %d %ld", CAPIO_REQUEST_SEEK_DATA, _tid, fd, offset);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_SEEK_DATA, " %d %ld", fd, offset);
     off64_t res;
     _responses.read(&res);
     return res;
@@ -270,19 +253,13 @@ off64_t ClientRequests::seekData(const int fd, const off64_t offset) {
 
 off64_t ClientRequests::seekEnd(const int fd) {
     START_LOG(capio_tid(), "call(fd=%ld, tid=%ld)", fd, _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld %d", CAPIO_REQUEST_SEEK_END, _tid, fd);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_SEEK_END, " %d", fd);
     return readStat().st_size; // the server answers as to a stat
 }
 
 off64_t ClientRequests::seekHole(const int fd, const off64_t offset) {
     START_LOG(capio_tid(), "call(fd=%ld, offset=%ld, tid=%ld)", fd, offset, _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld %d %ld", CAPIO_REQUEST_SEEK_HOLE, _tid, fd, offset);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_SEEK_HOLE, " %d %ld", fd, offset);
     off64_t res;
     _responses.read(&res);
     return res;
@@ -290,10 +267,7 @@ off64_t ClientRequests::seekHole(const int fd, const off64_t offset) {
 
 off64_t ClientRequests::seek(const int fd, const off64_t offset) {
     START_LOG(capio_tid(), "call(fd=%ld, offset=%ld, tid=%ld)", fd, offset, _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld %d %ld", CAPIO_REQUEST_SEEK, _tid, fd, offset);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_SEEK, " %d %ld", fd, offset);
     off64_t res;
     _responses.read(&res);
     return res;
@@ -323,10 +297,7 @@ off64_t ClientRequests::rmdir(const std::filesystem::path &dir_path) {
 
 void ClientRequests::write(const int fd, const off64_t count) {
     START_LOG(capio_tid(), "call(fd=%ld, count=%ld, tid=%ld)", fd, count, _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld %d %ld", CAPIO_REQUEST_WRITE, _tid, fd, count);
-    LOG("req=%s", req);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_WRITE, " %d %ld", fd, count);
 }
 
 off64_t ClientRequests::consentToProceed(const std::filesystem::path &path,
@@ -342,9 +313,7 @@ off64_t ClientRequests::consentToProceed(const std::filesystem::path &path,
 
 off64_t ClientRequests::readFs(const int fd, const off64_t end_of_read) {
     START_LOG(capio_tid(), "call(fd=%d, end_of_read=%ld, tid=%ld)", fd, end_of_read, _tid);
-    char req[CAPIO_REQ_MAX_SIZE];
-    sprintf(req, "%04d %ld %d %ld", CAPIO_REQUEST_READ_FS, _tid, fd, end_of_read);
-    _requests.write(req, CAPIO_REQ_MAX_SIZE);
+    send(CAPIO_REQUEST_READ_FS, " %d %ld", fd, end_of_read);
     off64_t res;
     _responses.read(&res);
     LOG("Response to request is %ld", res);

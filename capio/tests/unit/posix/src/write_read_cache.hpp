@@ -51,7 +51,7 @@ class WriteReadCacheTest : public testing::Test {
     // input_path on INPUT_FD. Each test uses its own tid so the shared-memory buffer names do not
     // collide.
     static void PrepareReadCacheWithPrefetchedInput(const long tid, const char *input_path) {
-        ClientRequests::current = new ClientRequests(tid);
+        client_requests = new ClientRequests(tid);
         initialize_data_queues(tid);
         fd_table->add(INPUT_FD, input_path, 0, 0, O_RDONLY, false);
         read_cache->_lines[0]   = {INPUT_FD, nullptr, 256 * 1024, 8192, 0};

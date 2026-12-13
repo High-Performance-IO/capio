@@ -46,9 +46,9 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
     void SetUp() override {
         // Each test has its own client, so the shared-memory buffers of a test never hold data
         // left by another one.
-        static long next_tid    = 3100;
-        tid                     = next_tid++;
-        ClientRequests::current = new ClientRequests(tid);
+        static long next_tid = 3100;
+        tid                  = next_tid++;
+        client_requests      = new ClientRequests(tid);
         initialize_data_queues(tid);
         const std::string channel = get_capio_workflow_name() + SHM_SEM_ELEMS + SHM_COMM_CHAN_NAME;
         requests_available        = sem_open(channel.c_str(), 0);

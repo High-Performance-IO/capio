@@ -32,8 +32,8 @@ class ReadCacheCloseTest : public testing::Test {
     // cache that holds a pending, not-yet-flushed buffer on fd. Each test uses its own
     // tid so the shared-memory buffer names do not collide.
     static int PreparePendingReadCache(const long tid) {
-        constexpr int fd        = 2;
-        ClientRequests::current = new ClientRequests(tid);
+        constexpr int fd = 2;
+        client_requests  = new ClientRequests(tid);
         initialize_data_queues(tid);
         fd_table->add(fd, "/capio/file_0.dat", 0, 0, O_RDONLY, false);
         read_cache->_lines[0]   = {fd, nullptr, 200, 100, 0};

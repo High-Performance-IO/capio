@@ -58,7 +58,7 @@ CPResult_t CapioSeek::lseekMemory(int fd, off64_t offset, int whence, long tid) 
         }
     } else if (whence == SEEK_END) {
         LOG("whence %d is SEEK_END", whence);
-        off64_t new_offset = seekTarget(ClientRequests::current->seekEnd(fd), offset);
+        off64_t new_offset = seekTarget(client_requests->seekEnd(fd), offset);
         if (new_offset < 0) {
             return -EINVAL;
         }
@@ -67,7 +67,7 @@ CPResult_t CapioSeek::lseekMemory(int fd, off64_t offset, int whence, long tid) 
         return new_offset;
     } else if (whence == SEEK_DATA) {
         LOG("whence %d is SEEK_DATA", whence);
-        const off64_t new_offset = ClientRequests::current->seekData(fd, offset);
+        const off64_t new_offset = client_requests->seekData(fd, offset);
         if (new_offset < 0) { // no data at or after offset
             return -ENXIO;
         }
@@ -76,7 +76,7 @@ CPResult_t CapioSeek::lseekMemory(int fd, off64_t offset, int whence, long tid) 
         return new_offset;
     } else if (whence == SEEK_HOLE) {
         LOG("whence %d is SEEK_HOLE", whence);
-        const off64_t new_offset = ClientRequests::current->seekHole(fd, offset);
+        const off64_t new_offset = client_requests->seekHole(fd, offset);
         if (new_offset < 0) { // at or past the end of the file
             return -ENXIO;
         }

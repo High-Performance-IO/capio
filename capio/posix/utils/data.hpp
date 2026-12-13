@@ -64,7 +64,7 @@ inline void capio_set_fd_offset(const int fd, const off64_t offset) {
     read_cache->flush(fd);
     write_cache->flush();
     fd_table->setOffset(fd, offset);
-    ClientRequests::current->seek(fd, offset);
+    client_requests->seek(fd, offset);
 }
 
 #endif // CAPIO_POSIX_UTILS_DATA_HPP

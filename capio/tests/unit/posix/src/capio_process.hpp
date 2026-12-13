@@ -43,10 +43,10 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
     static void TearDownTestSuite() { destroy_filesystem(); }
 
     void SetUp() override {
-        static long next_tid    = 3500;
-        const long tid          = next_tid++;
-        requests_tid            = tid;
-        ClientRequests::current = new ClientRequests(tid);
+        static long next_tid = 3500;
+        const long tid       = next_tid++;
+        requests_tid         = tid;
+        client_requests      = new ClientRequests(tid);
         initialize_data_queues(tid);
         const std::string channel = get_capio_workflow_name() + SHM_SEM_ELEMS + SHM_COMM_CHAN_NAME;
         requests_available        = sem_open(channel.c_str(), 0);

@@ -73,7 +73,7 @@ CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat
     if (is_capio_path(absolute_path)) {
         MEMORY_MODE({
             write_cache->flush();
-            const auto file = ClientRequests::current->stat(absolute_path);
+            const auto file = client_requests->stat(absolute_path);
             if (file.st_size == -1) {
                 return -ENOENT;
             }
@@ -203,7 +203,7 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
 
     MEMORY_MODE({
         write_cache->flush();
-        const auto file = ClientRequests::current->stat(path);
+        const auto file = client_requests->stat(path);
         if (file.st_size == -1) {
             return -ENOENT;
         }
@@ -226,7 +226,7 @@ CPResult_t CapioStat::fstat(int fd, struct stat *statbuf, long tid) {
     if (fd_table->contains(fd)) {
         MEMORY_MODE({
             write_cache->flush();
-            const auto file = ClientRequests::current->fstat(fd);
+            const auto file = client_requests->fstat(fd);
             if (file.st_size == -1) {
                 return -ENOENT;
             }
@@ -280,7 +280,7 @@ CPResult_t CapioStat::faccessat(int dirfd, const std::string_view &pathname, mod
         return CAPIO_TO_KERNEL;
     }
     MEMORY_MODE({
-        const off64_t res = ClientRequests::current->access(path);
+        const off64_t res = client_requests->access(path);
         if (res == CAPIO_REPLY_EXCLUDED) {
             return CAPIO_TO_KERNEL;
         }
