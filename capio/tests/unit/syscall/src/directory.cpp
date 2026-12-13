@@ -2,11 +2,15 @@
 
 #include <cerrno>
 #include <climits>
+#include <cstdlib>
 #include <filesystem>
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
+
+#include "helpers.hpp"
 
 TEST(SystemCallTest, TestDirectoryCreateReopenClose) {
     constexpr const char *PATHNAME = "test";
@@ -124,4 +128,52 @@ TEST(SystemCallTest, TestGetcwdWithPathLongerThanSize) {
     char obtained_path[1];
     EXPECT_EQ(getcwd(obtained_path, 1), nullptr);
     EXPECT_EQ(errno, ERANGE);
+}
+
+#ifdef SYS_getdents // the call before getdents64, which some architectures lack
+TEST(SystemCallTest, TestGetdentsListsACapioDirectory) {
+    ASSERT_EQ(mkdir("getdents_dir", S_IRWXU), 0);
+    write_file("getdents_dir/file", "AB");
+    const int fd = open("getdents_dir", O_RDONLY | O_DIRECTORY);
+    ASSERT_NE(fd, -1);
+    char buffer[1024];
+    EXPECT_GT(syscall(SYS_getdents, fd, buffer, sizeof(buffer)), 0);
+    EXPECT_EQ(close(fd), 0);
+    EXPECT_EQ(unlink("getdents_dir/file"), 0);
+    EXPECT_EQ(rmdir("getdents_dir"), 0);
+}
+#endif
+
+// The parent still knows the directory that its child has removed. Disabled: the server has no such
+// directory any more, and exits with an error instead of answering, so the client waits forever.
+TEST(SystemCallTest, DISABLED_TestRmdirOfADirectoryRemovedByAnotherProcessFailsWithEnoent) {
+    ASSERT_EQ(mkdir("rmdir_by_child", S_IRWXU), 0);
+    EXPECT_EQ(run_in_child([] { return rmdir("rmdir_by_child") == 0 ? 0 : 1; }), 0);
+    EXPECT_EQ(rmdir("rmdir_by_child"), -1);
+    EXPECT_EQ(errno, ENOENT);
+}
+
+TEST(SystemCallTest, TestChdirAndFchdirFailuresOutsideCapioDir) {
+    EXPECT_EQ(chdir("/aNonExistingFile"), -1);
+    EXPECT_EQ(errno, ENOENT);
+    const int fd = open("/proc/self/status", O_RDONLY);
+    ASSERT_NE(fd, -1);
+    EXPECT_EQ(fchdir(fd), -1);
+    EXPECT_EQ(errno, ENOTDIR);
+    EXPECT_EQ(close(fd), 0);
+}
+
+// The kernel has no path for a removed directory: the current directory of CAPIO stays as it was
+TEST(SystemCallTest, TestFchdirIntoARemovedDirectory) {
+    char before[PATH_MAX];
+    ASSERT_NE(getcwd(before, sizeof(before)), nullptr);
+    char removed[] = "/tmp/capio_fchdir_XXXXXX";
+    ASSERT_NE(mkdtemp(removed), nullptr);
+    const int fd = open(removed, O_RDONLY | O_DIRECTORY);
+    ASSERT_NE(fd, -1);
+    ASSERT_EQ(rmdir(removed), 0);
+
+    EXPECT_EQ(fchdir(fd), 0);
+    EXPECT_EQ(chdir(before), 0);
+    EXPECT_EQ(close(fd), 0);
 }
