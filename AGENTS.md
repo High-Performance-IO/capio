@@ -32,6 +32,8 @@ when it writes or changes code. The file is a work in progress: it grows as more
   header of a class that handles system calls is in `handlers/`, that of any other class in
   `utils/`, and the source file is in `src/`, which CMake collects with a glob. The file is named
   after the class in snake case (`CapioClose` is `capio_close.hpp` and `capio_close.cpp`).
+- The adapter, which registers the system calls, is in `syscall/` of the posix component, with the
+  build of libsyscall_intercept.
 - A global that several source files include is `inline`.
 - The code is formatted with clang-format, with the `.clang-format` of the repository. A function
   made only of `MEMORY_MODE` and `FS_MODE` needs `// clang-format off` around it, or the two lines
