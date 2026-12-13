@@ -5,6 +5,7 @@
 #include "common/syscall.hpp"
 #include "data.hpp"
 #include "handlers/client_requests.hpp"
+#include "handlers/data_cache.hpp"
 #include "utils/tid.hpp"
 
 /**
@@ -63,7 +64,7 @@ inline void hook_clone_parent(long child_tid) {
     }
     // A child process starts with no read cache and goes on from the offsets the server gives it,
     // which must be the ones it sees
-    MEMORY_MODE({ read_cache->flush(); })
+    MEMORY_MODE({ data_cache->flushReads(); })
     client_requests->clone(child_tid);
 }
 

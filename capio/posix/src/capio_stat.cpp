@@ -10,6 +10,7 @@
 #include "common/env.hpp"
 
 #include "handlers/client_requests.hpp"
+#include "handlers/data_cache.hpp"
 #include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
@@ -72,7 +73,7 @@ CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat
     const std::filesystem::path absolute_path(pathname);
     if (is_capio_path(absolute_path)) {
         MEMORY_MODE({
-            write_cache->flush();
+            data_cache->flushWrites();
             const auto file = client_requests->stat(absolute_path);
             if (file.st_size == -1) {
                 return -ENOENT;
@@ -202,7 +203,7 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
     }
 
     MEMORY_MODE({
-        write_cache->flush();
+        data_cache->flushWrites();
         const auto file = client_requests->stat(path);
         if (file.st_size == -1) {
             return -ENOENT;
@@ -225,7 +226,7 @@ CPResult_t CapioStat::fstat(int fd, struct stat *statbuf, long tid) {
 
     if (fd_table->contains(fd)) {
         MEMORY_MODE({
-            write_cache->flush();
+            data_cache->flushWrites();
             const auto file = client_requests->fstat(fd);
             if (file.st_size == -1) {
                 return -ENOENT;

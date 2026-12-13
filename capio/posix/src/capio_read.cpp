@@ -10,8 +10,8 @@
 
 #include "common/constants.hpp"
 
+#include "handlers/data_cache.hpp"
 #include "utils/common.hpp"
-#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
 
@@ -67,7 +67,7 @@ CPResult_t CapioRead::readMemory(int fd, void *buffer, off64_t count, long tid) 
     START_LOG(tid, "call(fd=%d, buf=0x%08x, count=%ld)", fd, buffer, count);
 
     if (fd_table->contains(fd)) {
-        return capio_cached_read(fd, buffer, count);
+        return data_cache->read(fd, buffer, count);
     } else {
         return CAPIO_TO_KERNEL;
     }
@@ -83,7 +83,7 @@ CPResult_t CapioRead::readvMemory(int fd, const struct iovec *iov, int iovcnt, l
         LOG("iov setup completed. starting read request loop");
         for (int i = 0; i < iovcnt; ++i) {
             if (iov[i].iov_len != 0) {
-                tot_bytes += capio_cached_read(fd, iov[i].iov_base, iov[i].iov_len);
+                tot_bytes += data_cache->read(fd, iov[i].iov_base, iov[i].iov_len);
             }
         }
         return tot_bytes;

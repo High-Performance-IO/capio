@@ -13,8 +13,8 @@
 
 #include "handlers/capio_read.hpp"
 #include "handlers/client_requests.hpp"
+#include "handlers/data_cache.hpp"
 #include "utils/common.hpp"
-#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
 
@@ -28,7 +28,7 @@ CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset, const lo
 
     if (end.is_capio) {
         // the file size must count the data still in the write cache
-        write_cache->flush();
+        data_cache->flushWrites();
         const auto file = client_requests->fstat(fd);
         end.is_open     = true;
         end.flags       = fd_table->flags(fd);
@@ -64,7 +64,7 @@ CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset, const lo
 
 void CapioCopy::seekEnd(const CPCopyFileRangeEnd_t &end) {
     if (fd_table->offset(end.fd) != end.position) {
-        capio_set_fd_offset(end.fd, end.position);
+        data_cache->setOffset(end.fd, end.position);
     }
 }
 
@@ -74,7 +74,7 @@ off64_t CapioCopy::readEnd(CPCopyFileRangeEnd_t &end, char *buffer, const off64_
 
     if (end.is_capio) {
         seekEnd(end);
-        const off64_t bytes_read = capio_cached_read(end.fd, buffer, count);
+        const off64_t bytes_read = data_cache->read(end.fd, buffer, count);
         end.position += bytes_read;
         return bytes_read;
     }
@@ -95,7 +95,7 @@ off64_t CapioCopy::writeEnd(CPCopyFileRangeEnd_t &end, const char *buffer, const
 
     if (end.is_capio) {
         seekEnd(end);
-        capio_cached_write(end.fd, buffer, count);
+        data_cache->write(end.fd, buffer, count);
         end.position += count;
         return count;
     }
@@ -154,8 +154,8 @@ off64_t CapioCopy::onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
 
     // the server copies the data it holds: the data this thread wrote must reach it first, and the
     // read cache must not keep data of the output that the copy changes
-    write_cache->flush();
-    read_cache->flush();
+    data_cache->flushWrites();
+    data_cache->flushReads();
 
     off64_t copied = 0;
     while (copied < count) {

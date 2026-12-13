@@ -10,8 +10,8 @@
 #include "common/constants.hpp"
 
 #include "handlers/client_requests.hpp"
+#include "handlers/data_cache.hpp"
 #include "utils/common.hpp"
-#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
 #include "utils/umask.hpp"
@@ -312,7 +312,7 @@ CPResult_t CapioDirectory::readEntries(int fd, linux_dirent64 *buffer, off64_t c
             }
         })
 
-        const off64_t bytes = capio_cached_read(fd, buffer, count, true, is64bit);
+        const off64_t bytes = data_cache->read(fd, buffer, count, true, is64bit);
         FS_MODE({
             if (bytes == sizeof(linux_dirent64) &&
                 memcmp(buffer, KERNEL_LISTS_MARKER.data(), KERNEL_LISTS_MARKER.size()) == 0) {
