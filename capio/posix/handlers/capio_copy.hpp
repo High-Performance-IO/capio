@@ -16,7 +16,7 @@
  * write. In the FS variant the kernel copies, into or out of a CAPIO file, once there is data to
  * copy.
  *
- * The members do not read the arguments of a system call: an entry point extracts and casts them.
+ * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
  */
 class CapioCopy {
   protected:

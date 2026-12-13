@@ -10,7 +10,7 @@
  * returns CAPIO_TO_KERNEL for a descriptor that is not a CAPIO one, so that the kernel runs the
  * call; otherwise it returns what the call returns, or the negated errno.
  *
- * The members do not read the arguments of a system call: an entry point extracts and casts them.
+ * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
  */
 class CapioClose {
   public:

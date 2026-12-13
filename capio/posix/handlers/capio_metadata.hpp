@@ -15,7 +15,7 @@
  * file first. In the memory variant the server keeps the permissions and the owner, without
  * checking them, and a CAPIO file has no extended attributes.
  *
- * The members do not read the arguments of a system call: an entry point extracts and casts them.
+ * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
  */
 class CapioMetadata {
   private:
