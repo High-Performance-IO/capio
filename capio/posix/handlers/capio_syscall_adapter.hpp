@@ -52,9 +52,9 @@ class CapioSyscallAdapter {
     }
 
   public:
-    /// @brief The size of the syscall table: larger than the number of any system call in it. A
-    /// number that does not fit does not compile, as the table is built at compile time
-    static constexpr long tableSize = 512;
+    /// @brief The size of the syscall table: one past the largest system call number of the kernel
+    /// headers. CMake reads it from them
+    static constexpr long tableSize = CAPIO_SYSCALL_TABLE_SIZE;
 
     /**
      * access(pathname, mode).
