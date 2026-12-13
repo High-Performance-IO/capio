@@ -1,7 +1,7 @@
 #ifndef CAPIO_TEST_UNIT_POSIX_TEST_CACHE_HPP
 #define CAPIO_TEST_UNIT_POSIX_TEST_CACHE_HPP
 
-#include "handlers/cache.hpp"
+#include "utils/cache.hpp"
 
 /// @brief The tests look into the read cache of the calling thread
 class TestCache : public Cache {

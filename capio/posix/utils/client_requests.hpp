@@ -1,5 +1,5 @@
-#ifndef CAPIO_POSIX_HANDLERS_CLIENT_REQUESTS_HPP
-#define CAPIO_POSIX_HANDLERS_CLIENT_REQUESTS_HPP
+#ifndef CAPIO_POSIX_UTILS_CLIENT_REQUESTS_HPP
+#define CAPIO_POSIX_UTILS_CLIENT_REQUESTS_HPP
 
 #include <filesystem>
 #include <string>
@@ -348,4 +348,4 @@ class ClientRequests {
 /// @brief The requests of the calling thread, nullptr until it makes them
 inline thread_local ClientRequests *client_requests = nullptr;
 
-#endif // CAPIO_POSIX_HANDLERS_CLIENT_REQUESTS_HPP
+#endif // CAPIO_POSIX_UTILS_CLIENT_REQUESTS_HPP

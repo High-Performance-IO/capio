@@ -8,7 +8,7 @@
 // Expose internal cache state so the test can reconstruct the pending-buffer scenario
 // without adding production API.
 #define private public
-#include "utils/caches.hpp"
+#include "utils/cache.hpp"
 #undef private
 
 #include "test_cache.hpp"

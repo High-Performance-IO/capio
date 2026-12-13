@@ -7,14 +7,13 @@
 #include <pthread.h>
 
 #include "common/syscall.hpp"
-#include "handlers/client_requests.hpp"
 
 #include "handlers/capio_syscall_adapter.hpp"
 
+#include "utils/client_requests.hpp"
 #include "utils/clone.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
 #include "utils/tid.hpp"
 #include "utils/umask.hpp"
 

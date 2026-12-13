@@ -1,9 +1,9 @@
-#include "handlers/cache.hpp"
+#include "utils/cache.hpp"
 
 #include <climits>
 
 #include "calf/SyscallLogger.h"
-#include "handlers/client_requests.hpp"
+#include "utils/client_requests.hpp"
 #include "utils/env.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"

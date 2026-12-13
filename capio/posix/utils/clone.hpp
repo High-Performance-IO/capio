@@ -4,8 +4,8 @@
 #include "calf/SyscallLogger.h"
 #include "common/syscall.hpp"
 #include "data.hpp"
-#include "handlers/cache.hpp"
-#include "handlers/client_requests.hpp"
+#include "utils/cache.hpp"
+#include "utils/client_requests.hpp"
 #include "utils/tid.hpp"
 
 /**

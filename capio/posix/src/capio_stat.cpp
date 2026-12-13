@@ -9,8 +9,8 @@
 
 #include "common/env.hpp"
 
-#include "handlers/cache.hpp"
-#include "handlers/client_requests.hpp"
+#include "utils/cache.hpp"
+#include "utils/client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"

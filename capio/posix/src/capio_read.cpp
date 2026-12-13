@@ -10,7 +10,7 @@
 
 #include "common/constants.hpp"
 
-#include "handlers/cache.hpp"
+#include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"

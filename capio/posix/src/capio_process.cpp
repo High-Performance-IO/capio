@@ -5,9 +5,9 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 
-#include "handlers/cache.hpp"
 #include "handlers/capio_read.hpp"
-#include "handlers/client_requests.hpp"
+#include "utils/cache.hpp"
+#include "utils/client_requests.hpp"
 #include "utils/clone.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"

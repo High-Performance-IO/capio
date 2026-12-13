@@ -1,7 +1,7 @@
 #ifndef CAPIO_POSIX_UTILS_DATA_HPP
 #define CAPIO_POSIX_UTILS_DATA_HPP
 
-#include "handlers/cache.hpp"
+#include "utils/cache.hpp"
 
 /**
  * Create the caches of thread @p tid
