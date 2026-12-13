@@ -40,9 +40,8 @@ class CapioCopy {
      * set before each read and write and not only once.
      *
      * @param end
-     * @param tid
      */
-    static void seekEnd(const CPCopyFileRangeEnd_t &end, const long tid);
+    static void seekEnd(const CPCopyFileRangeEnd_t &end);
 
     /**
      * Read up to @p count bytes from @p end into @p buffer.

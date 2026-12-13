@@ -5,10 +5,10 @@
 
 #include <linux/close_range.h>
 
+#include "handlers/client_requests.hpp"
 #include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
 #include "utils/tid.hpp"
 
 CPResult_t CapioClose::close(const int fd) {
@@ -26,7 +26,7 @@ CPResult_t CapioClose::close(const int fd) {
     // committed before. The server does not count a close that failed. EINTR: Linux has closed it
     // anyway.
     return fd_table->close(fd, [fd](const long res) {
-        close_request(fd, capio_tid(), res < 0 && res != -EINTR ? -res : 0);
+        client_requests->close(fd, res < 0 && res != -EINTR ? -res : 0);
     });
 }
 
@@ -54,7 +54,7 @@ CPResult_t CapioClose::closeRange(const unsigned first, const unsigned last, con
         }
         return fd_table->closeRange(first, last, flags, [&errors](const int fd) {
             const auto error = errors.find(fd);
-            close_request(fd, capio_tid(), error == errors.end() ? 0 : error->second);
+            client_requests->close(fd, error == errors.end() ? 0 : error->second);
         });
     })
 }

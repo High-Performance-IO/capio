@@ -18,10 +18,10 @@
 
 #include "handlers/capio_copy.hpp"
 
+#include "test_client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
 #include "utils/types.hpp"
 
 /*
@@ -48,7 +48,7 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
         // left by another one.
         static long next_tid = 3100;
         tid                  = next_tid++;
-        init_client(tid);
+        client_requests      = new ClientRequests(tid);
         initialize_data_queues(tid);
         const std::string channel = get_capio_workflow_name() + SHM_SEM_ELEMS + SHM_COMM_CHAN_NAME;
         requests_available        = sem_open(channel.c_str(), 0);
@@ -73,8 +73,7 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
         // The destructors remove the shared memory of the client.
         delete read_cache;
         delete write_cache;
-        delete buf_requests;
-        delete buff_response;
+        TestClientRequests::close();
         std::filesystem::remove_all(directory);
     }
 
@@ -111,7 +110,7 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
     // The replies the server sends to the next requests, in order.
     static void server_replies(const std::vector<off64_t> &values) {
         for (const off64_t value : values) {
-            buff_response->write(&value);
+            TestClientRequests::responses().write(&value);
         }
     }
 
@@ -120,7 +119,8 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
         struct stat statbuf{};
         statbuf.st_size = size;
         statbuf.st_mode = mode;
-        buff_response->write(reinterpret_cast<const off_t *>(&statbuf), sizeof(statbuf));
+        TestClientRequests::responses().write(reinterpret_cast<const off_t *>(&statbuf),
+                                              sizeof(statbuf));
     }
 
     int pending_requests() const {
@@ -132,7 +132,7 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
     // The next request the client sent to the server.
     static std::string next_request() {
         char request[CAPIO_REQ_MAX_SIZE];
-        buf_requests->read(request);
+        TestClientRequests::requests().read(request);
         return request;
     }
 
@@ -456,12 +456,12 @@ TEST_F(CopyFileRangeHandlerTest, seekOfACapioEndOnlyWhenTheFileOffsetDiffers) {
     end.is_capio = true;
 
     end.position = 3;
-    seekEnd(end, tid);
+    seekEnd(end);
     EXPECT_EQ(pending_requests(), 0);
 
     end.position = 9;
     server_replies({9});
-    seekEnd(end, tid);
+    seekEnd(end);
     EXPECT_EQ(fd_table->offset(CAPIO_FD_IN), 9);
     ASSERT_EQ(pending_requests(), 1);
     EXPECT_EQ(next_request(), expected_request("%04d %ld %d %zu", CAPIO_REQUEST_SEEK, tid,

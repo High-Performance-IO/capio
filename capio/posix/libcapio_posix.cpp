@@ -4,6 +4,7 @@
 #include <pthread.h>
 
 #include "common/syscall.hpp"
+#include "handlers/client_requests.hpp"
 
 #include "utils/clone.hpp"
 #include "utils/filesystem.hpp"
@@ -420,7 +421,7 @@ static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3,
     // Before the log of the hook: the logger of a thread issues its system calls through the
     // handler that initialize_new_thread sets. Until then it uses libc's syscall(), which comes
     // back here, and logs again, until the stack is gone.
-    const bool set_up_now = buf_requests == nullptr;
+    const bool set_up_now = client_requests == nullptr;
     if (set_up_now) {
         if (syscall_number == SYS_exit || syscall_number == SYS_exit_group) {
             return 1;
@@ -490,7 +491,7 @@ static __attribute__((constructor)) void init() {
     FileDescriptorTable::protectAcrossFork();
     // After the handlers of the table, so that the child has a free lock
     FS_MODE({ pthread_atfork(nullptr, nullptr, announce_inherited_descriptors_fs); })
-    init_client(capio_tid());
+    client_requests = new ClientRequests(capio_tid());
     init_filesystem(capio_tid()); // with the descriptors of the program before an exec, if any
     initialize_new_thread();
     FS_MODE({
@@ -500,15 +501,15 @@ static __attribute__((constructor)) void init() {
             const bool writes = (fd_table->flags(fd) & O_ACCMODE) != O_RDONLY &&
                                 syscall_no_intercept(SYS_fstat, fd, &info) == 0 &&
                                 !S_ISDIR(info.st_mode);
-            create_request_fs(fd_table->path(fd), fd,
-                              writes ? CAPIO_FS_PRODUCED_IF_NO_PRODUCER : CAPIO_FS_NOT_PRODUCED,
-                              capio_tid());
+            client_requests->createFs(fd_table->path(fd), fd,
+                                      writes ? CAPIO_FS_PRODUCED_IF_NO_PRODUCER
+                                             : CAPIO_FS_NOT_PRODUCED);
         }
     })
     // The descriptors that an exec closed (close-on-exec). Counted only now, so that a failed exec
     // closes nothing: the server still has them, as the process is the same
     for (const int fd : fd_table->closedByExec()) {
-        close_request(fd, capio_tid());
+        client_requests->close(fd);
     }
 
     intercept_hook_point_clone_child  = hook_clone_child;
