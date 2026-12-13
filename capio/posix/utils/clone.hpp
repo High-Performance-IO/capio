@@ -72,8 +72,8 @@ inline void hook_clone_parent(long child_tid) {
  * Called in the child after a successful clone/clone3. When the child is a new thread, wait for
  * the server to acknowledge the handshake. When it is a new process (fork semantics, i.e. no
  * CLONE_THREAD, as issued by fork() on architectures without SYS_fork such as aarch64), behave
- * like fork_handler and do not wait: the child may be the one that is about to exec the CAPIO
- * server, so waiting for a reply would deadlock.
+ * like CapioSyscallAdapter::fork and do not wait: the child may be the one that is about to exec
+ * the CAPIO server, so waiting for a reply would deadlock.
  */
 inline void hook_clone_child() {
     initialize_new_thread(syscall_no_intercept(SYS_getpid) != capio_reset_tid());

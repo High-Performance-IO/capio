@@ -10,7 +10,7 @@
 /**
  * What CAPIO does for the system calls that open a file: creat, open and openat.
  *
- * The members do not read the arguments of a system call: an entry point extracts and casts them.
+ * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
  */
 class CapioOpen {
   private:

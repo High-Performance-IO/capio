@@ -13,7 +13,7 @@
  * At an exit, the server removes the shared memory of the thread (its response and data queues).
  * A client killed by a signal never tells it, so its queues stay until the server exits (#319).
  *
- * The members do not read the arguments of a system call: an entry point extracts and casts them.
+ * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
  */
 class CapioProcess {
     /**

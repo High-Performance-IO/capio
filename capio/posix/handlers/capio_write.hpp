@@ -12,7 +12,7 @@
  * In the memory variant CAPIO takes the data of its files, through the write cache. In the FS
  * variant the files are on the file system, so the kernel runs the call.
  *
- * The members do not read the arguments of a system call: an entry point extracts and casts them.
+ * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
  */
 class CapioWrite {
   public:
