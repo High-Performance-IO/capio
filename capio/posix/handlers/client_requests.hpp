@@ -1,5 +1,5 @@
-#ifndef CAPIO_POSIX_HANDLERS_CAPIO_SERVER_CHANNEL_HPP
-#define CAPIO_POSIX_HANDLERS_CAPIO_SERVER_CHANNEL_HPP
+#ifndef CAPIO_POSIX_HANDLERS_CLIENT_REQUESTS_HPP
+#define CAPIO_POSIX_HANDLERS_CLIENT_REQUESTS_HPP
 
 #include <filesystem>
 #include <string>
@@ -13,14 +13,14 @@
 #include "common/requests.hpp"
 
 /**
- * The channel of a thread to the server: the queue of the requests, which all threads share, and
- * the queue of the answers to this one. It has a member for each request. A request carries the id
- * of the thread the channel belongs to.
+ * The requests of a thread to the server, with the queue they are sent on, which all threads share,
+ * and the queue of the answers to this one. It has a member for each request. A request carries the
+ * id of the thread the object belongs to.
  *
- * A thread makes its channel before it sends anything, and reaches it through current.
+ * A thread makes its object before it sends anything, and reaches it through current.
  */
-class CapioServerChannel {
-    const long _tid; ///< the thread the channel belongs to
+class ClientRequests {
+    const long _tid; ///< the thread the requests are of
 
     /**
      * Send a request that carries a path (open, stat, mkdir, rename, ...), in either variant.
@@ -61,15 +61,15 @@ class CapioServerChannel {
     CircularBuffer<char> _requests;   ///< the requests to the server
 
   public:
-    /// @brief The channel of the calling thread, nullptr until it makes one
-    static inline thread_local CapioServerChannel *current = nullptr;
+    /// @brief The requests of the calling thread, nullptr until it makes them
+    static inline thread_local ClientRequests *current = nullptr;
 
     /**
-     * Open the channel of a thread.
+     * Open the queues of a thread.
      *
      * @param tid the thread, which the queue of the answers is for
      */
-    explicit CapioServerChannel(const long tid);
+    explicit ClientRequests(const long tid);
 
     /**
      * Ask whether there is a file at @p path.
@@ -339,4 +339,4 @@ class CapioServerChannel {
     off64_t readFs(const int fd, const off64_t end_of_read);
 };
 
-#endif // CAPIO_POSIX_HANDLERS_CAPIO_SERVER_CHANNEL_HPP
+#endif // CAPIO_POSIX_HANDLERS_CLIENT_REQUESTS_HPP

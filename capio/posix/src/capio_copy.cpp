@@ -12,7 +12,7 @@
 #include "common/env.hpp"
 
 #include "handlers/capio_read.hpp"
-#include "handlers/capio_server_channel.hpp"
+#include "handlers/client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
@@ -29,7 +29,7 @@ CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset, const lo
     if (end.is_capio) {
         // the file size must count the data still in the write cache
         write_cache->flush();
-        const auto file = CapioServerChannel::current->fstat(fd);
+        const auto file = ClientRequests::current->fstat(fd);
         end.is_open     = true;
         end.flags       = fd_table->flags(fd);
         end.is_dir      = S_ISDIR(file.st_mode);
@@ -159,7 +159,7 @@ off64_t CapioCopy::onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
 
     off64_t copied = 0;
     while (copied < count) {
-        const off64_t bytes_copied = CapioServerChannel::current->copyFileRange(
+        const off64_t bytes_copied = ClientRequests::current->copyFileRange(
             in.fd, out.fd, in.position, out.position, count - copied);
         if (bytes_copied == 0) {
             LOG("end of fd_in reached");

@@ -2,7 +2,7 @@
 #define CAPIO_POSIX_UTILS_DATA_HPP
 
 #include "cache.hpp"
-#include "handlers/capio_server_channel.hpp"
+#include "handlers/client_requests.hpp"
 
 /**
  * Create the data caches of thread @p tid
@@ -64,7 +64,7 @@ inline void capio_set_fd_offset(const int fd, const off64_t offset) {
     read_cache->flush(fd);
     write_cache->flush();
     fd_table->setOffset(fd, offset);
-    CapioServerChannel::current->seek(fd, offset);
+    ClientRequests::current->seek(fd, offset);
 }
 
 #endif // CAPIO_POSIX_UTILS_DATA_HPP

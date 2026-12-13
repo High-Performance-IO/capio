@@ -4,7 +4,7 @@
 #include "calf/SyscallLogger.h"
 #include "common/syscall.hpp"
 #include "data.hpp"
-#include "handlers/capio_server_channel.hpp"
+#include "handlers/client_requests.hpp"
 #include "utils/tid.hpp"
 
 /**
@@ -31,9 +31,9 @@ inline void initialize_new_thread(const bool wait = false) {
     START_LOG(capio_tid(), "call(tid=%d, pid=%d, app_name=%s)", capio_tid(), pid, capio_app_name);
 
     initialize_data_queues(capio_tid());
-    CapioServerChannel::current = new CapioServerChannel(capio_tid());
+    ClientRequests::current = new ClientRequests(capio_tid());
 
-    CapioServerChannel::current->handshake(pid, capio_app_name, wait);
+    ClientRequests::current->handshake(pid, capio_app_name, wait);
     LOG("Starting child thread %d", capio_tid());
     syscall_no_intercept_flag = flag_was_set;
 }
@@ -50,7 +50,7 @@ inline void initialize_new_thread(const bool wait = false) {
 inline void announce_inherited_descriptors_fs() {
     START_LOG(capio_tid(), "call()");
     for (const int fd : fd_table->fds()) {
-        CapioServerChannel::current->createFs(fd_table->path(fd), fd, CAPIO_FS_NOT_PRODUCED);
+        ClientRequests::current->createFs(fd_table->path(fd), fd, CAPIO_FS_NOT_PRODUCED);
     }
 }
 
@@ -64,7 +64,7 @@ inline void hook_clone_parent(long child_tid) {
     // A child process starts with no read cache and goes on from the offsets the server gives it,
     // which must be the ones it sees
     MEMORY_MODE({ read_cache->flush(); })
-    CapioServerChannel::current->clone(child_tid);
+    ClientRequests::current->clone(child_tid);
 }
 
 /**

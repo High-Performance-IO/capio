@@ -6,7 +6,7 @@
 #include <sys/syscall.h>
 
 #include "handlers/capio_read.hpp"
-#include "handlers/capio_server_channel.hpp"
+#include "handlers/client_requests.hpp"
 #include "utils/clone.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
@@ -17,7 +17,7 @@
 void CapioProcess::closeAllFs(const long tid) {
     START_LOG(tid, "call()");
     for (const int fd : fd_table->fds()) {
-        CapioServerChannel::current->close(fd, flush_capio_fd(fd));
+        ClientRequests::current->close(fd, flush_capio_fd(fd));
     }
 }
 
@@ -42,7 +42,7 @@ void CapioProcess::exitThread(const long tid, const bool whole_process) {
             closeAllFs(tid);
         }
     })
-    CapioServerChannel::current->exitGroup();
+    ClientRequests::current->exitGroup();
 }
 
 CPResult_t CapioProcess::fork() {
