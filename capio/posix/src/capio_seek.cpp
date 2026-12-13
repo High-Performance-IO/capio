@@ -11,7 +11,7 @@
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 
 // clang-format off: each variant keeps one of the two lines
 CPResult_t CapioSeek::lseek(int fd, off64_t offset, int whence, long tid) {

@@ -13,8 +13,8 @@
 
 #include "test_cache.hpp"
 #include "test_client_requests.hpp"
-#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/thread_context.hpp"
 
 #include "handlers/capio_write.hpp"
 
@@ -42,8 +42,7 @@ class WriteReadCacheTest : public testing::Test {
     }
 
     static void TearDownTestSuite() {
-        TestCache::close();
-        TestClientRequests::close();
+        delete thread_context;
         destroy_filesystem();
     }
 
@@ -51,8 +50,7 @@ class WriteReadCacheTest : public testing::Test {
     // input_path on INPUT_FD. Each test uses its own tid so the shared-memory buffer names do not
     // collide.
     static void PrepareReadCacheWithPrefetchedInput(const long tid, const char *input_path) {
-        client_requests = new ClientRequests(tid);
-        initialize_data_queues(tid);
+        thread_context = new ThreadContext(tid);
         fd_table->add(INPUT_FD, input_path, 0, 0, O_RDONLY, false);
         TestCache::reads()._lines[0] = {INPUT_FD, nullptr, 256 * 1024, 8192, 0};
         // If the cache is flushed, flush() sends a seek request: supply the reply it awaits

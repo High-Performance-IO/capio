@@ -13,7 +13,7 @@
 #include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 
 // clang-format off: each variant keeps one of the two lines
 CPResult_t CapioRead::read(const int fd, void *buffer, const off64_t count, const long tid) {

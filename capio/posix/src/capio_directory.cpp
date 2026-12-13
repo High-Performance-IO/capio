@@ -13,7 +13,7 @@
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 #include "utils/umask.hpp"
 
 CPResult_t CapioDirectory::mkdirAt(int dirfd, const std::string_view &pathname, mode_t mode,
@@ -209,7 +209,7 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
     const std::filesystem::path new_dir_fd_path = get_dir_path(newdirfd);
     const std::filesystem::path new_path(newpath);
 
-    START_LOG(capio_tid(),
+    START_LOG(ThreadContext::currentTid(),
               "call(old_dir_fd_path=%s, old_path=%s, new_dir_fd_path=%s, newpath=%s, flags=%d)",
               old_dir_fd_path.c_str(), old_path.c_str(), new_dir_fd_path.c_str(), new_path.c_str(),
               flags);
@@ -299,8 +299,8 @@ CPResult_t CapioDirectory::renameAt(const int olddirfd, const char *oldpath, con
 
 CPResult_t CapioDirectory::readEntries(int fd, linux_dirent64 *buffer, off64_t count,
                                        bool is64bit) {
-    START_LOG(capio_tid(), "call(fd=%d, dirp=0x%08x, count=%ld, is64bit=%s)", fd, buffer, count,
-              is64bit ? "true" : "false");
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, dirp=0x%08x, count=%ld, is64bit=%s)", fd,
+              buffer, count, is64bit ? "true" : "false");
 
     if (fd_table->contains(fd)) {
         LOG("fd=%d, is a capio file descriptor", fd);
@@ -322,8 +322,8 @@ CPResult_t CapioDirectory::readEntries(int fd, linux_dirent64 *buffer, off64_t c
             }
         })
 
-        DBG(capio_tid(), [](char *buf, off64_t count) {
-            START_LOG(capio_tid(), "call (count=%ld)", count);
+        DBG(ThreadContext::currentTid(), [](char *buf, off64_t count) {
+            START_LOG(ThreadContext::currentTid(), "call (count=%ld)", count);
             struct linux_dirent64 *d;
             LOG("%25s %12s %13s %15s   %s", "INODE", "TYPE", "RECORD_LENGTH", "OFFSET", "NAME");
             for (off64_t bpos = 0, i = 0; bpos < count && i < 10; i++) {
@@ -365,7 +365,7 @@ void CapioDirectory::followKernelCurrentDir() {
 }
 
 CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
-    START_LOG(capio_tid(), "call(path=%s)", pathname.data());
+    START_LOG(ThreadContext::currentTid(), "call(path=%s)", pathname.data());
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
@@ -404,7 +404,7 @@ CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
         FS_MODE({
             // A real directory: wait for it, then the kernel changes directory as for any other
             // path
-            cache->requestConsent(path, capio_tid(), __FUNCTION__);
+            cache->requestConsent(path, ThreadContext::currentTid(), __FUNCTION__);
             const long ret = syscall_no_intercept(SYS_chdir, pathname.data());
             if (ret == 0) {
                 set_current_dir(path);
@@ -423,7 +423,7 @@ CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
 }
 
 CPResult_t CapioDirectory::fchdir(const int fd) {
-    START_LOG(capio_tid(), "call(fd=%d)", fd);
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
     MEMORY_MODE({
         if (fd_table->contains(fd)) {
@@ -441,7 +441,7 @@ CPResult_t CapioDirectory::fchdir(const int fd) {
 
 CPResult_t CapioDirectory::getcwd(char *buf, const size_t size) {
     FS_MODE({ return CAPIO_TO_KERNEL; })
-    START_LOG(capio_tid(), "call(buf=0x%08x, size=%ld)", buf, size);
+    START_LOG(ThreadContext::currentTid(), "call(buf=0x%08x, size=%ld)", buf, size);
 
     const std::filesystem::path &cwd = get_current_dir();
 

@@ -11,7 +11,7 @@
 #include "utils/clone.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 #include "utils/umask.hpp"
 
 void CapioProcess::closeAllFs(const long tid) {
@@ -49,12 +49,12 @@ CPResult_t CapioProcess::fork() {
 #ifdef SYS_fork
     auto pid = static_cast<pid_t>(syscall_no_intercept(SYS_fork));
     if (pid == 0) {
-        capio_reset_tid(); // the child has the id of its parent until here
+        ThreadContext::resetTid(); // the child has the id of its parent until here
     }
-    START_LOG(capio_tid(), "call(pid=%ld)", pid);
+    START_LOG(ThreadContext::currentTid(), "call(pid=%ld)", pid);
 
     if (pid == 0) { // child
-        initialize_new_thread();
+        ThreadContext::initialize();
     }
 
     return pid;
@@ -64,7 +64,7 @@ CPResult_t CapioProcess::fork() {
 }
 
 CPResult_t CapioProcess::execve() {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(ThreadContext::currentTid(), "call()");
 
     // Nothing is closed before the exec works. The snapshot tells the program after it which
     // descriptors the kernel closed (close-on-exec), and that program tells the server.
@@ -107,7 +107,7 @@ CPResult_t CapioProcess::umask(const mode_t mask) {
 CPResult_t CapioProcess::ioctl([[maybe_unused]] const int fd,
                                [[maybe_unused]] const unsigned long request,
                                [[maybe_unused]] const long arg) {
-    START_LOG(capio_tid(), "call(fd=%d, request=%lu)", fd, request);
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, request=%lu)", fd, request);
 
     FS_MODE({
         // A real descriptor: the kernel runs it. FICLONE(dest, src) is an instant snapshot of src,
@@ -120,7 +120,7 @@ CPResult_t CapioProcess::ioctl([[maybe_unused]] const int fd,
                 static_cast<int>(reinterpret_cast<const struct file_clone_range *>(arg)->src_fd);
         }
         if (source >= 0) {
-            CapioRead::waitForDataFs(source, 0, CAPIO_UNTIL_COMMIT_FS, capio_tid());
+            CapioRead::waitForDataFs(source, 0, CAPIO_UNTIL_COMMIT_FS, ThreadContext::currentTid());
         }
         return CAPIO_TO_KERNEL;
     })
@@ -135,7 +135,7 @@ CPResult_t CapioProcess::ioctl([[maybe_unused]] const int fd,
 }
 
 CPResult_t CapioProcess::syncFileRange([[maybe_unused]] const int fd) {
-    START_LOG(capio_tid(), "call(fd=%d)", fd);
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
     MEMORY_MODE({
         if (fd_table->contains(fd)) {

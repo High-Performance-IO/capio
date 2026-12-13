@@ -8,7 +8,7 @@
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 #include "utils/umask.hpp"
 
 CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int flags, mode_t mode,

@@ -16,7 +16,7 @@
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 
 CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset, const long tid) {
     START_LOG(tid, "call(fd=%d, offset=0x%08x)", fd, offset);

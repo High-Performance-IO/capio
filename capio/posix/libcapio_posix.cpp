@@ -14,7 +14,7 @@
 #include "utils/clone.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 #include "utils/umask.hpp"
 
 #ifdef CAPIO_LOG
@@ -58,19 +58,19 @@ static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3,
     // is set up, its own system calls (malloc's, for instance) go to the kernel, through
     // syscall_no_intercept_flag.
     // Before the log of the hook: the logger of a thread issues its system calls through the
-    // handler that initialize_new_thread sets. Until then it uses libc's syscall(), which comes
+    // handler that ThreadContext::initialize sets. Until then it uses libc's syscall(), which comes
     // back here, and logs again, until the stack is gone.
-    const bool set_up_now = client_requests == nullptr;
+    const bool set_up_now = thread_context == nullptr;
     if (set_up_now) {
         if (syscall_number == SYS_exit || syscall_number == SYS_exit_group) {
             return 1;
         }
-        initialize_new_thread();
+        ThreadContext::initialize();
     }
 
-    START_LOG(capio_tid(), "call(syscall_number=%ld, syscall_name=%s)", syscall_number,
-              sys_num_to_string(syscall_number).c_str());
-    DBG(capio_tid(), [&] {
+    START_LOG(ThreadContext::currentTid(), "call(syscall_number=%ld, syscall_name=%s)",
+              syscall_number, sys_num_to_string(syscall_number).c_str());
+    DBG(ThreadContext::currentTid(), [&] {
         if (set_up_now) {
             LOG("Thread not initialized by libcapio: initialized it");
         }
@@ -104,7 +104,7 @@ static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3,
             << "|  syscall(" << syscall_number << ", arg0:" << arg0 << ", arg1:" << arg1
             << ", arg2:" << arg2 << ", arg3:" << arg3 << ", arg4:" << arg4 << ", arg5: " << arg5
             << ")" << std::endl
-            << "|  TID of offending thread: " << capio_tid() << std::endl
+            << "|  TID of offending thread: " << ThreadContext::currentTid() << std::endl
             << "|  PID of offending thread: " << syscall_no_intercept(SYS_getpid) << std::endl
             << "|  PPID of offending thread: " << syscall_no_intercept(SYS_getppid) << std::endl
             << "|  " << std::endl
@@ -130,9 +130,9 @@ static __attribute__((constructor)) void init() {
     FileDescriptorTable::protectAcrossFork();
     // After the handlers of the table, so that the child has a free lock
     FS_MODE({ pthread_atfork(nullptr, nullptr, announce_inherited_descriptors_fs); })
-    client_requests = new ClientRequests(capio_tid());
-    init_filesystem(capio_tid()); // with the descriptors of the program before an exec, if any
-    initialize_new_thread();
+    // with the descriptors of the program before an exec, if any
+    init_filesystem(ThreadContext::currentTid());
+    ThreadContext::initialize();
     FS_MODE({
         // The program after an exec, e.g. the child of a fork, writes the files it got too
         for (const int fd : fd_table->fds()) {
@@ -151,8 +151,8 @@ static __attribute__((constructor)) void init() {
         client_requests->close(fd);
     }
 
-    intercept_hook_point_clone_child  = hook_clone_child;
-    intercept_hook_point_clone_parent = hook_clone_parent;
+    intercept_hook_point_clone_child  = ThreadContext::cloneChild;
+    intercept_hook_point_clone_parent = ThreadContext::cloneParent;
     intercept_hook_point              = hook;
 
     ENABLE_LOGGER();

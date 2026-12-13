@@ -13,15 +13,16 @@
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 
 blkcnt_t CapioStat::nblocks(off64_t file_size) {
     return (file_size % 4096 == 0) ? (file_size / 512) : (file_size / 512 + 8);
 }
 
 void CapioStat::fillStatbuf(struct stat *statbuf, const struct stat &file, ino_t inode) {
-    START_LOG(capio_tid(), "call(statbuf=0x%08x, file_size=%ld, mode=%o, inode=%ul)", statbuf,
-              file.st_size, file.st_mode, inode);
+    START_LOG(ThreadContext::currentTid(),
+              "call(statbuf=0x%08x, file_size=%ld, mode=%o, inode=%ul)", statbuf, file.st_size,
+              file.st_mode, inode);
 
     *statbuf = file; // size, kind, permissions, owner and times
     if (S_ISDIR(file.st_mode)) {
@@ -38,8 +39,8 @@ void CapioStat::fillStatbuf(struct stat *statbuf, const struct stat &file, ino_t
 void CapioStat::fillStatxbuf(struct statx *statxbuf, const struct stat &file, ino_t inode,
                              int mask) {
     const off64_t file_size = S_ISDIR(file.st_mode) ? 4096 : file.st_size;
-    START_LOG(capio_tid(), "call(filesize=%ld, mode=%o, inode=%d, mask=%d)", file_size,
-              file.st_mode, inode, mask);
+    START_LOG(ThreadContext::currentTid(), "call(filesize=%ld, mode=%o, inode=%d, mask=%d)",
+              file_size, file.st_mode, inode, mask);
 
     const auto time = [](const timespec &from) {
         return statx_timestamp{from.tv_sec, static_cast<__u32>(from.tv_nsec), 0};
