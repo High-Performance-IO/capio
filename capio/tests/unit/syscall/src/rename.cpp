@@ -165,6 +165,20 @@ TEST(SystemCallTest, TestRenameWithInvalidFlagsFails) {
     EXPECT_EQ(unlink("rename_flags"), 0);
 }
 
+TEST(SystemCallTest, TestRenameOutsideCapioDir) {
+    char outside[] = "/tmp/capio_rename_outside_XXXXXX";
+    ASSERT_NE(mkdtemp(outside), nullptr);
+    const std::string source      = std::string(outside) + "/a";
+    const std::string destination = std::string(outside) + "/b";
+    write_file(source.c_str(), "AB");
+
+    EXPECT_EQ(rename(source.c_str(), destination.c_str()), 0);
+    EXPECT_EQ(read_file(destination.c_str()), "AB");
+
+    EXPECT_EQ(unlink(destination.c_str()), 0);
+    EXPECT_EQ(rmdir(outside), 0);
+}
+
 // Memory variant: the file is copied to its new name on disk, where CAPIO does not look for it,
 // and the source stays. Disabled: the open of the new name waits for a producer forever.
 TEST(SystemCallTest, DISABLED_TestRenameFromOutsideIntoCapioDir) {
