@@ -9,9 +9,8 @@
 
 #include "common/env.hpp"
 
+#include "handlers/cache.hpp"
 #include "handlers/client_requests.hpp"
-#include "handlers/data_cache.hpp"
-#include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
@@ -73,7 +72,7 @@ CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat
     const std::filesystem::path absolute_path(pathname);
     if (is_capio_path(absolute_path)) {
         MEMORY_MODE({
-            data_cache->flushWrites();
+            cache->flushWrites();
             const auto file = client_requests->stat(absolute_path);
             if (file.st_size == -1) {
                 return -ENOENT;
@@ -91,7 +90,7 @@ CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat
         })
         FS_MODE({
             // The kernel runs it, once the file is there
-            consent_request_cache->consent_request(absolute_path, tid, __FUNCTION__);
+            cache->requestConsent(absolute_path, tid, __FUNCTION__);
             return CAPIO_TO_KERNEL;
         })
     }
@@ -203,7 +202,7 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
     }
 
     MEMORY_MODE({
-        data_cache->flushWrites();
+        cache->flushWrites();
         const auto file = client_requests->stat(path);
         if (file.st_size == -1) {
             return -ENOENT;
@@ -216,7 +215,7 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
     })
     FS_MODE({
         // The kernel runs it, once the file is there
-        consent_request_cache->consent_request(path, tid, __FUNCTION__);
+        cache->requestConsent(path, tid, __FUNCTION__);
         return CAPIO_TO_KERNEL;
     })
 }
@@ -226,7 +225,7 @@ CPResult_t CapioStat::fstat(int fd, struct stat *statbuf, long tid) {
 
     if (fd_table->contains(fd)) {
         MEMORY_MODE({
-            data_cache->flushWrites();
+            cache->flushWrites();
             const auto file = client_requests->fstat(fd);
             if (file.st_size == -1) {
                 return -ENOENT;
@@ -239,7 +238,7 @@ CPResult_t CapioStat::fstat(int fd, struct stat *statbuf, long tid) {
         })
         FS_MODE({
             // The kernel runs it, once the file is there
-            consent_request_cache->consent_request(fd_table->path(fd), tid, __FUNCTION__);
+            cache->requestConsent(fd_table->path(fd), tid, __FUNCTION__);
             return CAPIO_TO_KERNEL;
         })
     } else {
@@ -290,7 +289,7 @@ CPResult_t CapioStat::faccessat(int dirfd, const std::string_view &pathname, mod
     })
     FS_MODE({
         // The kernel runs it, once the file is there
-        consent_request_cache->consent_request(path, tid, __FUNCTION__);
+        cache->requestConsent(path, tid, __FUNCTION__);
         return CAPIO_TO_KERNEL;
     })
 }
@@ -350,7 +349,7 @@ CPResult_t CapioStat::fstatfs(int fd, [[maybe_unused]] struct statfs *buf, long 
     MEMORY_MODE({ return syscall_no_intercept(SYS_statfs, get_capio_dir().c_str(), buf); })
     FS_MODE({
         // The kernel runs it, once the file is there
-        consent_request_cache->consent_request(fd_table->path(fd), tid, __FUNCTION__);
+        cache->requestConsent(fd_table->path(fd), tid, __FUNCTION__);
         return CAPIO_TO_KERNEL;
     })
 }

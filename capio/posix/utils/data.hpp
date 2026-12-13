@@ -1,19 +1,12 @@
 #ifndef CAPIO_POSIX_UTILS_DATA_HPP
 #define CAPIO_POSIX_UTILS_DATA_HPP
 
-#include "cache.hpp"
-#include "handlers/data_cache.hpp"
+#include "handlers/cache.hpp"
 
 /**
- * Create the data caches of thread @p tid
+ * Create the caches of thread @p tid
  * @param tid
  */
-inline void initialize_data_queues(const long tid) {
-    data_cache = new DataCache(tid);
-    FS_MODE({
-        consent_request_cache = new ConsentRequestCache();
-        read_request_cache    = new ReadCacheFS();
-    })
-}
+inline void initialize_data_queues(const long tid) { cache = new Cache(tid); }
 
 #endif // CAPIO_POSIX_UTILS_DATA_HPP

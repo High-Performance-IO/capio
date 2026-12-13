@@ -5,9 +5,8 @@
 
 #include <linux/close_range.h>
 
+#include "handlers/cache.hpp"
 #include "handlers/client_requests.hpp"
-#include "handlers/data_cache.hpp"
-#include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
@@ -19,8 +18,8 @@ CPResult_t CapioClose::close(const int fd) {
         return CAPIO_TO_KERNEL;
     }
     MEMORY_MODE({
-        data_cache->flushWrites();
-        data_cache->flushReads(fd); // the number may be reused for another file
+        cache->flushWrites();
+        cache->flushReads(fd); // the number may be reused for another file
     })
     // The kernel closes first, then the server is told. FS variant: on NFS, close(2) is when the
     // data reaches the file server and when a full disk is reported, so the file must not be

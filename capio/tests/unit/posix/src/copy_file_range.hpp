@@ -18,8 +18,8 @@
 
 #include "handlers/capio_copy.hpp"
 
+#include "test_cache.hpp"
 #include "test_client_requests.hpp"
-#include "test_data_cache.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
@@ -72,7 +72,7 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
         }
         sem_close(requests_available);
         // The destructors remove the shared memory of the client.
-        TestDataCache::close();
+        TestCache::close();
         TestClientRequests::close();
         std::filesystem::remove_all(directory);
     }

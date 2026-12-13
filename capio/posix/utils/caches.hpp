@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_UTILS_CACHE
-#define CAPIO_SERVER_UTILS_CACHE
+#ifndef CAPIO_POSIX_UTILS_CACHES_HPP
+#define CAPIO_POSIX_UTILS_CACHES_HPP
 
 #include <algorithm>
 #include <array>
@@ -16,6 +16,9 @@
 #include <sys/stat.h>
 
 class WriteCache {
+    friend class Cache;
+    friend class ReadCache; // flushes the writes before it asks the server for data
+
   private:
     char *_cache;
     int _fd;
@@ -37,7 +40,7 @@ class WriteCache {
         }
     }
 
-  public:
+  protected:
     WriteCache(long tid, off64_t lines, off64_t line_size, const std::string &workflow_name)
         : _cache(nullptr), _fd(-1), _max_line_size(line_size), _actual_size(0),
           _queue(SHM_SPSC_PREFIX_WRITE + std::to_string(tid), lines, line_size, workflow_name) {}
@@ -97,6 +100,8 @@ class WriteCache {
  * yet: dropping the line sends the server the client's offset.
  */
 class ReadCache {
+    friend class Cache;
+
   private:
     /// The bytes data[offset, size) were prefetched for fd and not read yet. Free if fd is -1.
     struct Line {
@@ -163,7 +168,7 @@ class ReadCache {
         }
     }
 
-  public:
+  protected:
     ReadCache(long tid, off64_t lines, off64_t line_size, const std::string &workflow_name,
               WriteCache &writes)
         : _slots(lines), _max_line_size(line_size),
@@ -283,9 +288,11 @@ class ReadCache {
 /// @brief FS variant: block until the server lets a call on a path go on, as stat waits in the
 /// memory variant
 class ConsentRequestCache {
+    friend class Cache;
+
     std::unordered_set<std::string> received_consents;
 
-  public:
+  protected:
     void consent_request(const std::filesystem::path &path, const long tid,
                          const std::string &source_func) {
         START_LOG(capio_tid(), "call(path=%s, tid=%ld, source=%s)", path.c_str(), tid,
@@ -309,10 +316,12 @@ class ConsentRequestCache {
 
 /// @brief FS variant: block a read until the server says its bytes are on the file system
 class ReadCacheFS {
+    friend class Cache;
+
     // path -> bytes known to be readable, -1 for all of them: committed, or nothing to wait for
     std::unordered_map<std::string, off64_t> available_read_cache;
 
-  public:
+  protected:
     /// @brief Block until the first @p end_of_read bytes of the file of @p fd can be read
     void read(const int fd, const off64_t end_of_read, const long tid) {
         const std::string &path = fd_table->path(fd);
@@ -342,7 +351,4 @@ class ReadCacheFS {
     void setListedByKernel(const int fd) { available_read_cache[fd_table->path(fd)] = -1; }
 };
 
-inline thread_local ConsentRequestCache *consent_request_cache;
-inline thread_local ReadCacheFS *read_request_cache;
-
-#endif // CAPIO_SERVER_UTILS_CACHE
+#endif // CAPIO_POSIX_UTILS_CACHES_HPP

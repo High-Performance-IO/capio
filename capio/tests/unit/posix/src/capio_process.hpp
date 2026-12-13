@@ -18,8 +18,8 @@
 #include "handlers/capio_process.hpp"
 #include "handlers/exit_group.hpp"
 
+#include "test_cache.hpp"
 #include "test_client_requests.hpp"
-#include "test_data_cache.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
@@ -69,7 +69,7 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
         }
         close(open_fd);
         sem_close(requests_available);
-        TestDataCache::close();
+        TestCache::close();
         TestClientRequests::close();
         std::filesystem::remove(file);
     }

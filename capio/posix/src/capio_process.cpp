@@ -5,9 +5,9 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 
+#include "handlers/cache.hpp"
 #include "handlers/capio_read.hpp"
 #include "handlers/client_requests.hpp"
-#include "handlers/data_cache.hpp"
 #include "utils/clone.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
@@ -33,8 +33,8 @@ void CapioProcess::exitThread(const long tid, const bool whole_process) {
 
     LOG("Thread %d is a CAPIO thread: clean up", tid);
     MEMORY_MODE({
-        data_cache->flushReads();
-        data_cache->flushWrites();
+        cache->flushReads();
+        cache->flushWrites();
     })
     FS_MODE({
         // The end of a thread closes nothing: only the last one is the exit of the process
@@ -78,8 +78,8 @@ CPResult_t CapioProcess::execve() {
     }
     // The caches do not survive the exec: the server needs the data written, and the offsets read
     MEMORY_MODE({
-        data_cache->flushWrites();
-        data_cache->flushReads();
+        cache->flushWrites();
+        cache->flushReads();
     })
     // Named after the process: after the exec, its only thread has the process id, whichever
     // thread called it

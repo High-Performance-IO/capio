@@ -1,8 +1,7 @@
 #include "handlers/capio_descriptor.hpp"
 
+#include "handlers/cache.hpp"
 #include "handlers/client_requests.hpp"
-#include "handlers/data_cache.hpp"
-#include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
@@ -27,8 +26,8 @@ CPResult_t CapioDescriptor::dupOnto(const long tid, const int fd, const int fd2,
     if (fd2_is_capio && syscall_no_intercept(SYS_fcntl, fd, F_GETFD) >= 0) { // else nothing closes
         replaced = true;
         MEMORY_MODE({
-            data_cache->flushWrites();
-            data_cache->flushReads();
+            cache->flushWrites();
+            cache->flushReads();
         })
         FS_MODE({ error = flush_capio_fd(fd2); })
     }
