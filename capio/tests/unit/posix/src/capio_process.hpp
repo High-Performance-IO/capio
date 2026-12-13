@@ -16,7 +16,7 @@
 #include <unistd.h>
 
 #include "handlers/capio_process.hpp"
-#include "handlers/capio_syscall_adapter.hpp"
+#include "syscall/capio_syscall_adapter.hpp"
 
 #include "test_cache.hpp"
 #include "test_client_requests.hpp"

@@ -32,7 +32,7 @@ else ()
     execute_process(
             COMMAND ${CMAKE_COMMAND}
             -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
-            "${CMAKE_CURRENT_SOURCE_DIR}/syscall_intercept"
+            "${CMAKE_CURRENT_SOURCE_DIR}/syscall"
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/syscall_intercept"
     )
 

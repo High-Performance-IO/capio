@@ -16,7 +16,7 @@
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
 
-#include "handlers/capio_syscall_adapter.hpp"
+#include "syscall/capio_syscall_adapter.hpp"
 
 class ReadCacheCloseTest : public testing::Test {
   protected:

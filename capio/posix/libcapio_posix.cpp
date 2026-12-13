@@ -8,7 +8,7 @@
 
 #include "common/syscall.hpp"
 
-#include "handlers/capio_syscall_adapter.hpp"
+#include "syscall/capio_syscall_adapter.hpp"
 
 #include "utils/client_requests.hpp"
 #include "utils/clone.hpp"

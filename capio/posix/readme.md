@@ -5,7 +5,7 @@ This folder contains syscall handlers for capio.
 ## Implement a new systemcall
 
 The work of each system call is done by the classes of `handlers/` (declarations) and `src/` (code), one for each domain.
-`CapioSyscallAdapter` (`handlers/capio_syscall_adapter.hpp`) is the level above them: for each system call it has a
+`CapioSyscallAdapter` (`syscall/capio_syscall_adapter.hpp`) is the level above them: for each system call it has a
 member with the following signature:
 
 ```
