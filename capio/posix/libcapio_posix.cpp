@@ -7,6 +7,7 @@
 
 #include "utils/clone.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/umask.hpp"
 
 #include "handlers.hpp"
 
