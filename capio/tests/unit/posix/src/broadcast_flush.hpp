@@ -11,9 +11,9 @@
 #include "utils/cache.hpp"
 #undef private
 
+#include "test_channel.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
 
 #include "handlers/close.hpp"
 
@@ -24,8 +24,7 @@ class ReadCacheCloseTest : public testing::Test {
     static void TearDownTestSuite() {
         delete read_cache;
         delete write_cache;
-        delete buf_requests;
-        delete buff_response;
+        TestChannel::close();
         destroy_filesystem();
     }
 
@@ -33,14 +32,14 @@ class ReadCacheCloseTest : public testing::Test {
     // cache that holds a pending, not-yet-flushed buffer on fd. Each test uses its own
     // tid so the shared-memory buffer names do not collide.
     static int PreparePendingReadCache(const long tid) {
-        constexpr int fd = 2;
-        init_client(tid);
+        constexpr int fd            = 2;
+        CapioServerChannel::current = new CapioServerChannel(tid);
         initialize_data_queues(tid);
         fd_table->add(fd, "/capio/file_0.dat", 0, 0, O_RDONLY, false);
         read_cache->_lines[0]   = {fd, nullptr, 200, 100, 0};
-        // The pending flush() issues a seek_request(); supply the reply it awaits.
+        // The pending flush() sends a seek request; supply the reply it awaits.
         constexpr off64_t reply = 0;
-        buff_response->write(&reply);
+        TestChannel::responses().write(&reply);
         return fd;
     }
 

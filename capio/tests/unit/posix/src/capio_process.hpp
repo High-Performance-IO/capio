@@ -18,10 +18,10 @@
 #include "handlers/capio_process.hpp"
 #include "handlers/exit_group.hpp"
 
+#include "test_channel.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
 
 #include "file_descriptor_table.hpp" // MockSyscalls, forkKeepingCoverage, exitChild
 
@@ -36,15 +36,17 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
 
     sem_t *requests_available = nullptr;
     std::filesystem::path file;
-    int open_fd = -1;
+    int open_fd      = -1;
+    long channel_tid = 0;
 
     static void SetUpTestSuite() { init_filesystem(); }
     static void TearDownTestSuite() { destroy_filesystem(); }
 
     void SetUp() override {
-        static long next_tid = 3500;
-        const long tid       = next_tid++;
-        init_client(tid);
+        static long next_tid        = 3500;
+        const long tid              = next_tid++;
+        channel_tid                 = tid;
+        CapioServerChannel::current = new CapioServerChannel(tid);
         initialize_data_queues(tid);
         const std::string channel = get_capio_workflow_name() + SHM_SEM_ELEMS + SHM_COMM_CHAN_NAME;
         requests_available        = sem_open(channel.c_str(), 0);
@@ -68,8 +70,7 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
         sem_close(requests_available);
         delete read_cache;
         delete write_cache;
-        delete buf_requests;
-        delete buff_response;
+        TestChannel::close();
         std::filesystem::remove(file);
     }
 
@@ -81,7 +82,7 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
 
     static std::string nextRequest() {
         char request[CAPIO_REQ_MAX_SIZE];
-        buf_requests->read(request);
+        TestChannel::requests().read(request);
         return request;
     }
 
@@ -102,14 +103,14 @@ TEST_F(CapioProcessTest, exitGroupTellsTheServer) {
     EXPECT_EQ(exit_group_handler(0, 0, 0, 0, 0, 0), CAPIO_TO_KERNEL);
 
     ASSERT_EQ(pendingRequests(), 1);
-    EXPECT_EQ(nextRequest(), exitRequest(capio_tid()));
+    EXPECT_EQ(nextRequest(), exitRequest(channel_tid));
 }
 
 TEST_F(CapioProcessTest, closeAllFsAnnouncesTheCloseOfEveryDescriptor) {
-    closeAllFs(42);
+    closeAllFs(channel_tid);
 
     ASSERT_EQ(pendingRequests(), 1);
-    EXPECT_EQ(nextRequest(), closeRequest(42, open_fd));
+    EXPECT_EQ(nextRequest(), closeRequest(channel_tid, open_fd));
     // the kernel closes the descriptor itself, at the exit
     EXPECT_NE(fcntl(open_fd, F_GETFD), -1);
 }

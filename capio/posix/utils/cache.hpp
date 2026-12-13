@@ -8,8 +8,9 @@
 #include "common/dirent.hpp"
 #include "common/queue.hpp"
 
-#include "requests.hpp"
+#include "handlers/capio_server_channel.hpp"
 
+#include "utils/filesystem.hpp"
 #include "utils/tid.hpp"
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -41,7 +42,6 @@ class ReadCache {
 
     static constexpr std::size_t MAX_LINES = 8;
 
-    long _tid;
     off64_t _slots, _max_line_size;
     uint64_t _received = 0; ///< slots of the queue received from the server so far
     int _last_fd       = -1;
@@ -64,7 +64,7 @@ class ReadCache {
 
     void _drop(Line &line) const {
         if (fd_table->contains(line.fd)) {
-            seek_request(line.fd, fd_table->offset(line.fd), _tid);
+            CapioServerChannel::current->seek(line.fd, fd_table->offset(line.fd));
         }
         line = Line{};
     }
@@ -97,7 +97,7 @@ class ReadCache {
 
   public:
     ReadCache(long tid, off64_t lines, off64_t line_size, const std::string &workflow_name)
-        : _tid(tid), _slots(lines), _max_line_size(line_size),
+        : _slots(lines), _max_line_size(line_size),
           _queue(SHM_SPSC_PREFIX_READ + std::to_string(tid), lines, line_size, workflow_name) {}
 
     /// @brief Drop the lines of the file of @p fd, whichever descriptor read them: a write makes
@@ -175,19 +175,20 @@ class ReadCache {
             if (read_size > _max_line_size || is_getdents) {
                 LOG("count - remaining_bytes %ld > _max_line_size %ld", read_size, _max_line_size);
                 LOG("Reading exactly requested size");
-                off64_t end_of_read = is_getdents ? getdents_request(fd, read_size, is64bit, _tid)
-                                                  : read_request(fd, read_size, _tid);
+                off64_t end_of_read =
+                    is_getdents ? CapioServerChannel::current->getdents(fd, read_size, is64bit)
+                                : CapioServerChannel::current->read(fd, read_size);
                 // The server sends what follows the bytes taken from the cache, already copied
-                bytes_read          = end_of_read - file_offset;
+                bytes_read             = end_of_read - file_offset;
                 const off64_t received = bytes_read - remaining_bytes;
                 _queue.read(reinterpret_cast<char *>(buffer), received);
                 _received += (received + _max_line_size - 1) / _max_line_size;
             } else {
                 LOG("count - remaining_bytes %ld <= _max_line_size %ld", read_size, _max_line_size);
                 LOG("Reading more to use pre fetching and caching");
-                off64_t end_of_read = is_getdents
-                                          ? getdents_request(fd, _max_line_size, is64bit, _tid)
-                                          : read_request(fd, _max_line_size, _tid);
+                off64_t end_of_read =
+                    is_getdents ? CapioServerChannel::current->getdents(fd, _max_line_size, is64bit)
+                                : CapioServerChannel::current->read(fd, _max_line_size);
                 LOG("request return value is %ld", end_of_read);
                 const off64_t size = end_of_read - file_offset - remaining_bytes;
                 LOG("ReaderCache actual size, after requested read is: %ld bytes", size);
@@ -212,7 +213,6 @@ class ReadCache {
 class WriteCache {
   private:
     char *_cache;
-    long _tid;
     int _fd;
     off64_t _max_line_size, _actual_size;
     SPSCQueue _queue;
@@ -234,14 +234,14 @@ class WriteCache {
 
   public:
     WriteCache(long tid, off64_t lines, off64_t line_size, const std::string &workflow_name)
-        : _cache(nullptr), _tid(tid), _fd(-1), _max_line_size(line_size), _actual_size(0),
+        : _cache(nullptr), _fd(-1), _max_line_size(line_size), _actual_size(0),
           _queue(SHM_SPSC_PREFIX_WRITE + std::to_string(tid), lines, line_size, workflow_name) {}
 
     inline void flush() {
         START_LOG(capio_tid(), "call()");
 
         if (_actual_size != 0) {
-            write_request(_fd, _actual_size, _tid);
+            CapioServerChannel::current->write(_fd, _actual_size);
             _cache       = nullptr;
             _actual_size = 0;
         }
@@ -267,7 +267,7 @@ class WriteCache {
             if (count - _actual_size > _max_line_size) {
                 LOG("count - _actual_size %ld > _max_line_size %ld", count - _actual_size,
                     _max_line_size);
-                write_request(_fd, count, _tid);
+                CapioServerChannel::current->write(_fd, count);
                 _queue.write(reinterpret_cast<const char *>(buffer), count);
             } else {
                 LOG("count - _actual_size %ld <= _max_line_size %ld", count - _actual_size,
@@ -295,7 +295,7 @@ class ConsentRequestCache {
             return;
         }
         // 0 holds only now: the path may be created or committed later
-        if (consent_to_proceed_request(path, tid, source_func) != 0) {
+        if (CapioServerChannel::current->consentToProceed(path, source_func) != 0) {
 #ifdef SYS_statx
             // NFS may still have the size from before the wait cached
             struct statx fresh{};
@@ -324,7 +324,7 @@ class ReadCacheFS {
             (known->second == -1 || end_of_read <= known->second)) {
             return;
         }
-        available_read_cache[path] = read_request_fs(fd, end_of_read, tid);
+        available_read_cache[path] = CapioServerChannel::current->readFs(fd, end_of_read);
 #ifdef SYS_statx
         // NFS may still have the old size cached, and would answer end of file
         struct statx fresh{};

@@ -9,10 +9,10 @@
 
 #include "common/constants.hpp"
 
+#include "handlers/capio_server_channel.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
 #include "utils/tid.hpp"
 #include "utils/umask.hpp"
 
@@ -49,7 +49,7 @@ CPResult_t CapioDirectory::mkdirAt(int dirfd, const std::string_view &pathname, 
             if (fd_table->containsPath(path)) {
                 return -EEXIST;
             }
-            const off64_t res = mkdir_request(path, tid, capio_creation_mode(mode));
+            const off64_t res = CapioServerChannel::current->mkdir(path, capio_creation_mode(mode));
             if (res == 1) { // the server has the directory already
                 return -EEXIST;
             }
@@ -61,7 +61,7 @@ CPResult_t CapioDirectory::mkdirAt(int dirfd, const std::string_view &pathname, 
             // Announced once it worked: a failed mkdir must not make a producer
             const long res = syscall_no_intercept(SYS_mkdirat, dirfd, pathname.data(), mode);
             if (res == 0) {
-                create_request_fs(path, -1, CAPIO_FS_PRODUCED, tid);
+                CapioServerChannel::current->createFs(path, -1, CAPIO_FS_PRODUCED);
             }
             return res;
         })
@@ -107,7 +107,7 @@ CPResult_t CapioDirectory::rmdir(const std::string_view &pathname, long tid) {
         }
         // The server replies 1 when it removed the directory and 2 when it had no such directory,
         // or asks to skip an excluded path. 1 is not rmdir's result: success is 0.
-        off64_t res = rmdir_request(path, tid);
+        off64_t res = CapioServerChannel::current->rmdir(path);
         if (res == CAPIO_REPLY_EXCLUDED) {
             return CAPIO_TO_KERNEL;
         }
@@ -139,7 +139,7 @@ CPResult_t CapioDirectory::unlinkAbs(const std::filesystem::path &abs_path, long
     }
 
     MEMORY_MODE({
-        const off64_t res = unlink_request(abs_path, tid);
+        const off64_t res = CapioServerChannel::current->unlink(abs_path);
         if (res == CAPIO_REPLY_EXCLUDED) {
             return CAPIO_TO_KERNEL;
         }
@@ -241,7 +241,8 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
             new_is_capio ? fd_table->renamePath(old_path_abs, new_path_abs)
                          : fd_table->removePath(old_path_abs);
         }
-        rename_request_fs(old_path_abs, old_is_capio, new_path_abs, new_is_capio, capio_tid());
+        CapioServerChannel::current->renameFs(old_path_abs, old_is_capio, new_path_abs,
+                                              new_is_capio);
         return res;
     })
 
@@ -251,7 +252,8 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
         if ((flags & ~RENAME_NOREPLACE) != 0) {
             return -EINVAL;
         }
-        const off64_t old_access = old_is_capio ? access_request(old_path_abs, capio_tid()) : 0;
+        const off64_t old_access =
+            old_is_capio ? CapioServerChannel::current->access(old_path_abs) : 0;
         if (old_access == CAPIO_REPLY_EXCLUDED) { // excluded from CAPIO
             return CAPIO_TO_KERNEL;
         }
@@ -264,11 +266,11 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
         if (is_prefix(old_path_abs, new_path_abs)) {
             // Into a directory's own subtree, or under a file, which is not a directory
             const bool old_is_dir =
-                !old_is_capio || S_ISDIR(stat_request(old_path_abs, capio_tid()).st_mode);
+                !old_is_capio || S_ISDIR(CapioServerChannel::current->stat(old_path_abs).st_mode);
             return old_is_dir ? -EINVAL : -ENOTDIR;
         }
         if ((flags & RENAME_NOREPLACE) != 0 &&
-            (new_is_capio ? access_request(new_path_abs, capio_tid()) == 0
+            (new_is_capio ? CapioServerChannel::current->access(new_path_abs) == 0
                           : syscall_no_intercept(SYS_faccessat, AT_FDCWD, new_path_abs.c_str(),
                                                  F_OK) == 0)) {
             return -EEXIST;
@@ -280,7 +282,7 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
             fd_table->renamePath(old_path_abs, new_path_abs);
             // The server answers 1 if it does not have the file
             const off64_t res =
-                rename_request(capio_tid(), old_path_abs, new_path_abs, new_is_capio);
+                CapioServerChannel::current->rename(old_path_abs, new_path_abs, new_is_capio);
             return res == 0 ? 0 : -ENOENT;
         }
         std::error_code error; // moved into CAPIO_DIR from outside
@@ -383,7 +385,7 @@ CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
 
     if (is_capio_path(path)) {
         MEMORY_MODE({
-            const off64_t res = access_request(path, capio_tid());
+            const off64_t res = CapioServerChannel::current->access(path);
             if (res == CAPIO_REPLY_EXCLUDED) {
                 // Excluded from CAPIO: the kernel's. By the resolved path, as the kernel stays in
                 // the directory before a chdir into CAPIO_DIR
@@ -396,7 +398,7 @@ CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
             if (res < 0) {
                 return -ENOENT;
             }
-            if (!S_ISDIR(stat_request(path, capio_tid()).st_mode)) {
+            if (!S_ISDIR(CapioServerChannel::current->stat(path).st_mode)) {
                 return -ENOTDIR;
             }
             set_current_dir(path);

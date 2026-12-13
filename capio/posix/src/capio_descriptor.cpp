@@ -1,10 +1,10 @@
 #include "handlers/capio_descriptor.hpp"
 
+#include "handlers/capio_server_channel.hpp"
 #include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
 #include "utils/tid.hpp"
 #include "utils/umask.hpp"
 
@@ -44,12 +44,12 @@ CPResult_t CapioDescriptor::dupOnto(const long tid, const int fd, const int fd2,
     if (fd2_is_capio) {
         fd_table->remove(fd2);
         if (replaced) {
-            close_request(fd2, tid, error);
+            CapioServerChannel::current->close(fd2, error);
         }
     }
     if (fd_is_capio) {
         fd_table->dup(fd, fd2, (flags & O_CLOEXEC) == O_CLOEXEC);
-        dup_request(fd, fd2, tid);
+        CapioServerChannel::current->dup(fd, fd2);
     }
     return res;
 }
@@ -67,7 +67,7 @@ long CapioDescriptor::fcntlDupFd(long tid, int fd, int min_fd, bool is_cloexec) 
         return res;
     }
     fd_table->dup(fd, static_cast<int>(res), is_cloexec);
-    dup_request(fd, static_cast<int>(res), tid);
+    CapioServerChannel::current->dup(fd, static_cast<int>(res));
     return res;
 }
 
@@ -128,7 +128,7 @@ CPResult_t CapioDescriptor::dup(const int fd) {
             }
         })
         fd_table->dup(fd, res, false);
-        dup_request(fd, res, capio_tid());
+        CapioServerChannel::current->dup(fd, res);
 
         return res;
     }

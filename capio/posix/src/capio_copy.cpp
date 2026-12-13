@@ -12,10 +12,10 @@
 #include "common/env.hpp"
 
 #include "handlers/capio_read.hpp"
+#include "handlers/capio_server_channel.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
 #include "utils/tid.hpp"
 
 CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset, const long tid) {
@@ -29,7 +29,7 @@ CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset, const lo
     if (end.is_capio) {
         // the file size must count the data still in the write cache
         write_cache->flush();
-        const auto file = fstat_request(fd, tid);
+        const auto file = CapioServerChannel::current->fstat(fd);
         end.is_open     = true;
         end.flags       = fd_table->flags(fd);
         end.is_dir      = S_ISDIR(file.st_mode);
@@ -62,9 +62,9 @@ CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset, const lo
     return end;
 }
 
-void CapioCopy::seekEnd(const CPCopyFileRangeEnd_t &end, const long tid) {
+void CapioCopy::seekEnd(const CPCopyFileRangeEnd_t &end) {
     if (fd_table->offset(end.fd) != end.position) {
-        capio_set_fd_offset(end.fd, end.position, tid);
+        capio_set_fd_offset(end.fd, end.position);
     }
 }
 
@@ -73,7 +73,7 @@ off64_t CapioCopy::readEnd(CPCopyFileRangeEnd_t &end, char *buffer, const off64_
     START_LOG(tid, "call(fd=%d, count=%ld)", end.fd, count);
 
     if (end.is_capio) {
-        seekEnd(end, tid);
+        seekEnd(end);
         const off64_t bytes_read = capio_cached_read(end.fd, buffer, count);
         end.position += bytes_read;
         return bytes_read;
@@ -94,7 +94,7 @@ off64_t CapioCopy::writeEnd(CPCopyFileRangeEnd_t &end, const char *buffer, const
     START_LOG(tid, "call(fd=%d, count=%ld)", end.fd, count);
 
     if (end.is_capio) {
-        seekEnd(end, tid);
+        seekEnd(end);
         capio_cached_write(end.fd, buffer, count);
         end.position += count;
         return count;
@@ -141,10 +141,10 @@ void CapioCopy::finishEnd(CPCopyFileRangeEnd_t &end, const off64_t copied, const
         *end.offset += copied;
         if (end.is_capio) {
             end.position = end.saved_fd_offset;
-            seekEnd(end, tid);
+            seekEnd(end);
         }
     } else if (end.is_capio) {
-        seekEnd(end, tid);
+        seekEnd(end);
     }
 }
 
@@ -159,8 +159,8 @@ off64_t CapioCopy::onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
 
     off64_t copied = 0;
     while (copied < count) {
-        const off64_t bytes_copied =
-            copy_file_range_request(in.fd, out.fd, in.position, out.position, count - copied, tid);
+        const off64_t bytes_copied = CapioServerChannel::current->copyFileRange(
+            in.fd, out.fd, in.position, out.position, count - copied);
         if (bytes_copied == 0) {
             LOG("end of fd_in reached");
             break;

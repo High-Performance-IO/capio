@@ -9,10 +9,10 @@
 
 #include "common/env.hpp"
 
+#include "handlers/capio_server_channel.hpp"
 #include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
 #include "utils/tid.hpp"
 
 blkcnt_t CapioStat::nblocks(off64_t file_size) {
@@ -73,7 +73,7 @@ CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat
     if (is_capio_path(absolute_path)) {
         MEMORY_MODE({
             write_cache->flush();
-            const auto file = stat_request(absolute_path, tid);
+            const auto file = CapioServerChannel::current->stat(absolute_path);
             if (file.st_size == -1) {
                 return -ENOENT;
             }
@@ -203,7 +203,7 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
 
     MEMORY_MODE({
         write_cache->flush();
-        const auto file = stat_request(path, tid);
+        const auto file = CapioServerChannel::current->stat(path);
         if (file.st_size == -1) {
             return -ENOENT;
         }
@@ -226,7 +226,7 @@ CPResult_t CapioStat::fstat(int fd, struct stat *statbuf, long tid) {
     if (fd_table->contains(fd)) {
         MEMORY_MODE({
             write_cache->flush();
-            const auto file = fstat_request(fd, tid);
+            const auto file = CapioServerChannel::current->fstat(fd);
             if (file.st_size == -1) {
                 return -ENOENT;
             }
@@ -280,7 +280,7 @@ CPResult_t CapioStat::faccessat(int dirfd, const std::string_view &pathname, mod
         return CAPIO_TO_KERNEL;
     }
     MEMORY_MODE({
-        const off64_t res = access_request(path, tid);
+        const off64_t res = CapioServerChannel::current->access(path);
         if (res == CAPIO_REPLY_EXCLUDED) {
             return CAPIO_TO_KERNEL;
         }

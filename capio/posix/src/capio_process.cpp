@@ -6,18 +6,18 @@
 #include <sys/syscall.h>
 
 #include "handlers/capio_read.hpp"
+#include "handlers/capio_server_channel.hpp"
 #include "utils/clone.hpp"
 #include "utils/common.hpp"
 #include "utils/data.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
 #include "utils/tid.hpp"
 #include "utils/umask.hpp"
 
 void CapioProcess::closeAllFs(const long tid) {
     START_LOG(tid, "call()");
     for (const int fd : fd_table->fds()) {
-        close_request(fd, tid, flush_capio_fd(fd));
+        CapioServerChannel::current->close(fd, flush_capio_fd(fd));
     }
 }
 
@@ -42,7 +42,7 @@ void CapioProcess::exitThread(const long tid, const bool whole_process) {
             closeAllFs(tid);
         }
     })
-    exit_group_request(tid);
+    CapioServerChannel::current->exitGroup();
 }
 
 CPResult_t CapioProcess::fork() {

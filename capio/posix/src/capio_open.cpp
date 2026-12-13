@@ -5,9 +5,9 @@
 #include <fcntl.h>
 #include <sys/syscall.h>
 
+#include "handlers/capio_server_channel.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
 #include "utils/tid.hpp"
 #include "utils/umask.hpp"
 
@@ -54,8 +54,8 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             bool excl   = (flags & O_EXCL) == O_EXCL;
             if (excl) {
                 LOG("excl");
-                off64_t return_code =
-                    create_exclusive_request(fd, path, tid, capio_creation_mode(mode));
+                off64_t return_code = CapioServerChannel::current->createExclusive(
+                    fd, path, capio_creation_mode(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);
@@ -66,7 +66,8 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
                 }
             } else if (create) {
                 LOG("create");
-                off64_t return_code = create_request(fd, path, tid, capio_creation_mode(mode));
+                off64_t return_code =
+                    CapioServerChannel::current->create(fd, path, capio_creation_mode(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);
@@ -77,7 +78,7 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
                 }
             } else {
                 LOG("!excl && !create");
-                off64_t return_code = open_request(fd, path, tid);
+                off64_t return_code = CapioServerChannel::current->open(fd, path);
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);
@@ -101,7 +102,7 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
         })
         FS_MODE({
             const bool create = (flags & O_CREAT) == O_CREAT;
-            if (!create && !open_request_fs(path, tid)) {
+            if (!create && !CapioServerChannel::current->openFs(path)) {
                 return CAPIO_TO_KERNEL;
             }
             const int new_fd = static_cast<int>(
@@ -117,8 +118,8 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             // Who writes it produces it, also without O_CREAT. Announced once it worked: a failed
             // O_EXCL must not make a producer.
             const bool writes = create || (flags & O_ACCMODE) != O_RDONLY;
-            create_request_fs(path, new_fd, writes ? CAPIO_FS_PRODUCED : CAPIO_FS_NOT_PRODUCED,
-                              tid);
+            CapioServerChannel::current->createFs(
+                path, new_fd, writes ? CAPIO_FS_PRODUCED : CAPIO_FS_NOT_PRODUCED);
             return new_fd;
         })
     } else {
