@@ -6,6 +6,7 @@
 #include "file_descriptor_table.hpp"
 #include "path.hpp"
 #include "realpath.hpp"
+#include "write_cache.hpp"
 #include "write_read_cache.hpp"
 
 int main(int argc, char *argv[]) {
