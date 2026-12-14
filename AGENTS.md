@@ -7,18 +7,27 @@ when it writes or changes code. The file is a work in progress: it grows as more
 
 - No free functions in a component: everything is a member of a class, and the execution is the
   interaction of those classes.
+  The exception is the load-time constructor of the posix library, `init()`: it stays a free
+  function, not a member of `Interceptor`.
 - An object that several classes use is reached through a global pointer, declared after its class in
   the header: `inline thread_local ClientRequests *client_requests;` for one of each thread,
   `inline FileDescriptorTable *fd_table;` for one of the process. It is not a static member of the
   class. There is no other global state.
 - A class initialises its own state. Its constructor takes only what its owner alone knows, such as
   the thread id; the class reads its configuration itself.
-- An object made with `new` is assigned to its pointer where it is made
-  (`thread_context = new ThreadContext(tid);`), so that the code shows who holds it. An object that
-  is a member of another one sets its pointer in its own constructor (`cache = this;`). A destructor
-  clears the pointer to its object, if it still points to it.
-- No class assigns the pointer of another one. The exception is `fd_table`, which `ProcessState`
-  sets to the table it holds: the unit tests make other tables, which must not take its place.
+- **A class never assigns a global pointer to itself or to its members.** No `cache = this;` in a
+  constructor, no `fd_table = &_fdTable;`, and no destructor that clears the pointer. This has no
+  exception.
+- The assignment is explicit, written by the code that makes the object, where it makes it. It also
+  points the pointers to the members of the object, which the object gives with a getter:
+
+  ```cpp
+  thread_context  = new ThreadContext(tid);
+  cache           = &thread_context->getCache();
+  client_requests = &thread_context->getRequests();
+  ```
+
+  Whoever deletes an object clears the pointers in the same way.
 - The name of a class is in CamelCase. That of a class that handles system calls starts with `Capio`
   (`CapioClose`, `CapioDescriptor`); that of a class that holds state need not (`ClientRequests`,
   `FileDescriptorTable`).
