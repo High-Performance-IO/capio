@@ -69,30 +69,39 @@ inline void handle_read_reply(int tid, int fd, long count, off64_t file_size, of
 }
 
 inline void wait_for_data(const std::filesystem::path &path, const std::string &dest, int tid,
-                          int fd, off64_t count, off64_t offset, bool is_getdents) {
+                          int fd, off64_t count, off64_t offset, bool is_getdents, bool streams) {
     START_LOG(gettid(),
               "call(path=%s, dest=%s, tid=%d, fs=%d, count=%ld, offset=%ld, is_getdents=%s)",
               path.c_str(), dest.c_str(), tid, fd, count, offset, is_getdents ? "true" : "false");
 
     const CapioFile &c_file = storage_manager->get(path);
-    // wait that nbytes are written
-    c_file.waitForData(offset + count);
+    // wait that nbytes are written, or the whole file if the reader must not see it before
+    if (streams) {
+        c_file.waitForData(offset + count);
+    } else {
+        c_file.waitForCommit();
+    }
     serve_remote_read(path, dest, tid, fd, count, offset, c_file.isCommitted(), is_getdents);
 }
 
+/// @brief Serve a read of another server, at once or when the file allows it. A file that is not
+/// firable is held until its commit, except from its producers and from directory listings
 inline void handle_remote_read(const std::filesystem::path &path, const std::string &source,
-                               int tid, int fd, off64_t count, off64_t offset, bool is_getdents) {
+                               int tid, int fd, off64_t count, off64_t offset, int flags) {
+    const bool is_getdents = flags & REMOTE_READ_GETDENTS;
     START_LOG(gettid(),
               "call(path=%s, source=%s, tid=%d, fd=%d, count=%ld, offset=%ld, is_getdents=%s)",
               path.c_str(), source.c_str(), tid, fd, count, offset, is_getdents ? "true" : "false");
 
     CapioFile &c_file   = storage_manager->get(path);
     bool data_available = (offset + count <= c_file.getStoredSize());
-    if (c_file.isCommitted() || (CapioCLEngine::get().isFirable(path) && data_available)) {
+    const bool firable  = CapioCLEngine::get().isFirable(path);
+    if (c_file.isCommitted() || (firable && data_available)) {
         serve_remote_read(path, source, tid, fd, count, offset, c_file.isCommitted(), is_getdents);
     } else {
+        const bool streams = firable || is_getdents || (flags & REMOTE_READ_BY_PRODUCER);
         thread_manager().startWaiter(thread_name("read", path, source, "its data"), wait_for_data,
-                                     path, source, tid, fd, count, offset, is_getdents);
+                                     path, source, tid, fd, count, offset, is_getdents, streams);
     }
 }
 
@@ -122,17 +131,17 @@ inline void handle_remote_read_reply(const std::string &source, int tid, int fd,
     handle_read_reply(tid, fd, count, file_size, nbytes, complete, is_getdents);
 }
 
-/// "<tid> <fd> <count> <offset> <1 if a getdents> <path>"
+/// "<tid> <fd> <count> <offset> <REMOTE_READ_* flags> <path>"
 inline void remote_read_handler(const RemoteRequest &request) {
-    int tid, fd, is_getdents, path_start = 0;
+    int tid, fd, flags, path_start = 0;
     off64_t count, offset;
-    if (sscanf(request.get_content(), "%d %d %ld %ld %d %n", &tid, &fd, &count, &offset,
-               &is_getdents, &path_start) < 5 ||
+    if (sscanf(request.get_content(), "%d %d %ld %ld %d %n", &tid, &fd, &count, &offset, &flags,
+               &path_start) < 5 ||
         path_start == 0) {
         return;
     }
     handle_remote_read(request.get_content() + path_start, request.get_source(), tid, fd, count,
-                       offset, is_getdents);
+                       offset, flags);
 }
 
 inline void remote_read_reply_handler(const RemoteRequest &request) {
