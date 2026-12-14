@@ -4,6 +4,8 @@
 #include <atomic>
 #include <filesystem>
 
+#include "common/path.hpp"
+
 /**
  * @brief The real directory of the virtual "/" that the paths of the clients are relative to.
  *
@@ -44,11 +46,7 @@ class FsRoot {
 
     /// @brief The virtual path of @p real_path, a path under the root: the inverse of real()
     [[nodiscard]] std::filesystem::path virtualPath(const std::filesystem::path &real_path) const {
-        if (!known()) {
-            return real_path;
-        }
-        const auto relative = real_path.lexically_relative(_root);
-        return relative == "." ? std::filesystem::path("/") : "/" / relative;
+        return known() ? virtual_path(real_path, _root) : real_path;
     }
 };
 

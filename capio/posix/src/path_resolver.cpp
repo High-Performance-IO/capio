@@ -75,8 +75,7 @@ bool PathResolver::isCapioPath(const std::filesystem::path &path) {
 }
 
 std::string PathResolver::virtualPath(const std::filesystem::path &path) {
-    const auto relative = path.lexically_relative(capioDir());
-    return relative == "." ? "/" : "/" + relative.native();
+    return virtual_path(path, capioDir()).native();
 }
 
 std::filesystem::path PathResolver::normalPath(const std::filesystem::path &path) {

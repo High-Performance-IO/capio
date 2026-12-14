@@ -41,9 +41,9 @@ TEST_F(ProcessStateTest, TheObjectIsReachedThroughTheGlobalPointers) {
 TEST_F(ProcessStateTest, TheUmaskIsAppliedToTheModeOfANewFile) {
     const mode_t previous = syscall(SYS_umask, 0);
     syscall(SYS_umask, previous);
-    EXPECT_EQ(process_state->creationMode(0100666), 0666 & ~previous);
+    EXPECT_EQ(process_state->applyUmask(0100666), 0666 & ~previous);
     process_state->setUmask(01077);
-    EXPECT_EQ(process_state->creationMode(0100666), 0600);
+    EXPECT_EQ(process_state->applyUmask(0100666), 0600);
     process_state->setUmask(previous);
 }
 

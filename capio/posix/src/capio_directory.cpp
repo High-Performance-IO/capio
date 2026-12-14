@@ -47,7 +47,7 @@ CPResult_t CapioDirectory::mkdirAt(int dirfd, const std::string_view &pathname, 
             if (fd_table->containsPath(path)) {
                 return -EEXIST;
             }
-            const off64_t res = client_requests->mkdir(path, process_state->creationMode(mode));
+            const off64_t res = client_requests->mkdir(path, process_state->applyUmask(mode));
             if (res == 1) { // the server has the directory already
                 return -EEXIST;
             }

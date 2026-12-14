@@ -96,10 +96,14 @@ class ProcessState {
     [[nodiscard]] long flushFd(const int fd) const;
 
     /**
-     * @param mode the mode asked for a new file
-     * @return the permissions of a file created with @p mode
+     * The permissions a new file or directory gets when a program asks for @p mode, as the kernel
+     * computes them: without the bits of the umask. For the memory variant, where the kernel does
+     * not make the file and the server keeps the permissions that the client sends.
+     *
+     * @param mode the mode given to open, creat or mkdir
+     * @return the permission bits of @p mode that the umask does not remove
      */
-    [[nodiscard]] mode_t creationMode(const mode_t mode) const;
+    [[nodiscard]] mode_t applyUmask(const mode_t mode) const;
 
     /**
      * Keep the umask that the process has set.

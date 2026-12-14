@@ -52,7 +52,7 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             if (excl) {
                 LOG("excl");
                 off64_t return_code =
-                    client_requests->createExclusive(fd, path, process_state->creationMode(mode));
+                    client_requests->createExclusive(fd, path, process_state->applyUmask(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);
@@ -64,7 +64,7 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             } else if (create) {
                 LOG("create");
                 off64_t return_code =
-                    client_requests->create(fd, path, process_state->creationMode(mode));
+                    client_requests->create(fd, path, process_state->applyUmask(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);

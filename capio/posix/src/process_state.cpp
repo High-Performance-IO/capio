@@ -70,6 +70,6 @@ long ProcessState::flushFd(const int fd) const {
     return res < 0 && res != -EINTR ? -res : 0; // EINTR: the copy is closed anyway
 }
 
-mode_t ProcessState::creationMode(const mode_t mode) const { return mode & 07777 & ~_umask; }
+mode_t ProcessState::applyUmask(const mode_t mode) const { return mode & 07777 & ~_umask; }
 
 void ProcessState::setUmask(const mode_t mask) { _umask = mask & 0777; }

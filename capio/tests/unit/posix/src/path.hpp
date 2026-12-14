@@ -22,4 +22,11 @@ TEST(PathTest, OtherFilesAreNot) {
     EXPECT_FALSE(is_forbidden_path("/capio/f"));
 }
 
+TEST(VirtualPathTest, APathIsNamedFromTheRoot) {
+    EXPECT_EQ(virtual_path("/mnt/capio", "/mnt/capio"), "/");
+    EXPECT_EQ(virtual_path("/mnt/capio/f", "/mnt/capio"), "/f");
+    EXPECT_EQ(virtual_path("/mnt/capio/d/f", "/mnt/capio"), "/d/f");
+    EXPECT_EQ(virtual_path("/d/f", "/"), "/d/f");
+}
+
 #endif // CAPIO_TEST_UNIT_POSIX_PATH_HPP
