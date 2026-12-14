@@ -136,7 +136,7 @@ CPResult_t CapioStat::statAt(int dirfd, const std::string_view &pathname, struct
             return statPath(path.native(), statbuf, tid);
         } else {
             if (!CapioProcessState::isDirectory(dirfd)) {
-                return -ENOTDIR;
+                return CAPIO_TO_KERNEL; // ENOTDIR or EBADF, as the kernel tells
             }
             const std::filesystem::path dir_path = process_state->dirPath(dirfd);
             if (dir_path.empty()) {
@@ -186,7 +186,7 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
             } else {
                 if (!CapioProcessState::isDirectory(dirfd)) {
                     LOG("dirfd is not a directory");
-                    return -ENOTDIR;
+                    return CAPIO_TO_KERNEL; // ENOTDIR or EBADF, as the kernel tells
                 }
                 const std::filesystem::path dir_path = process_state->dirPath(dirfd);
                 if (dir_path.empty()) {

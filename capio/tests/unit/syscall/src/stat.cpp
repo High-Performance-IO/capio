@@ -294,3 +294,22 @@ TEST(SystemCallTest, TestStatOfARelativePathThatDoesNotResolveFails) {
     EXPECT_EQ(errno, ENOENT);
     ASSERT_EQ(chdir(cwd.c_str()), 0);
 }
+
+TEST(SystemCallTest, TestStatRelativeToWhatIsNotADirectoryFails) {
+    constexpr const char *PATHNAME = "not_a_directory";
+    const int fd = open(PATHNAME, O_CREAT | O_WRONLY | O_TRUNC, S_IRUSR | S_IWUSR);
+    ASSERT_NE(fd, -1);
+    struct stat buf{};
+    struct statx extended{};
+    EXPECT_EQ(fstatat(fd, "f", &buf, 0), -1);
+    EXPECT_EQ(errno, ENOTDIR);
+    EXPECT_EQ(statx(fd, "f", 0, STATX_ALL, &extended), -1);
+    EXPECT_EQ(errno, ENOTDIR);
+
+    ASSERT_EQ(close(fd), 0);
+    EXPECT_EQ(fstatat(fd, "f", &buf, 0), -1);
+    EXPECT_EQ(errno, EBADF);
+    EXPECT_EQ(statx(fd, "f", 0, STATX_ALL, &extended), -1);
+    EXPECT_EQ(errno, EBADF);
+    EXPECT_NE(unlink(PATHNAME), -1);
+}

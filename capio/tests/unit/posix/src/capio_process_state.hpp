@@ -152,7 +152,7 @@ TEST_F(CapioProcessStateTest, ADescriptorHasThePathOfTheTableOrOfTheKernel) {
     close(root);
 
     EXPECT_TRUE(process_state->dirPath(-1).empty());
-    EXPECT_TRUE(CapioProcessState::isDirectory(-1)); // fstat fails
+    EXPECT_FALSE(CapioProcessState::isDirectory(-1)); // not an open descriptor
 }
 
 TEST_F(CapioProcessStateTest, TheUmaskIsAppliedToTheModeOfANewFile) {

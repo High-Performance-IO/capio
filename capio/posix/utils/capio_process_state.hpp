@@ -103,7 +103,7 @@ class CapioProcessState {
 
     /**
      * @param dirfd a descriptor
-     * @return whether @p dirfd is a directory. Also true if fstat fails.
+     * @return whether @p dirfd is a directory, false also if it is not an open descriptor
      */
     static bool isDirectory(const int dirfd);
 

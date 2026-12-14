@@ -43,7 +43,9 @@ CapioProcessState::~CapioProcessState() {
 }
 
 const std::filesystem::path &CapioProcessState::capioDir() {
-    static const std::filesystem::path capio_dir = [] {
+    // Never destroyed: the hook still needs it for the system calls made while the process exits,
+    // after the static objects are gone
+    static const std::filesystem::path &capio_dir = *new std::filesystem::path([] {
         const char *value = std::getenv("CAPIO_DIR");
         if (value == nullptr) {
             return std::filesystem::path{};
@@ -67,7 +69,7 @@ const std::filesystem::path &CapioProcessState::capioDir() {
             ERR_EXIT("CAPIO_DIR %s is in forbidden path", dir.c_str());
         }
         return dir;
-    }();
+    }());
     return capio_dir;
 }
 
@@ -125,7 +127,7 @@ bool CapioProcessState::isDirectory(const int dirfd) {
     if (tmp != 0) {
         LOG("Error at isDirectory(dirfd=%d) -> %d: %d (%s)", dirfd, tmp, errno,
             std::strerror(errno));
-        return true;
+        return false;
     }
     return S_ISDIR(path_stat.st_mode);
 }
