@@ -75,8 +75,12 @@ inline void wait_for_data(const std::filesystem::path &path, const std::string &
               path.c_str(), dest.c_str(), tid, fd, count, offset, is_getdents ? "true" : "false");
 
     const CapioFile &c_file = storage_manager->get(path);
-    // wait that nbytes are written
-    c_file.waitForData(offset + count);
+    // a streamed file is served once nbytes are written; any other only once it is committed
+    if (CapioCLEngine::get().isFirable(path)) {
+        c_file.waitForData(offset + count);
+    } else {
+        c_file.waitForCommit();
+    }
     serve_remote_read(path, dest, tid, fd, count, offset, c_file.isCommitted(), is_getdents);
 }
 
