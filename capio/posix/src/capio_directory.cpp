@@ -212,8 +212,9 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
               old_dir_fd_path.c_str(), old_path.c_str(), new_dir_fd_path.c_str(), new_path.c_str(),
               flags);
 
-    // A relative path with no directory to start from: the kernel tells why
-    if ((old_path.is_relative() && old_dir_fd_path.empty()) ||
+    // An empty name, or a relative one with no directory to start from: the kernel tells why
+    if (old_path.empty() || new_path.empty() ||
+        (old_path.is_relative() && old_dir_fd_path.empty()) ||
         (new_path.is_relative() && new_dir_fd_path.empty())) {
         return CAPIO_TO_KERNEL;
     }

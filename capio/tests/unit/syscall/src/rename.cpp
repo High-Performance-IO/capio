@@ -217,3 +217,18 @@ TEST(SystemCallTest, TestRenameRelativeToWhatIsNotADirectoryFails) {
     EXPECT_NE(unlink(SOURCE), -1);
     EXPECT_NE(unlink(FILE), -1);
 }
+
+TEST(SystemCallTest, TestRenameOfAnEmptyNameFails) {
+    constexpr const char *SOURCE = "rename_empty_name_source";
+    const int source             = open(SOURCE, O_CREAT | O_WRONLY, S_IRUSR | S_IWUSR);
+    ASSERT_NE(source, -1);
+    ASSERT_EQ(close(source), 0);
+
+    EXPECT_EQ(rename("", "renamed"), -1);
+    EXPECT_EQ(errno, ENOENT);
+    EXPECT_EQ(rename(SOURCE, ""), -1);
+    EXPECT_EQ(errno, ENOENT);
+
+    EXPECT_EQ(access(SOURCE, F_OK), 0);
+    EXPECT_NE(unlink(SOURCE), -1);
+}
