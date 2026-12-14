@@ -17,7 +17,15 @@ ClientRequests::ClientRequests(const long tid)
     : _tid(tid), _responses(SHM_COMM_CHAN_NAME_RESP + std::to_string(tid), CAPIO_REQ_BUFF_CNT,
                             sizeof(off_t), get_capio_workflow_name()),
       _requests(SHM_COMM_CHAN_NAME, CAPIO_REQ_BUFF_CNT, CAPIO_REQ_MAX_SIZE,
-                get_capio_workflow_name()) {}
+                get_capio_workflow_name()) {
+    client_requests = this;
+}
+
+ClientRequests::~ClientRequests() {
+    if (client_requests == this) {
+        client_requests = nullptr;
+    }
+}
 
 void ClientRequests::send(const int code, const char *format, ...) {
     START_LOG(ThreadContext::currentTid(), "call(code=%d)", code);

@@ -37,12 +37,11 @@ class WriteCache {
 
   protected:
     /**
+     * The queue has the number and the size of lines, and the workflow name, of the configuration.
+     *
      * @param tid the thread, which the queue of the data is for
-     * @param lines the lines of the queue
-     * @param line_size the bytes of a line
-     * @param workflow_name
      */
-    WriteCache(long tid, off64_t lines, off64_t line_size, const std::string &workflow_name);
+    explicit WriteCache(long tid);
 
     /**
      * Send the server the data of the line being filled, if any.
@@ -129,14 +128,12 @@ class ReadCache {
 
   protected:
     /**
+     * The queue has the number and the size of lines, and the workflow name, of the configuration.
+     *
      * @param tid the thread, which the queue of the data is for
-     * @param lines the lines of the queue
-     * @param line_size the bytes of a line
-     * @param workflow_name
      * @param writes the write cache of the same thread
      */
-    ReadCache(long tid, off64_t lines, off64_t line_size, const std::string &workflow_name,
-              WriteCache &writes);
+    ReadCache(long tid, WriteCache &writes);
 
     /**
      * Drop the lines of the file of @p fd, whichever descriptor read them: a write makes them
@@ -224,11 +221,19 @@ class Cache {
 
   public:
     /**
-     * Create the caches of a thread.
+     * Create the caches of a thread, and point cache to them.
      *
      * @param tid the thread, which the queues of the data are for
      */
     explicit Cache(const long tid);
+
+    Cache(const Cache &)            = delete;
+    Cache &operator=(const Cache &) = delete;
+
+    /**
+     * Destroy the caches, and clear cache if it is on this object.
+     */
+    ~Cache();
 
     /**
      * Read up to @p count bytes of the CAPIO descriptor @p fd, at its file offset, through the read

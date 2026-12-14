@@ -7,18 +7,9 @@
 #include "common/syscall.hpp"
 #include "utils/process_state.hpp"
 
-ThreadContext::ThreadContext(const long tid) : _tid(tid), _cache(tid), _requests(tid) {
-    cache           = &_cache;
-    client_requests = &_requests;
-}
+ThreadContext::ThreadContext(const long tid) : _tid(tid), _cache(tid), _requests(tid) {}
 
 ThreadContext::~ThreadContext() {
-    if (cache == &_cache) {
-        cache = nullptr;
-    }
-    if (client_requests == &_requests) {
-        client_requests = nullptr;
-    }
     if (thread_context == this) {
         thread_context = nullptr;
     }

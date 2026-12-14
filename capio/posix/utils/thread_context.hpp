@@ -22,7 +22,8 @@ class ThreadContext {
 
   public:
     /**
-     * Create the caches and the queues of a thread, and point cache and client_requests to them.
+     * Create the caches and the queues of a thread. They point cache and client_requests to
+     * themselves. The caller keeps the object in thread_context.
      *
      * @param tid the thread
      */
@@ -32,7 +33,8 @@ class ThreadContext {
     ThreadContext &operator=(const ThreadContext &) = delete;
 
     /**
-     * Destroy the caches and the queues, and clear the pointers that are on them.
+     * Destroy the caches and the queues, and clear the pointers that are on them and on this
+     * object.
      */
     ~ThreadContext();
 
