@@ -128,7 +128,8 @@ static __attribute__((constructor)) void init() {
     FileDescriptorTable::protectAcrossFork();
     // After the handlers of the table, so that the child has a free lock
     FS_MODE({ pthread_atfork(nullptr, nullptr, ProcessState::announceInheritedDescriptorsFs); })
-    // with the descriptors of the program before an exec, if any
+    // with the descriptors of the program before an exec, if any. One for the process, held by
+    // process_state, and never deleted: system calls are made until the process ends
     new ProcessState(ThreadContext::currentTid());
     ThreadContext::initialize();
     FS_MODE({
