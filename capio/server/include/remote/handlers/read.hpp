@@ -28,8 +28,10 @@ inline void serve_remote_read(const std::filesystem::path &path, const std::stri
         std::min<long int>(remote_reply_size(c_file, offset), backend->max_file_transfer_size());
     const off64_t file_size = c_file.getStoredSize();
 
-    serve_remote_read_request(tid, fd, count, nbytes, file_size, complete, is_getdents, dest,
-                              nbytes == 0 ? nullptr : c_file.getBuffer() + offset);
+    c_file.useData(offset, nbytes, [&](char *data) {
+        serve_remote_read_request(tid, fd, count, nbytes, file_size, complete, is_getdents, dest,
+                                  data);
+    });
 }
 
 inline void handle_read_reply(int tid, int fd, long count, off64_t file_size, off64_t nbytes,
@@ -44,7 +46,6 @@ inline void handle_read_reply(int tid, int fd, long count, off64_t file_size, of
     CapioFile &c_file                 = storage_manager->get(path);
     off64_t offset                    = storage_manager->getFileOffset(tid, fd);
     c_file.setRealFileSize(file_size);
-    c_file.insertSector(offset, offset + nbytes);
     c_file.setCommitted(complete);
 
     off64_t end_of_sector = c_file.getSectorEnd(offset);
@@ -63,8 +64,9 @@ inline void handle_read_reply(int tid, int fd, long count, off64_t file_size, of
         // The offset is set before the reply: this runs on the remote listener thread, so once
         // the client has its answer it may close fd before the offset is stored.
         storage_manager->setFileOffset(tid, fd, offset + bytes_read);
-        client_manager->replyToClientWithData(tid, offset + bytes_read, c_file.getBuffer() + offset,
-                                              bytes_read);
+        c_file.useData(offset, bytes_read, [&](char *data) {
+            client_manager->replyToClientWithData(tid, offset + bytes_read, data, bytes_read);
+        });
     }
 }
 
@@ -119,15 +121,8 @@ inline void handle_remote_read_reply(const std::string &source, int tid, int fd,
     CapioFile &c_file                 = storage_manager->get(path);
 
     c_file.createBuffer(path, false);
-    if (nbytes != 0) {
-        auto file_shm_size  = c_file.getBufSize();
-        auto file_size_recv = offset + nbytes;
-        if (file_size_recv > file_shm_size) {
-            c_file.expandBuffer(file_size_recv);
-        }
-        c_file.readFromNode(source, offset, nbytes);
-        nbytes *= sizeof(char);
-    }
+    c_file.setRealFileSize(file_size);
+    c_file.read(source, offset, nbytes);
     handle_read_reply(tid, fd, count, file_size, nbytes, complete, is_getdents);
 }
 

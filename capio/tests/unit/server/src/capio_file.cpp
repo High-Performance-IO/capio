@@ -8,6 +8,7 @@
 extern StorageManager *storage_manager;
 extern Backend *backend;
 
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <thread>
 #include <vector>
@@ -15,9 +16,10 @@ extern Backend *backend;
 TEST(ServerTest, TestInsertSingleSector) {
     CapioFile c_file;
     c_file.insertSector(1, 3);
-    auto &sectors = c_file.getSectors();
+    const auto sectors = c_file.getSectors();
     EXPECT_EQ(sectors.size(), 1);
-    EXPECT_NE(sectors.find({1L, 3L}), sectors.end());
+    EXPECT_NE(std::find(sectors.begin(), sectors.end(), std::pair<off64_t, off64_t>{1L, 3L}),
+              sectors.end());
 }
 
 TEST(ServerTest, TestBufferAllocation) {
@@ -27,14 +29,14 @@ TEST(ServerTest, TestBufferAllocation) {
     EXPECT_FALSE(c_file.bufferToAllocate());
     EXPECT_EQ(c_file.getBufSize(), 0);
     EXPECT_EQ(c_file.getRealFileSize(), 0);
-    EXPECT_NE(nullptr, c_file.getBuffer());
+    EXPECT_EQ(c_file.getStoredSize(), 0);
 }
 
 TEST(ServerTest, TestInsertTwoNonOverlappingSectors) {
     CapioFile c_file;
     c_file.insertSector(5, 7);
     c_file.insertSector(1, 3);
-    auto &sectors = c_file.getSectors();
+    const auto sectors = c_file.getSectors();
     EXPECT_EQ(sectors.size(), 2);
     auto it = sectors.begin();
     EXPECT_EQ(std::make_pair(1L, 3L), *it);
@@ -46,36 +48,40 @@ TEST(ServerTest, TestInsertTwoOverlappingSectors) {
     CapioFile c_file;
     c_file.insertSector(2, 4);
     c_file.insertSector(1, 3);
-    auto &sectors = c_file.getSectors();
+    const auto sectors = c_file.getSectors();
     EXPECT_EQ(sectors.size(), 1);
-    EXPECT_NE(sectors.find({1L, 4L}), sectors.end());
+    EXPECT_NE(std::find(sectors.begin(), sectors.end(), std::pair<off64_t, off64_t>{1L, 4L}),
+              sectors.end());
 }
 
 TEST(ServerTest, TestInsertTwoOverlappingSectorsSameStart) {
     CapioFile c_file;
     c_file.insertSector(1, 4);
     c_file.insertSector(1, 3);
-    auto &sectors = c_file.getSectors();
+    const auto sectors = c_file.getSectors();
     EXPECT_EQ(sectors.size(), 1);
-    EXPECT_NE(sectors.find({1L, 4L}), sectors.end());
+    EXPECT_NE(std::find(sectors.begin(), sectors.end(), std::pair<off64_t, off64_t>{1L, 4L}),
+              sectors.end());
 }
 
 TEST(ServerTest, TestInsertTwoOverlappingSectorsSameEnd) {
     CapioFile c_file;
     c_file.insertSector(1, 4);
     c_file.insertSector(2, 4);
-    auto &sectors = c_file.getSectors();
+    const auto sectors = c_file.getSectors();
     EXPECT_EQ(sectors.size(), 1);
-    EXPECT_NE(sectors.find({1L, 4L}), sectors.end());
+    EXPECT_NE(std::find(sectors.begin(), sectors.end(), std::pair<off64_t, off64_t>{1L, 4L}),
+              sectors.end());
 }
 
 TEST(ServerTest, TestInsertTwoOverlappingSectorsNested) {
     CapioFile c_file;
     c_file.insertSector(1, 4);
     c_file.insertSector(2, 3);
-    auto &sectors = c_file.getSectors();
+    const auto sectors = c_file.getSectors();
     EXPECT_EQ(sectors.size(), 1);
-    EXPECT_NE(sectors.find({1L, 4L}), sectors.end());
+    EXPECT_NE(std::find(sectors.begin(), sectors.end(), std::pair<off64_t, off64_t>{1L, 4L}),
+              sectors.end());
 }
 
 namespace {
@@ -192,17 +198,16 @@ TEST(ServerTest, TestCapioFileWaitForDataMultithreaded) {
         file.expandBuffer(1000);
         file.registerFirstWrite();
 
-        EXPECT_NE(file.getBuffer(), nullptr);
+        EXPECT_FALSE(file.getBufSize() < 1000);
         char buffer[1000];
         for (std::size_t i = 0; i < 1000; ++i) {
             buffer[i] = 33 + (i % 93);
         }
 
         queue.write(buffer, 1000);
-        // Same order as write_handler: the bytes are copied into the buffer before their sector
-        // is recorded, so anyone who sees the sector also sees the data.
-        file.readFromQueue(queue, 0, 1000);
-        file.insertSector(0, 1000);
+        // As write_handler: the bytes are in the buffer before their sector is recorded, so
+        // anyone who sees the sector also sees the data
+        file.read(queue, 0, 1000);
     });
 
     _lock.unlock();
@@ -211,8 +216,8 @@ TEST(ServerTest, TestCapioFileWaitForDataMultithreaded) {
     auto stored_size = file.getFileSize();
     EXPECT_EQ(stored_size, 1000);
 
-    const auto buf = file.getBuffer();
-    EXPECT_NE(buf, nullptr);
+    std::vector<char> buf(1000);
+    file.copyData(0, buf.data(), 1000);
     for (std::size_t i = 0; i < 1000; ++i) {
         EXPECT_EQ(buf[i], 33 + (i % 93));
     }
@@ -253,15 +258,13 @@ TEST(ServerTest, TestCapioFileWaitForCompletion) {
         file.expandBuffer(1000);
         file.registerFirstWrite();
 
-        EXPECT_NE(file.getBuffer(), nullptr);
+        EXPECT_FALSE(file.getBufSize() < 1000);
         char buffer[1000];
         for (std::size_t i = 0; i < 1000; ++i) {
             buffer[i] = 33 + (i % 93);
         }
 
-        memcpy(file.getBuffer(), buffer, 1000);
-
-        file.insertSector(0, 1000);
+        file.read(std::string_view(buffer, 1000), 0);
         file.setCommitted();
     });
 
@@ -271,8 +274,8 @@ TEST(ServerTest, TestCapioFileWaitForCompletion) {
     auto stored_size = file.getFileSize();
     EXPECT_EQ(stored_size, 1000);
 
-    const auto buf = file.getBuffer();
-    EXPECT_NE(buf, nullptr);
+    std::vector<char> buf(1000);
+    file.copyData(0, buf.data(), 1000);
     for (std::size_t i = 0; i < 1000; ++i) {
         EXPECT_EQ(buf[i], 33 + (i % 93));
     }
@@ -479,13 +482,14 @@ TEST_F(MockBackendTestFixture, TestReadFromNodeMockBackend) {
 
     CapioFile file1;
     file1.createBuffer("testDir", true);
-    file1.expandBuffer(1000);
     file1.registerFirstWrite();
-    file1.insertSector(0, 1000);
 
-    file1.readFromNode("none", 0, 1000);
+    // The buffer grows to hold what is received
+    file1.read("none", 0, 1000);
+    EXPECT_EQ(file1.getStoredSize(), 1000);
 
-    const auto buf = file1.getBuffer();
+    std::vector<char> buf(1000);
+    file1.copyData(0, buf.data(), 1000);
     for (std::size_t i = 0; i < 1000; ++i) {
         EXPECT_EQ(buf[i], 33 + (i % 93));
     }
@@ -529,13 +533,13 @@ TEST_F(MockBackendTestFixture, TestSimulateDirectoryStreaming) {
     linux_dirent64 dirent{};
 
     file.waitForData(current_offset + sizeof(linux_dirent64));
-    memcpy(&dirent, file.getBuffer() + current_offset, sizeof(linux_dirent64));
+    file.copyData(current_offset, reinterpret_cast<char *>(&dirent), sizeof(linux_dirent64));
     current_offset += sizeof(linux_dirent64);
     EXPECT_EQ(strcmp(dirent.d_name, "."), 0);
     bzero(&dirent, sizeof(linux_dirent64));
 
     file.waitForData(current_offset + sizeof(linux_dirent64));
-    memcpy(&dirent, file.getBuffer() + current_offset, sizeof(linux_dirent64));
+    file.copyData(current_offset, reinterpret_cast<char *>(&dirent), sizeof(linux_dirent64));
     current_offset += sizeof(linux_dirent64);
     EXPECT_EQ(strcmp(dirent.d_name, ".."), 0);
     bzero(&dirent, sizeof(linux_dirent64));
@@ -543,7 +547,7 @@ TEST_F(MockBackendTestFixture, TestSimulateDirectoryStreaming) {
     for (auto i = 0; i < NUM_FILES_EXPECTED; ++i) {
 
         file.waitForData(current_offset + sizeof(linux_dirent64));
-        memcpy(&dirent, file.getBuffer() + current_offset, sizeof(linux_dirent64));
+        file.copyData(current_offset, reinterpret_cast<char *>(&dirent), sizeof(linux_dirent64));
         const std::string expected_filename = "file." + std::to_string(i);
         EXPECT_EQ(strcmp(dirent.d_name, expected_filename.c_str()), 0);
         bzero(&dirent, sizeof(linux_dirent64));
@@ -556,4 +560,25 @@ TEST_F(MockBackendTestFixture, TestSimulateDirectoryStreaming) {
     storage_manager->remove(stream_directory);
     storage_manager->remove(CAPIO_DIR);
     storage_manager->remove("/"); // registered as the parent of CAPIO_DIR
+}
+
+TEST(CapioFileTest, theDataReadIsKeptWhenTheBufferGrows) {
+    CapioFile file;
+    file.createBuffer("read_grow.dat", false);
+    file.read(std::string_view("abcd"), 0);
+    file.expandBuffer(file.getBufSize() * 4 + 1);
+
+    std::string data(4, '\0');
+    file.copyData(0, data.data(), 4);
+    EXPECT_EQ(data, "abcd");
+    EXPECT_EQ(file.getSectorEnd(0), 4);
+}
+
+TEST(CapioFileTest, anEmptyReadFromANodeRecordsAnEmptyRange) {
+    CapioFile file;
+    file.createBuffer("read_empty.dat", false);
+    file.read("none", 8, 0); // nothing is received: no backend is needed
+
+    EXPECT_EQ(file.getSectorEnd(8), 8);
+    file.useData(8, 0, [](const char *data) { EXPECT_EQ(data, nullptr); });
 }

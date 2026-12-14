@@ -103,6 +103,20 @@ TEST_F(StorageManagerTestEnvironment, testRemameFile) {
     EXPECT_NO_THROW(storage_manager->get("oldNameNoChange"));
 }
 
+// Removing a file walks its descriptors while each one is dropped from the file
+TEST_F(StorageManagerTestEnvironment, removingAFileForgetsEveryDescriptorOfIt) {
+    storage_manager->addFile("removedWhileOpen", 0);
+    for (const int fd : {3, 4, 5}) {
+        storage_manager->addFileToTid(4321, fd, "removedWhileOpen", 0);
+    }
+
+    storage_manager->remove("removedWhileOpen");
+
+    for (const int fd : {3, 4, 5}) {
+        EXPECT_THROW(storage_manager->get(4321, fd), std::runtime_error);
+    }
+}
+
 TEST_F(StorageManagerTestEnvironment, testNumberOfOpensAndCloses) {
 
     storage_manager->addFile("myFile", 0);

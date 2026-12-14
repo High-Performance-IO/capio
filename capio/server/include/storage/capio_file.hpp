@@ -3,11 +3,13 @@
 #include <atomic>
 #include <condition_variable>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <set>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <utility>
 #include <variant>
@@ -16,6 +18,7 @@
 #include "calf/StlLogger.h"
 
 #include "common/constants.hpp"
+#include "common/dirent.hpp"
 #include "common/queue.hpp"
 #include "common/requests.hpp"
 #include "file_buffer.hpp"
@@ -74,7 +77,11 @@ class CapioFile {
 
     /// @brief List of {Thread ID, FD} pairs associated with this file
     std::vector<std::pair<int, int>> _threads_fd;
-    std::mutex _mutex_threads_fd; ///< Mutex to access _threads_fd
+    mutable std::mutex _mutex_threads_fd; ///< Mutex to access _threads_fd
+
+    /// Held shared while the buffer is used without _mutex (useData()), and exclusively while it
+    /// is reallocated. Taken after _mutex.
+    mutable std::shared_mutex _mutex_buffer;
 
     mutable std::mutex _mutex;                      ///< Synchronization primitive for thread safety
     mutable std::condition_variable _committed_cv;  ///< Wait for commitment
@@ -85,6 +92,31 @@ class CapioFile {
      * @return Logical size based on the furthest sector end.
      */
     off64_t _getStoredSize() const;
+
+    /** @return Pointer to the buffer, nullptr if not allocated. The caller holds a lock. */
+    [[nodiscard]] char *_data() const;
+
+    /**
+     * @brief Reallocate the buffer, keeping the data of the sectors. The caller holds _mutex.
+     * @param data_size Required minimum size.
+     */
+    void _grow(off64_t data_size);
+
+    /**
+     * @brief insertSector() without waking the waiting threads.
+     * @param new_start Starting offset of the data.
+     * @param new_end Ending offset of the data.
+     */
+    void _insertSector(off64_t new_start, off64_t new_end);
+
+    /**
+     * @brief What every read() does: grow the buffer if needed, fill [@p offset, @p offset + @p
+     * nbytes) and record it, in one step under _mutex, then wake the threads waiting for data.
+     * @param offset Destination offset in this file.
+     * @param nbytes Number of bytes.
+     * @param fill Writes @p nbytes bytes at the pointer it gets.
+     */
+    void _store(off64_t offset, off64_t nbytes, const std::function<void(char *dest)> &fill);
 
   public:
     /** @brief Default constructor. Initializes an empty file. */
@@ -136,12 +168,12 @@ class CapioFile {
     /// @brief Tell the home that a producer here closed the file, if it is another server
     void close() const;
 
-    /// @brief Read @p count bytes for client @p tid from descriptor @p fd, and answer it. A
+    /// @brief Serve @p count bytes for client @p tid from descriptor @p fd, and answer it. A
     /// producer reads the copy it has, wherever the home is; otherwise a file held elsewhere is
     /// served from the copy kept here if it holds the data, and the home is asked if not.
-    void read(int tid, int fd, off64_t count, bool is_prod);
+    void serve(int tid, int fd, off64_t count, bool is_prod);
 
-    /// @brief As read(), for the entries of a directory
+    /// @brief As serve(), for the entries of a directory
     void getdents(int tid, int fd, off64_t count, bool is_prod);
 
     /// @brief Answer client @p tid with the getStat() of the file: from the copy kept here if the
@@ -164,7 +196,7 @@ class CapioFile {
     /// @brief The data of the file, or the entries of the directory, changed now
     void markModified();
 
-    /// @brief Copy from this file, the input of @p copy: as read()
+    /// @brief Copy from this file, the input of @p copy: as serve()
     void copyFileRange(const CSCopyFileRange_t &copy, bool is_prod);
 
     /// @brief Unlink the file: here if this server is the home, otherwise on the home, whose answer
@@ -260,10 +292,9 @@ class CapioFile {
 
     /**
      * @brief Resizes the internal buffer to accommodate more data.
-     * @param data_size Required additional size.
-     * @return Pointer to the expanded buffer.
+     * @param data_size Required minimum size.
      */
-    char *expandBuffer(off64_t data_size);
+    void expandBuffer(off64_t data_size);
 
     /** @brief Dump _buf buffer to the file system. */
     void dump();
@@ -275,33 +306,67 @@ class CapioFile {
      */
     void insertSector(off64_t new_start, off64_t new_end);
 
-    /**
-     * @brief Fetches data from a remote CAPIO node.
-     * @param dest Destination node identifier.
-     * @param offset File offset to read from.
-     * @param buffer_size Amount of data to fetch.
+    /*
+     * The data that enters the file: each read() fills a range of the buffer from the source its
+     * arguments name, growing the buffer if needed, records the range as insertSector() does, and
+     * wakes the threads waiting for it. createBuffer() must have been called.
      */
-    void readFromNode(const std::string &dest, off64_t offset, off64_t buffer_size) const;
 
     /**
-     * @brief Transfers data from an SPSC queue into the file buffer.
+     * @brief Read from the queue of a client.
      * @param queue Source queue.
      * @param offset Destination offset in this file.
-     * @param num_bytes Number of bytes to transfer.
+     * @param nbytes Number of bytes.
      */
-    void readFromQueue(SPSCQueue &queue, size_t offset, long int num_bytes) const;
+    void read(SPSCQueue &queue, off64_t offset, off64_t nbytes);
 
     /**
-     * @brief Copies data from the buffer of another file, or of this file, into this file buffer.
-     * The buffer must already hold @p dst_offset + @p num_bytes bytes, and the caller records the
-     * new data with insertSector(), as for readFromQueue().
-     * @param src Source file, which may be this file.
-     * @param src_offset Source offset in @p src.
-     * @param dst_offset Destination offset in this file.
-     * @param num_bytes Number of bytes to copy.
+     * @brief Read from another server, with a blocking receive.
+     * @param node Source node identifier.
+     * @param offset Destination offset in this file.
+     * @param nbytes Number of bytes: with 0 nothing is received, and the empty range is recorded.
      */
-    void copyFromFile(const CapioFile &src, off64_t src_offset, off64_t dst_offset,
-                      off64_t num_bytes) const;
+    void read(const std::string &node, off64_t offset, off64_t nbytes);
+
+    /**
+     * @brief Read from another file, or from this one.
+     * @param src Source file.
+     * @param src_offset Offset in @p src.
+     * @param dst_offset Destination offset in this file.
+     * @param nbytes Number of bytes.
+     */
+    void read(const CapioFile &src, off64_t src_offset, off64_t dst_offset, off64_t nbytes);
+
+    /**
+     * @brief Read from memory.
+     * @param data The bytes.
+     * @param offset Destination offset in this file.
+     */
+    void read(std::string_view data, off64_t offset);
+
+    /**
+     * @brief Add an entry at the end of the listing of this directory, setting its d_off.
+     * @param entry The entry.
+     */
+    void addDirectoryEntry(linux_dirent64 entry);
+
+    /**
+     * @brief Copy a range of the buffer out of the file.
+     * @param offset Start of the range.
+     * @param dest Where the bytes go.
+     * @param count Number of bytes, which the buffer must hold.
+     */
+    void copyData(off64_t offset, char *dest, off64_t count) const;
+
+    /**
+     * @brief Use a range of the buffer without copying it, e.g. to send it. The buffer is not
+     * reallocated meanwhile, and the other operations on the file go on.
+     * @param offset Start of the range.
+     * @param count Number of bytes, which the buffer must hold.
+     * @param use Called once with the range, nullptr if @p count is 0. It must not write through
+     * the pointer (the backends take a non-const one), nor resize the buffer of this file.
+     */
+    void useData(off64_t offset, off64_t count, const std::function<void(char *data)> &use) const;
 
     /** @brief Explicitly sets the total file size. */
     void setRealFileSize(off64_t size);
@@ -337,11 +402,8 @@ class CapioFile {
     /** @return true if this directory lists an entry called @p name. */
     [[nodiscard]] bool hasDirectoryEntry(const std::string &name) const;
 
-    /** @return Pointer to the raw memory buffer. */
-    char *getBuffer() const;
-
-    /** @return Vector of TID/FD pairs. */
-    [[nodiscard]] const std::vector<std::pair<int, int>> &getFds() const;
+    /** @return A copy of the TID/FD pairs. */
+    [[nodiscard]] std::vector<std::pair<int, int>> getFds() const;
 
     /** @return The physical size of the current buffer. */
     [[nodiscard]] off64_t getBufSize() const;
@@ -361,8 +423,8 @@ class CapioFile {
     /** @return Expected total files in this directory. */
     [[nodiscard]] unsigned int getDirectoryExpectedFileCount() const;
 
-    /** @return Reference to the internal sector map. */
-    [[nodiscard]] const std::set<std::pair<off64_t, off64_t>, compareSectors> &getSectors() const;
+    /** @return A copy of the sectors, in order of offset. */
+    [[nodiscard]] std::vector<std::pair<off64_t, off64_t>> getSectors() const;
 
     /**
      * @brief Finds the end of the sector containing the offset.

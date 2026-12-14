@@ -26,27 +26,28 @@ extern ClientManager *client_manager;
 extern capiocl::engine::Engine *capio_cl_engine;
 extern Backend *backend;
 
-TEST(CapioFileTest, copyFromFileCopiesBetweenTwoFiles) {
+TEST(CapioFileTest, readFromAnotherFileCopiesItsData) {
     CapioFile src, dst;
     src.createBuffer("copy_src.dat", false);
     dst.createBuffer("copy_dst.dat", false);
-    src.expandBuffer(8);
-    dst.expandBuffer(8);
-    memcpy(src.getBuffer(), "abcdefgh", 8);
-    memcpy(dst.getBuffer(), "12345678", 8);
+    src.read(std::string_view("abcdefgh"), 0);
+    dst.read(std::string_view("12345678"), 0);
 
-    dst.copyFromFile(src, 2, 4, 3);
-    EXPECT_EQ(std::string(dst.getBuffer(), 8), "1234cde8");
+    dst.read(src, 2, 4, 3);
+    std::string data(8, '\0');
+    dst.copyData(0, data.data(), 8);
+    EXPECT_EQ(data, "1234cde8");
 }
 
-TEST(CapioFileTest, copyFromFileCopiesWithinTheSameFile) {
+TEST(CapioFileTest, readFromTheSameFileCopiesWithinIt) {
     CapioFile file;
     file.createBuffer("copy_same.dat", false);
-    file.expandBuffer(8);
-    memcpy(file.getBuffer(), "abcd0000", 8);
+    file.read(std::string_view("abcd"), 0);
 
-    file.copyFromFile(file, 0, 4, 4);
-    EXPECT_EQ(std::string(file.getBuffer(), 8), "abcdabcd");
+    file.read(file, 0, 4, 4);
+    std::string data(8, '\0');
+    file.copyData(0, data.data(), 8);
+    EXPECT_EQ(data, "abcdabcd");
 }
 
 namespace {
@@ -193,7 +194,9 @@ class CopyFileRangeTest : public testing::Test {
     }
 
     std::string output(const off64_t count) const {
-        return {storage_manager->get(path_out).getBuffer(), static_cast<size_t>(count)};
+        std::string data(count, '\0');
+        storage_manager->get(path_out).copyData(0, data.data(), count);
+        return data;
     }
 };
 
@@ -316,9 +319,7 @@ TEST_F(CopyFileRangeTest, copyOfARemoteInputAlreadyOnThisNodeSendsNoRequest) {
     // A previous read already brought the whole committed input to this node.
     CapioFile &c_file_in = storage_manager->get(path_in);
     c_file_in.createBuffer(path_in, false);
-    c_file_in.expandBuffer(8);
-    memcpy(c_file_in.getBuffer(), "abcdefgh", 8);
-    c_file_in.insertSector(0, 8);
+    c_file_in.read(std::string_view("abcdefgh"), 0);
     c_file_in.setRealFileSize(8);
     c_file_in.setCommitted();
 

@@ -52,9 +52,7 @@ class RemoteHandlersTest : public testing::Test {
 
     static void append(CapioFile &c_file, const std::string &data) {
         const off64_t start = c_file.getStoredSize();
-        c_file.expandBuffer(start + static_cast<off64_t>(data.size()));
-        std::memcpy(c_file.getBuffer() + start, data.data(), data.size());
-        c_file.insertSector(start, start + static_cast<off64_t>(data.size()));
+        c_file.read(std::string_view(data), start);
     }
 
     /// @brief The user and group of a file nobody has changed, as a message carries them
@@ -221,7 +219,9 @@ TEST_F(RemoteHandlersTest, AReadReplyStoresTheDataAndAnswersTheClient) {
     const CapioFile &c_file = storage_manager->get(path);
     EXPECT_TRUE(c_file.isCommitted());
     EXPECT_EQ(c_file.getRealFileSize(), 8);
-    EXPECT_EQ(std::string(c_file.getBuffer() + 2, 6), "abcdef");
+    std::string stored(6, '\0');
+    c_file.copyData(2, stored.data(), 6);
+    EXPECT_EQ(stored, "abcdef");
     storage_manager->removeFromTid(TID, FD);
 }
 

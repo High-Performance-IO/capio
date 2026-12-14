@@ -182,23 +182,23 @@ void CapioFile::createBuffer(const std::filesystem::path &path, const bool home_
     }
 }
 
-char *CapioFile::expandBuffer(const off64_t data_size) {
+void CapioFile::expandBuffer(const off64_t data_size) {
     START_LOG(gettid(), "call(data_size=%lld)", static_cast<long long>(data_size));
     std::lock_guard lock(_mutex);
-    std::vector<std::pair<off64_t, off64_t>> sectors;
-    {
-        const shared_lock_guard slg(_mutex_sectors);
-        sectors.assign(_sectors.begin(), _sectors.end());
-    }
+    _grow(data_size);
+}
+
+void CapioFile::_grow(const off64_t data_size) {
+    START_LOG(gettid(), "call(data_size=%lld)", static_cast<long long>(data_size));
+    const auto sectors = getSectors();
+    const std::unique_lock buffer_lock(_mutex_buffer);
     char *const nb = std::visit([&](auto &buf) { return buf.grow(data_size, sectors); }, _buffer);
     if (nb == nullptr) {
         ERR_EXIT("grow buffer of CapioFile to %lld bytes", static_cast<long long>(data_size));
     }
-    return nb;
 }
 
-// TODO: This is a memory leak that may lead to race conditions. remove exposure of internal buffer
-char *CapioFile::getBuffer() const {
+char *CapioFile::_data() const {
     return std::visit([](const auto &a) { return a.data(); }, _buffer);
 }
 
@@ -206,8 +206,10 @@ off64_t CapioFile::getBufSize() const {
     return std::visit([](const auto &a) { return a.size(); }, _buffer);
 }
 
-// TODO: This is a memory leak that may lead to race conditions. remove exposure of internal buffer
-const std::vector<std::pair<int, int>> &CapioFile::getFds() const { return _threads_fd; }
+std::vector<std::pair<int, int>> CapioFile::getFds() const {
+    const std::lock_guard lock(_mutex_threads_fd);
+    return _threads_fd;
+}
 
 off64_t CapioFile::getFileSize() const {
     const shared_lock_guard slg(_mutex_sectors);
@@ -236,10 +238,9 @@ off64_t CapioFile::getSectorEnd(off64_t offset) const {
 
     return CAPIO_SECTOR_NOT_FOUND;
 }
-// TODO: This is a memory leak that may lead to race conditions. remove exposure of internal buffer
-const std::set<std::pair<off64_t, off64_t>, CapioFile::compareSectors> &
-CapioFile::getSectors() const {
-    return _sectors;
+std::vector<std::pair<off64_t, off64_t>> CapioFile::getSectors() const {
+    const shared_lock_guard slg(_mutex_sectors);
+    return {_sectors.begin(), _sectors.end()};
 }
 
 off64_t CapioFile::getStoredSize() const {
@@ -247,38 +248,40 @@ off64_t CapioFile::getStoredSize() const {
     return this->_getStoredSize();
 }
 
-void CapioFile::insertSector(off64_t new_start, off64_t new_end) {
+void CapioFile::_insertSector(off64_t new_start, off64_t new_end) {
     START_LOG(gettid(), "call(new_start=%ld, new_end=%ld)", new_start, new_end);
-    {
-        std::lock_guard lock(_mutex_sectors);
+    std::lock_guard lock(_mutex_sectors);
 
-        // First sector whose start >= new_start
-        auto it_start = _sectors.lower_bound({new_start, LLONG_MIN});
+    // First sector whose start >= new_start
+    auto it_start = _sectors.lower_bound({new_start, LLONG_MIN});
 
-        // Check if the previous sector reaches into our range
-        if (it_start != _sectors.begin()) {
-            if (const auto it_prev = std::prev(it_start); it_prev->second >= new_start) {
-                new_start = it_prev->first;
-                new_end   = std::max(new_end, it_prev->second);
-                it_start  = it_prev;
-            }
+    // Check if the previous sector reaches into our range
+    if (it_start != _sectors.begin()) {
+        if (const auto it_prev = std::prev(it_start); it_prev->second >= new_start) {
+            new_start = it_prev->first;
+            new_end   = std::max(new_end, it_prev->second);
+            it_start  = it_prev;
         }
-
-        // First sector whose start > new_end. Sectors do not include their end, so one that starts
-        // at new_end is adjacent, and merged; the comparator only looks at the start
-        const auto it_end = _sectors.upper_bound({new_end, LLONG_MIN});
-
-        // Absorb the right edge of the last overlapping sector if needed
-        if (it_end != _sectors.begin()) {
-            if (const auto it_last = std::prev(it_end); it_last->second > new_end) {
-                new_end = it_last->second;
-            }
-        }
-
-        _sectors.erase(it_start, it_end);
-        LOG("Insert sector <%ld, %ld>", new_start, new_end);
-        _sectors.emplace(new_start, new_end);
     }
+
+    // First sector whose start > new_end. Sectors do not include their end, so one that starts
+    // at new_end is adjacent, and merged; the comparator only looks at the start
+    const auto it_end = _sectors.upper_bound({new_end, LLONG_MIN});
+
+    // Absorb the right edge of the last overlapping sector if needed
+    if (it_end != _sectors.begin()) {
+        if (const auto it_last = std::prev(it_end); it_last->second > new_end) {
+            new_end = it_last->second;
+        }
+    }
+
+    _sectors.erase(it_start, it_end);
+    LOG("Insert sector <%ld, %ld>", new_start, new_end);
+    _sectors.emplace(new_start, new_end);
+}
+
+void CapioFile::insertSector(const off64_t new_start, const off64_t new_end) {
+    _insertSector(new_start, new_end);
 
     // wake threads waiting for new data
     std::lock_guard lock(_mutex);
@@ -334,30 +337,83 @@ void CapioFile::removeFd(int tid, int fd) {
     }
 }
 
-void CapioFile::readFromNode(const std::string &dest, off64_t offset, off64_t buffer_size) const {
+void CapioFile::_store(const off64_t offset, const off64_t nbytes,
+                       const std::function<void(char *dest)> &fill) {
     std::lock_guard lock(_mutex);
-    backend->recv_file(getBuffer() + offset, buffer_size, dest);
+    if (nbytes > 0 && offset + nbytes > getBufSize()) {
+        _grow(offset + nbytes);
+    }
+    fill(_data() + offset);
+    // Before the lock is released: a buffer that grows keeps only the data of the sectors
+    _insertSector(offset, offset + nbytes);
+    _data_avail_cv.notify_all();
 }
 
-void CapioFile::readFromQueue(SPSCQueue &queue, size_t offset, long int num_bytes) const {
-    START_LOG(gettid(), "call()");
-
-    std::lock_guard lock(_mutex);
-    queue.read(getBuffer() + offset, num_bytes);
+void CapioFile::read(SPSCQueue &queue, const off64_t offset, const off64_t nbytes) {
+    START_LOG(gettid(), "call(offset=%ld, nbytes=%ld)", offset, nbytes);
+    _store(offset, nbytes, [&](char *dest) { queue.read(dest, nbytes); });
 }
 
-void CapioFile::copyFromFile(const CapioFile &src, const off64_t src_offset,
-                             const off64_t dst_offset, const off64_t num_bytes) const {
-    START_LOG(gettid(), "call(src_offset=%ld, dst_offset=%ld, num_bytes=%ld)", src_offset,
-              dst_offset, num_bytes);
+void CapioFile::read(const std::string &node, const off64_t offset, const off64_t nbytes) {
+    START_LOG(gettid(), "call(node=%s, offset=%ld, nbytes=%ld)", node.c_str(), offset, nbytes);
+    _store(offset, nbytes, [&](char *dest) {
+        if (nbytes != 0) {
+            backend->recv_file(dest, nbytes, node);
+        }
+    });
+}
 
+void CapioFile::read(const CapioFile &src, const off64_t src_offset, const off64_t dst_offset,
+                     const off64_t nbytes) {
+    START_LOG(gettid(), "call(src_offset=%ld, dst_offset=%ld, nbytes=%ld)", src_offset, dst_offset,
+              nbytes);
     if (&src == this) {
-        std::lock_guard lock(_mutex);
-        memmove(getBuffer() + dst_offset, getBuffer() + src_offset, num_bytes);
+        // The source is read after the buffer has grown, and may overlap the destination
+        _store(dst_offset, nbytes,
+               [&](char *dest) { memmove(dest, _data() + src_offset, nbytes); });
         return;
     }
-    std::scoped_lock lock(_mutex, src._mutex);
-    memcpy(getBuffer() + dst_offset, src.getBuffer() + src_offset, num_bytes);
+    std::unique_lock source_lock(src._mutex, std::defer_lock);
+    std::unique_lock lock(_mutex, std::defer_lock);
+    std::lock(lock, source_lock);
+    if (dst_offset + nbytes > getBufSize()) {
+        _grow(dst_offset + nbytes);
+    }
+    memcpy(_data() + dst_offset, src._data() + src_offset, nbytes);
+    _insertSector(dst_offset, dst_offset + nbytes);
+    _data_avail_cv.notify_all();
+}
+
+void CapioFile::read(const std::string_view data, const off64_t offset) {
+    _store(offset, static_cast<off64_t>(data.size()),
+           [&](char *dest) { memcpy(dest, data.data(), data.size()); });
+}
+
+void CapioFile::addDirectoryEntry(linux_dirent64 entry) {
+    START_LOG(gettid(), "call(name=%s)", entry.d_name);
+    std::lock_guard lock(_mutex);
+    const off64_t offset = _getStoredSize();
+    const off64_t end    = offset + static_cast<off64_t>(sizeof(entry));
+    entry.d_off          = end;
+    if (end > getBufSize()) {
+        _grow(end);
+    }
+    memcpy(_data() + offset, &entry, sizeof(entry));
+    _insertSector(offset, end);
+    _data_avail_cv.notify_all();
+}
+
+void CapioFile::copyData(const off64_t offset, char *dest, const off64_t count) const {
+    std::lock_guard lock(_mutex);
+    if (count > 0) {
+        memcpy(dest, _data() + offset, count);
+    }
+}
+
+void CapioFile::useData(const off64_t offset, const off64_t count,
+                        const std::function<void(char *data)> &use) const {
+    const std::shared_lock buffer_lock(_mutex_buffer);
+    use(count == 0 ? nullptr : _data() + offset);
 }
 
 off64_t CapioFile::_getStoredSize() const {
@@ -386,7 +442,7 @@ bool CapioFile::hasDirectoryEntry(const std::string &name) const {
     std::lock_guard lock(_mutex);
     const shared_lock_guard sectors_lock(_mutex_sectors);
     const auto end  = _sectors.empty() ? 0 : _sectors.rbegin()->second;
-    char *const buf = getBuffer();
+    char *const buf = _data();
     if (buf == nullptr) {
         return false;
     }
@@ -409,7 +465,7 @@ bool CapioFile::removeDirectoryEntry(const std::string &name) {
     std::lock_guard lock(_mutex);
     std::lock_guard sectors_lock(_mutex_sectors);
     const auto end  = _sectors.empty() ? 0 : _sectors.rbegin()->second;
-    char *const buf = getBuffer();
+    char *const buf = _data();
     if (buf == nullptr || end <= 0) {
         return false;
     }
@@ -440,10 +496,10 @@ unsigned int CapioFile::getDirectoryExpectedFileCount() const { return this->_n_
 // wrote, so it is served here; for a file held by another server the copy kept here is used when
 // it has the data, and the home is asked otherwise.
 
-void CapioFile::read(const int tid, const int fd, const off64_t count, const bool is_prod) {
+void CapioFile::serve(const int tid, const int fd, const off64_t count, const bool is_prod) {
     if (!is_prod) {
         if (const auto home = remoteHome()) {
-            CapioRemoteFile(_path, *home).read(*this, tid, fd, count);
+            CapioRemoteFile(_path, *home).serve(*this, tid, fd, count);
             return;
         }
     }

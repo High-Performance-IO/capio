@@ -251,11 +251,7 @@ inline void remote_write_handler(const RemoteRequest &request) {
     const auto existing = storage_manager->tryGet(path);
     CapioFile &c_file   = existing ? existing->get() : storage_manager->addFile(path);
     c_file.createBuffer(path, true);
-    if (offset + nbytes > c_file.getBufSize()) {
-        c_file.expandBuffer(offset + nbytes);
-    }
-    c_file.readFromNode(request.get_source(), offset, nbytes);
-    c_file.insertSector(offset, offset + nbytes);
+    c_file.read(request.get_source(), offset, nbytes);
     remote_file_created(path, c_file);
     c_file.markModified();
 }
