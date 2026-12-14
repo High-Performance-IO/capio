@@ -19,19 +19,17 @@
 
 class ProcessStateTest : public testing::Test {
   protected:
-    static void SetUpTestSuite() { new ProcessState(); }
+    static void SetUpTestSuite() { process_state = new ProcessState(); }
 
     static void TearDownTestSuite() { delete process_state; }
 };
 
-TEST_F(ProcessStateTest, TheObjectIsReachedThroughTheGlobalPointers) {
+TEST_F(ProcessStateTest, FdTableIsOnTheTableOfTheObject) {
     ProcessState *const shared       = process_state;
     FileDescriptorTable *const table = fd_table;
-    {
-        const ProcessState local;
-        EXPECT_EQ(process_state, &local);
-        EXPECT_NE(fd_table, table);
-    }
+    process_state                    = new ProcessState();
+    EXPECT_NE(fd_table, table);
+    delete process_state;
     EXPECT_EQ(process_state, nullptr);
     EXPECT_EQ(fd_table, nullptr);
     process_state = shared;

@@ -28,8 +28,7 @@ ProcessState::ProcessState(const long tid)
     syscall_no_intercept(SYS_getcwd, buf.get(), PATH_MAX);
     _currentDir = buf.get();
 
-    process_state = this;
-    fd_table      = &_fdTable;
+    fd_table = &_fdTable;
 }
 
 ProcessState::~ProcessState() {

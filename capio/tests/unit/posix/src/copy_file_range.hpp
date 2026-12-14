@@ -42,7 +42,7 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
     std::vector<int> kernel_fds;
     sem_t *requests_available = nullptr;
 
-    static void SetUpTestSuite() { new ProcessState(); }
+    static void SetUpTestSuite() { process_state = new ProcessState(); }
     static void TearDownTestSuite() { delete process_state; }
 
     void SetUp() override {

@@ -29,7 +29,7 @@ class WriteReadCacheTest : public testing::Test {
     static constexpr int INPUT_FD  = 3;
     static constexpr int OUTPUT_FD = 4;
 
-    static void SetUpTestSuite() { new ProcessState(); }
+    static void SetUpTestSuite() { process_state = new ProcessState(); }
 
     // The descriptor table outlives a test: drop this test's descriptors so the next one can
     // bind the same numbers to other files.

@@ -20,7 +20,7 @@
 
 class PathResolverTest : public testing::Test {
   protected:
-    static void SetUpTestSuite() { new ProcessState(); }
+    static void SetUpTestSuite() { process_state = new ProcessState(); }
 
     static void TearDownTestSuite() { delete process_state; }
 };

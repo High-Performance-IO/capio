@@ -12,8 +12,8 @@
 
 /**
  * What CAPIO keeps for a process: its descriptor table, its current directory and its umask, and
- * the app name. The library makes one object when it starts, and reaches it through process_state,
- * and reaches the table through fd_table, which points into it.
+ * the app name. The library makes one object when it starts, keeps it in process_state, and reaches
+ * the table through fd_table, which points into it.
  */
 class ProcessState {
     /// The umask of the process, which the memory variant applies to the files it creates. It is
@@ -26,8 +26,8 @@ class ProcessState {
 
   public:
     /**
-     * Read the umask and the current directory, make the descriptor table, and point process_state
-     * and fd_table to them.
+     * Read the umask and the current directory, make the descriptor table, and point fd_table to
+     * it. The caller keeps the object in process_state.
      *
      * @param tid the thread that started the program: its table is the one it had before an exec,
      * if the program started with one. -1 for an empty table.
@@ -38,7 +38,7 @@ class ProcessState {
     ProcessState &operator=(const ProcessState &) = delete;
 
     /**
-     * Destroy the table, and clear the pointers that are on it and on this object.
+     * Destroy the table, and clear fd_table and process_state if they are on this object.
      */
     ~ProcessState();
 
