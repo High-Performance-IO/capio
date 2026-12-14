@@ -6,6 +6,11 @@
 
 #include <utility>
 
+#ifdef __APPLE__
+#include <condition_variable>
+#include <mutex>
+#endif
+
 #ifdef __CAPIO_POSIX
 #include "calf/SyscallLogger.h"
 #else
@@ -49,10 +54,15 @@ class NamedSemaphore {
     ~NamedSemaphore() {
         START_LOG(capio_syscall(SYS_gettid), "call()");
         // A named semaphore is closed, not destroyed: sem_destroy is for unnamed ones
+#ifndef __APPLE__
         if (sem_close(_sem) != 0) {
             ERR_EXIT_EXCEPT_CHOICE(false, " closing of semaphore %s failed", _name.c_str());
         }
         LOG(" Closed shared semaphore %s", _name.c_str());
+#endif
+        // shortcut: not closed on macOS, where sem_close blocks while a thread waits on the
+        // semaphore, as the request thread of the server does at shutdown. The exit closes it; a
+        // server that outlives many clients keeps their handles until then
         // Another object of the same name, e.g. a queue attached to the one of the server, may
         // have unlinked it already: the name is gone either way
         if (sem_unlink(_name.c_str()) != 0 && errno != ENOENT) {
@@ -81,6 +91,33 @@ class NamedSemaphore {
     }
 };
 
+#ifdef __APPLE__
+// macOS has no unnamed semaphores
+class Semaphore {
+    std::mutex _mutex;
+    std::condition_variable _cv;
+    unsigned int _value;
+
+  public:
+    explicit Semaphore(unsigned int init_value) : _value(init_value) {}
+
+    Semaphore(const Semaphore &)            = delete;
+    Semaphore &operator=(const Semaphore &) = delete;
+    ~Semaphore()                            = default;
+
+    inline void lock() {
+        std::unique_lock<std::mutex> lg(_mutex);
+        _cv.wait(lg, [this] { return _value > 0; });
+        --_value;
+    }
+
+    inline void unlock() {
+        std::lock_guard<std::mutex> lg(_mutex);
+        ++_value;
+        _cv.notify_one();
+    }
+};
+#else
 class Semaphore {
   private:
     sem_t _sem{};
@@ -120,5 +157,7 @@ class Semaphore {
         }
     }
 };
+
+#endif // __APPLE__
 
 #endif // CAPIO_SEMS_HPP

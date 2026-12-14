@@ -578,7 +578,8 @@ struct stat CapioFile::getStat() const {
 void CapioFile::storeAttributes(const mode_t mode, const uid_t uid, const gid_t gid) {
     const std::lock_guard lock(_mutex_stat);
     _stat.st_ctim = now();
-    if (mode != CAPIO_ATTRIBUTE_UNCHANGED) {
+    // mode_t is 16 bits on macOS
+    if (mode != static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED)) {
         _stat.st_mode = (_stat.st_mode & S_IFMT) | (mode & 07777);
     }
     if (uid != CAPIO_ATTRIBUTE_UNCHANGED) {

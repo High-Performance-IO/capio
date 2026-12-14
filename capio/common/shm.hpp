@@ -61,7 +61,16 @@ inline void *create_shm(const std::string &shm_name, const long int size) {
     SHM_CREATE_CHECK(fd == -1, shm_name.c_str());
 
     if (ftruncate(fd, size) == -1) {
+#ifdef __APPLE__
+        // macOS sizes a shared memory object only once: an existing one large enough is fine
+        const int error = errno;
+        struct stat sb{};
+        if (size < 0 || error != EINVAL || fstat(fd, &sb) == -1 || sb.st_size < size) {
+            ERR_EXIT("ftruncate create_shm %s", shm_name.c_str());
+        }
+#else
         ERR_EXIT("ftruncate create_shm %s", shm_name.c_str());
+#endif
     }
     void *p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (p == MAP_FAILED) {

@@ -73,7 +73,11 @@ calf_set_default_log_dir(${TARGET_NAME} "./capio_logs")
 #####################################
 # Link libraries
 #####################################
-target_link_libraries(${TARGET_NAME} PRIVATE pthread rt stdc++fs ${CAPIO_CL_TARGET} ${CAPIO_YAML_CPP_TARGET})
+# macOS has these two in its system libraries
+if (NOT APPLE)
+    set(_capio_linux_libs rt stdc++fs)
+endif ()
+target_link_libraries(${TARGET_NAME} PRIVATE pthread ${_capio_linux_libs} ${CAPIO_CL_TARGET} ${CAPIO_YAML_CPP_TARGET})
 if (MPI_CXX_FOUND)
     target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_MPI)
     target_link_libraries(${TARGET_NAME} PRIVATE MPI::MPI_CXX)

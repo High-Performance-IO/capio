@@ -4,7 +4,12 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#ifdef __APPLE__
+#include <libkern/OSByteOrder.h>
+#define htobe64(x) OSSwapHostToBigInt64(x)
+#else
 #include <endian.h>
+#endif
 #include <netinet/in.h>
 #include <stdexcept>
 #include <sys/socket.h>

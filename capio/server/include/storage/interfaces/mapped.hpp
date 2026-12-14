@@ -68,10 +68,18 @@ struct MappedStorageInterface {
         if (_fd < 0 || ftruncate(_fd, new_size) == -1) {
             return false;
         }
+#ifdef __APPLE__
+        void *const nb = mmap(nullptr, new_size, PROT_READ | PROT_WRITE, MAP_SHARED, _fd, 0);
+        if (nb == MAP_FAILED) {
+            return false;
+        }
+        ::munmap(data, _map_len);
+#else
         void *const nb = mremap(data, _map_len, new_size, MREMAP_MAYMOVE);
         if (nb == MAP_FAILED) {
             return false;
         }
+#endif
         data     = static_cast<char *>(nb);
         size     = new_size;
         _map_len = new_size;
