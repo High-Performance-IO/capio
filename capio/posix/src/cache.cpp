@@ -13,10 +13,10 @@
 #include "utils/client_requests.hpp"
 #include "utils/env.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 
 void WriteCache::_write(off64_t count, const void *buffer) {
-    START_LOG(capio_tid(), "call(count=%ld)", count);
+    START_LOG(ThreadContext::currentTid(), "call(count=%ld)", count);
 
     if (count > 0) {
         if (_cache == nullptr) {
@@ -35,7 +35,7 @@ WriteCache::WriteCache(long tid, off64_t lines, off64_t line_size, const std::st
       _queue(SHM_SPSC_PREFIX_WRITE + std::to_string(tid), lines, line_size, workflow_name) {}
 
 void WriteCache::flush() {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(ThreadContext::currentTid(), "call()");
 
     if (_actual_size != 0) {
         client_requests->write(_fd, _actual_size);
@@ -45,7 +45,8 @@ void WriteCache::flush() {
 }
 
 void WriteCache::write(int fd, const void *buffer, off64_t count) {
-    START_LOG(capio_tid(), "call(fd=%d, buffer=0x%08x, count=%ld)", fd, buffer, count);
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, buffer=0x%08x, count=%ld)", fd, buffer,
+              count);
 
     if (_fd != fd) {
         LOG("changed fd from %d to %d: flushing", _fd, fd);
@@ -109,7 +110,7 @@ ReadCache::Line &ReadCache::_freeLine() {
 }
 
 void ReadCache::_read(Line &line, void *buffer, const off64_t count) {
-    START_LOG(capio_tid(), "call(count=%ld)", count);
+    START_LOG(ThreadContext::currentTid(), "call(count=%ld)", count);
 
     memcpy(buffer, line.data + line.offset, count);
     line.offset += count;
@@ -125,7 +126,7 @@ ReadCache::ReadCache(long tid, off64_t lines, off64_t line_size, const std::stri
       _writes(writes) {}
 
 void ReadCache::flush(const int fd) {
-    START_LOG(capio_tid(), "call(fd=%d)", fd);
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
     std::optional<std::string> path; // looked up only if another descriptor has a line
     for (auto &line : _lines) {
@@ -145,8 +146,8 @@ void ReadCache::flush(const int fd) {
 }
 
 off64_t ReadCache::read(int fd, void *buffer, off64_t count, bool is_getdents, bool is64bit) {
-    START_LOG(capio_tid(), "call(fd=%d, count=%ld, is_getdents=%s, is64bit=%s)", fd, count,
-              is_getdents ? "true" : "false", is64bit ? "true" : "false");
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, count=%ld, is_getdents=%s, is64bit=%s)", fd,
+              count, is_getdents ? "true" : "false", is64bit ? "true" : "false");
 
     // A copy of fd has the same offset on the server: drop its line before reading through fd
     if (_last_fd != fd) {
@@ -231,7 +232,7 @@ off64_t ReadCache::read(int fd, void *buffer, off64_t count, bool is_getdents, b
 
 void ConsentRequestCache::consent_request(const std::filesystem::path &path, const long tid,
                                           const std::string &source_func) {
-    START_LOG(capio_tid(), "call(path=%s, tid=%ld, source=%s)", path.c_str(), tid,
+    START_LOG(ThreadContext::currentTid(), "call(path=%s, tid=%ld, source=%s)", path.c_str(), tid,
               source_func.c_str());
 
     if (received_consents.find(path) != received_consents.end()) {
@@ -250,8 +251,8 @@ void ConsentRequestCache::consent_request(const std::filesystem::path &path, con
 
 void ReadCacheFS::read(const int fd, const off64_t end_of_read, const long tid) {
     const std::string &path = fd_table->path(fd);
-    START_LOG(capio_tid(), "call(path=%s, end_of_read=%ld, tid=%ld)", path.c_str(), end_of_read,
-              tid);
+    START_LOG(ThreadContext::currentTid(), "call(path=%s, end_of_read=%ld, tid=%ld)", path.c_str(),
+              end_of_read, tid);
 
     const auto known = available_read_cache.find(path);
     if (known != available_read_cache.end() &&
@@ -279,8 +280,8 @@ Cache::Cache(const long tid)
 
 off64_t Cache::read(const int fd, void *buffer, const off64_t count, const bool is_getdents,
                     const bool is64bit) {
-    START_LOG(capio_tid(), "call(fd=%d, count=%ld, is_getdents=%s, is64bit=%s)", fd, count,
-              is_getdents ? "true" : "false", is64bit ? "true" : "false");
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, count=%ld, is_getdents=%s, is64bit=%s)", fd,
+              count, is_getdents ? "true" : "false", is64bit ? "true" : "false");
     if (count >= SSIZE_MAX) {
         ERR_EXIT("CAPIO does not support read bigger than SSIZE_MAX yet");
     }

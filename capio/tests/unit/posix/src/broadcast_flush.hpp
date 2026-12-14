@@ -13,8 +13,8 @@
 
 #include "test_cache.hpp"
 #include "test_client_requests.hpp"
-#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/thread_context.hpp"
 
 #include "syscall/capio_syscall_adapter.hpp"
 
@@ -23,8 +23,7 @@ class ReadCacheCloseTest : public testing::Test {
     static void SetUpTestSuite() { init_filesystem(); }
 
     static void TearDownTestSuite() {
-        TestCache::close();
-        TestClientRequests::close();
+        delete thread_context;
         destroy_filesystem();
     }
 
@@ -33,8 +32,7 @@ class ReadCacheCloseTest : public testing::Test {
     // tid so the shared-memory buffer names do not collide.
     static int PreparePendingReadCache(const long tid) {
         constexpr int fd = 2;
-        client_requests  = new ClientRequests(tid);
-        initialize_data_queues(tid);
+        thread_context   = new ThreadContext(tid);
         fd_table->add(fd, "/capio/file_0.dat", 0, 0, O_RDONLY, false);
         TestCache::reads()._lines[0] = {fd, nullptr, 200, 100, 0};
         // The pending flush() sends a seek request; supply the reply it awaits.

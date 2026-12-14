@@ -13,8 +13,8 @@
 
 #include "test_cache.hpp"
 #include "test_client_requests.hpp"
-#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/thread_context.hpp"
 
 /*
  * When a write reaches the server: the data is collected in a line, which is sent once it is full
@@ -37,8 +37,7 @@ class WriteCacheTest : public testing::Test {
     void SetUp() override {
         static long next_tid = 3900;
         tid                  = next_tid++;
-        client_requests      = new ClientRequests(tid);
-        initialize_data_queues(tid);
+        thread_context       = new ThreadContext(tid);
         server = std::make_unique<SPSCQueue>(SHM_SPSC_PREFIX_WRITE + std::to_string(tid),
                                              get_cache_lines(), get_cache_line_size(),
                                              get_capio_workflow_name());
@@ -52,8 +51,7 @@ class WriteCacheTest : public testing::Test {
         fd_table->remove(FD);
         sem_close(requests_available);
         server.reset();
-        TestCache::close();
-        TestClientRequests::close();
+        delete thread_context;
     }
 
     int pendingRequests() const {

@@ -7,7 +7,7 @@
 #include <sys/auxv.h>
 
 #include "calf/SyscallLogger.h"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 #include "utils/types.hpp"
 
 /**

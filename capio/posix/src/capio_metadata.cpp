@@ -10,7 +10,7 @@
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 
 CPResult_t CapioMetadata::changeMetadata(int dirfd, const char *pathname, int flags,
                                          const mode_t mode, const uid_t uid, const gid_t gid,

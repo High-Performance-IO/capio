@@ -9,10 +9,10 @@
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 
 CPResult_t CapioClose::close(const int fd) {
-    START_LOG(capio_tid(), "call(fd=%ld)", fd);
+    START_LOG(ThreadContext::currentTid(), "call(fd=%ld)", fd);
 
     if (!fd_table->contains(fd)) {
         return CAPIO_TO_KERNEL;
@@ -31,7 +31,7 @@ CPResult_t CapioClose::close(const int fd) {
 }
 
 CPResult_t CapioClose::closeRange(const unsigned first, const unsigned last, const unsigned flags) {
-    START_LOG(capio_tid(), "call(first=%u, last=%u, flags=%u)", first, last, flags);
+    START_LOG(ThreadContext::currentTid(), "call(first=%u, last=%u, flags=%u)", first, last, flags);
 
     std::vector<int> affected;
     for (const int fd : fd_table->fds()) {

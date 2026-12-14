@@ -21,8 +21,8 @@
 #include "test_cache.hpp"
 #include "test_client_requests.hpp"
 #include "utils/common.hpp"
-#include "utils/data.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/thread_context.hpp"
 
 #include "file_descriptor_table.hpp" // MockSyscalls, forkKeepingCoverage, exitChild
 
@@ -44,11 +44,10 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
     static void TearDownTestSuite() { destroy_filesystem(); }
 
     void SetUp() override {
-        static long next_tid = 3500;
-        const long tid       = next_tid++;
-        requests_tid         = tid;
-        client_requests      = new ClientRequests(tid);
-        initialize_data_queues(tid);
+        static long next_tid      = 3500;
+        const long tid            = next_tid++;
+        requests_tid              = tid;
+        thread_context            = new ThreadContext(tid);
         const std::string channel = get_capio_workflow_name() + SHM_SEM_ELEMS + SHM_COMM_CHAN_NAME;
         requests_available        = sem_open(channel.c_str(), 0);
         ASSERT_NE(requests_available, SEM_FAILED);
@@ -69,8 +68,7 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
         }
         close(open_fd);
         sem_close(requests_available);
-        TestCache::close();
-        TestClientRequests::close();
+        delete thread_context;
         std::filesystem::remove(file);
     }
 

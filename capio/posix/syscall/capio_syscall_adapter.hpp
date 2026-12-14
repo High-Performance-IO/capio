@@ -22,7 +22,7 @@
 #include "handlers/capio_stat.hpp"
 #include "handlers/capio_write.hpp"
 
-#include "utils/tid.hpp"
+#include "utils/thread_context.hpp"
 #include "utils/types.hpp"
 
 /**
@@ -63,7 +63,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t access(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioStat::access(reinterpret_cast<const char *>(arg0), static_cast<mode_t>(arg1),
-                                 capio_tid());
+                                 ThreadContext::currentTid());
     }
 
     /**
@@ -73,7 +73,8 @@ class CapioSyscallAdapter {
      */
     static CPResult_t faccessat(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioStat::faccessat(static_cast<int>(arg0), reinterpret_cast<const char *>(arg1),
-                                    static_cast<mode_t>(arg2), static_cast<int>(arg3), capio_tid());
+                                    static_cast<mode_t>(arg2), static_cast<int>(arg3),
+                                    ThreadContext::currentTid());
     }
 
     /**
@@ -101,7 +102,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t chmod(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioMetadata::chmod(reinterpret_cast<const char *>(arg0), static_cast<mode_t>(arg1),
-                                    capio_tid());
+                                    ThreadContext::currentTid());
     }
 
     /**
@@ -111,7 +112,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t fchmod(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioMetadata::fchmod(static_cast<int>(arg0), static_cast<mode_t>(arg1),
-                                     capio_tid());
+                                     ThreadContext::currentTid());
     }
 
     /**
@@ -121,7 +122,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t fchmodat(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioMetadata::fchmodat(static_cast<int>(arg0), reinterpret_cast<const char *>(arg1),
-                                       static_cast<mode_t>(arg2), capio_tid());
+                                       static_cast<mode_t>(arg2), ThreadContext::currentTid());
     }
 
     /**
@@ -131,7 +132,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t chown(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioMetadata::chown(reinterpret_cast<const char *>(arg0), static_cast<uid_t>(arg1),
-                                    static_cast<gid_t>(arg2), capio_tid());
+                                    static_cast<gid_t>(arg2), ThreadContext::currentTid());
     }
 
     /**
@@ -141,7 +142,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t fchown(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioMetadata::fchown(static_cast<int>(arg0), static_cast<uid_t>(arg1),
-                                     static_cast<gid_t>(arg2), capio_tid());
+                                     static_cast<gid_t>(arg2), ThreadContext::currentTid());
     }
 
     /**
@@ -152,7 +153,7 @@ class CapioSyscallAdapter {
     static CPResult_t fchownat(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioMetadata::fchownat(static_cast<int>(arg0), reinterpret_cast<const char *>(arg1),
                                        static_cast<uid_t>(arg2), static_cast<gid_t>(arg3),
-                                       static_cast<int>(arg4), capio_tid());
+                                       static_cast<int>(arg4), ThreadContext::currentTid());
     }
 
     /**
@@ -184,7 +185,7 @@ class CapioSyscallAdapter {
         return CapioCopy::copyFileRange(static_cast<int>(arg0), reinterpret_cast<loff_t *>(arg1),
                                         static_cast<int>(arg2), reinterpret_cast<loff_t *>(arg3),
                                         static_cast<size_t>(arg4), static_cast<unsigned int>(arg5),
-                                        capio_tid());
+                                        ThreadContext::currentTid());
     }
 
     /**
@@ -194,7 +195,8 @@ class CapioSyscallAdapter {
      */
     static CPResult_t splice(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioCopy::splice(static_cast<int>(arg0), reinterpret_cast<const loff_t *>(arg1),
-                                 static_cast<int>(arg2), static_cast<size_t>(arg4), capio_tid());
+                                 static_cast<int>(arg2), static_cast<size_t>(arg4),
+                                 ThreadContext::currentTid());
     }
 
     /**
@@ -205,7 +207,7 @@ class CapioSyscallAdapter {
     static CPResult_t sendfile(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioCopy::sendfile(static_cast<int>(arg0), static_cast<int>(arg1),
                                    reinterpret_cast<const loff_t *>(arg2),
-                                   static_cast<size_t>(arg3), capio_tid());
+                                   static_cast<size_t>(arg3), ThreadContext::currentTid());
     }
 
     /**
@@ -223,8 +225,8 @@ class CapioSyscallAdapter {
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
     static CPResult_t dup2(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-        return CapioDescriptor::dupOnto(capio_tid(), static_cast<int>(arg0), static_cast<int>(arg1),
-                                        0, false);
+        return CapioDescriptor::dupOnto(ThreadContext::currentTid(), static_cast<int>(arg0),
+                                        static_cast<int>(arg1), 0, false);
     }
 
     /**
@@ -233,8 +235,8 @@ class CapioSyscallAdapter {
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
     static CPResult_t dup3(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-        return CapioDescriptor::dupOnto(capio_tid(), static_cast<int>(arg0), static_cast<int>(arg1),
-                                        static_cast<int>(arg2), true);
+        return CapioDescriptor::dupOnto(ThreadContext::currentTid(), static_cast<int>(arg0),
+                                        static_cast<int>(arg1), static_cast<int>(arg2), true);
     }
 
     /**
@@ -261,7 +263,7 @@ class CapioSyscallAdapter {
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
     static CPResult_t exit(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-        return CapioProcess::exit(capio_tid());
+        return CapioProcess::exit(ThreadContext::currentTid());
     }
 
     /**
@@ -270,7 +272,7 @@ class CapioSyscallAdapter {
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
     static CPResult_t exitGroup(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-        return CapioProcess::exitGroup(capio_tid());
+        return CapioProcess::exitGroup(ThreadContext::currentTid());
     }
 
     /**
@@ -348,7 +350,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t mkdir(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioDirectory::mkdir(std::string_view(reinterpret_cast<const char *>(arg0)),
-                                     static_cast<mode_t>(arg1), capio_tid());
+                                     static_cast<mode_t>(arg1), ThreadContext::currentTid());
     }
 
     /**
@@ -359,7 +361,7 @@ class CapioSyscallAdapter {
     static CPResult_t mkdirAt(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioDirectory::mkdirAt(static_cast<int>(arg0),
                                        std::string_view(reinterpret_cast<const char *>(arg1)),
-                                       static_cast<mode_t>(arg2), capio_tid());
+                                       static_cast<mode_t>(arg2), ThreadContext::currentTid());
     }
 
     /**
@@ -369,7 +371,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t rmdir(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioDirectory::rmdir(std::string_view(reinterpret_cast<const char *>(arg0)),
-                                     capio_tid());
+                                     ThreadContext::currentTid());
     }
 
     /**
@@ -379,7 +381,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t unlink(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioDirectory::unlink(std::string_view(reinterpret_cast<const char *>(arg0)),
-                                      capio_tid());
+                                      ThreadContext::currentTid());
     }
 
     /**
@@ -390,7 +392,7 @@ class CapioSyscallAdapter {
     static CPResult_t unlinkAt(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioDirectory::unlinkAt(static_cast<int>(arg0),
                                         std::string_view(reinterpret_cast<const char *>(arg1)),
-                                        static_cast<int>(arg2), capio_tid());
+                                        static_cast<int>(arg2), ThreadContext::currentTid());
     }
 
     /**
@@ -432,7 +434,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t lseek(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioSeek::lseek(static_cast<int>(arg0), static_cast<off64_t>(arg1),
-                                static_cast<int>(arg2), capio_tid());
+                                static_cast<int>(arg2), ThreadContext::currentTid());
     }
 
     /**
@@ -442,7 +444,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t creat(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioOpen::creat(std::string_view(reinterpret_cast<const char *>(arg0)),
-                                static_cast<mode_t>(arg1), capio_tid());
+                                static_cast<mode_t>(arg1), ThreadContext::currentTid());
     }
 
     /**
@@ -452,7 +454,8 @@ class CapioSyscallAdapter {
      */
     static CPResult_t open(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioOpen::open(std::string_view(reinterpret_cast<const char *>(arg0)),
-                               static_cast<int>(arg1), static_cast<mode_t>(arg2), capio_tid());
+                               static_cast<int>(arg1), static_cast<mode_t>(arg2),
+                               ThreadContext::currentTid());
     }
 
     /**
@@ -461,9 +464,9 @@ class CapioSyscallAdapter {
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
     static CPResult_t openAt(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-        return CapioOpen::openAt(static_cast<int>(arg0),
-                                 std::string_view(reinterpret_cast<const char *>(arg1)),
-                                 static_cast<int>(arg2), static_cast<mode_t>(arg3), capio_tid());
+        return CapioOpen::openAt(
+            static_cast<int>(arg0), std::string_view(reinterpret_cast<const char *>(arg1)),
+            static_cast<int>(arg2), static_cast<mode_t>(arg3), ThreadContext::currentTid());
     }
 
     /**
@@ -473,7 +476,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t read(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioRead::read(static_cast<int>(arg0), reinterpret_cast<void *>(arg1),
-                               static_cast<off64_t>(arg2), capio_tid());
+                               static_cast<off64_t>(arg2), ThreadContext::currentTid());
     }
 
     /**
@@ -484,7 +487,7 @@ class CapioSyscallAdapter {
     static CPResult_t readv(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioRead::readv(static_cast<int>(arg0),
                                 reinterpret_cast<const struct iovec *>(arg1),
-                                static_cast<int>(arg2), capio_tid());
+                                static_cast<int>(arg2), ThreadContext::currentTid());
     }
 
     /**
@@ -494,7 +497,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t pread(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioRead::pread(static_cast<int>(arg0), static_cast<off64_t>(arg2),
-                                static_cast<off64_t>(arg3), capio_tid());
+                                static_cast<off64_t>(arg3), ThreadContext::currentTid());
     }
 
     /**
@@ -503,9 +506,9 @@ class CapioSyscallAdapter {
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
     static CPResult_t preadv(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-        return CapioRead::preadv(static_cast<int>(arg0),
-                                 reinterpret_cast<const struct iovec *>(arg1),
-                                 static_cast<int>(arg2), static_cast<off64_t>(arg3), capio_tid());
+        return CapioRead::preadv(
+            static_cast<int>(arg0), reinterpret_cast<const struct iovec *>(arg1),
+            static_cast<int>(arg2), static_cast<off64_t>(arg3), ThreadContext::currentTid());
     }
 
     /**
@@ -515,7 +518,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t write(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioWrite::write(static_cast<int>(arg0), reinterpret_cast<const void *>(arg1),
-                                 static_cast<off64_t>(arg2), capio_tid());
+                                 static_cast<off64_t>(arg2), ThreadContext::currentTid());
     }
 
     /**
@@ -526,7 +529,7 @@ class CapioSyscallAdapter {
     static CPResult_t writev(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioWrite::writev(static_cast<int>(arg0),
                                   reinterpret_cast<const struct iovec *>(arg1),
-                                  static_cast<int>(arg2), capio_tid());
+                                  static_cast<int>(arg2), ThreadContext::currentTid());
     }
 
     /**
@@ -536,7 +539,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t stat(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioStat::stat(reinterpret_cast<const char *>(arg0),
-                               reinterpret_cast<struct stat *>(arg1), capio_tid());
+                               reinterpret_cast<struct stat *>(arg1), ThreadContext::currentTid());
     }
 
     /**
@@ -546,7 +549,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t lstat(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioStat::lstat(reinterpret_cast<const char *>(arg0),
-                                reinterpret_cast<struct stat *>(arg1), capio_tid());
+                                reinterpret_cast<struct stat *>(arg1), ThreadContext::currentTid());
     }
 
     /**
@@ -556,7 +559,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t fstat(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioStat::fstat(static_cast<int>(arg0), reinterpret_cast<struct stat *>(arg1),
-                                capio_tid());
+                                ThreadContext::currentTid());
     }
 
     /**
@@ -567,7 +570,7 @@ class CapioSyscallAdapter {
     static CPResult_t fstatat(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioStat::fstatat(static_cast<int>(arg0), reinterpret_cast<const char *>(arg1),
                                   reinterpret_cast<struct stat *>(arg2), static_cast<int>(arg3),
-                                  capio_tid());
+                                  ThreadContext::currentTid());
     }
 
     /**
@@ -578,7 +581,8 @@ class CapioSyscallAdapter {
     static CPResult_t statx(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioStat::statx(static_cast<int>(arg0), reinterpret_cast<const char *>(arg1),
                                 static_cast<int>(arg2), static_cast<int>(arg3),
-                                reinterpret_cast<struct statx *>(arg4), capio_tid());
+                                reinterpret_cast<struct statx *>(arg4),
+                                ThreadContext::currentTid());
     }
 
     /**
@@ -588,7 +592,7 @@ class CapioSyscallAdapter {
      */
     static CPResult_t fstatfs(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioStat::fstatfs(static_cast<int>(arg0), reinterpret_cast<struct statfs *>(arg1),
-                                  capio_tid());
+                                  ThreadContext::currentTid());
     }
 
     /**
@@ -597,7 +601,8 @@ class CapioSyscallAdapter {
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
     static CPResult_t getxattr(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-        return CapioMetadata::getxattr(reinterpret_cast<const char *>(arg0), capio_tid());
+        return CapioMetadata::getxattr(reinterpret_cast<const char *>(arg0),
+                                       ThreadContext::currentTid());
     }
 
     /**
@@ -606,7 +611,8 @@ class CapioSyscallAdapter {
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
     static CPResult_t lgetxattr(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-        return CapioMetadata::lgetxattr(reinterpret_cast<const char *>(arg0), capio_tid());
+        return CapioMetadata::lgetxattr(reinterpret_cast<const char *>(arg0),
+                                        ThreadContext::currentTid());
     }
 
     /**
@@ -616,7 +622,8 @@ class CapioSyscallAdapter {
      */
     static CPResult_t fgetxattr(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioMetadata::fgetxattr(static_cast<int>(arg0),
-                                        reinterpret_cast<const char *>(arg1), capio_tid());
+                                        reinterpret_cast<const char *>(arg1),
+                                        ThreadContext::currentTid());
     }
 
     /**
@@ -625,7 +632,7 @@ class CapioSyscallAdapter {
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
     static CPResult_t flistxattr(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
-        return CapioMetadata::flistxattr(static_cast<int>(arg0), capio_tid());
+        return CapioMetadata::flistxattr(static_cast<int>(arg0), ThreadContext::currentTid());
     }
 
     /**
