@@ -13,18 +13,18 @@
 
 #include "test_cache.hpp"
 #include "test_client_requests.hpp"
-#include "utils/filesystem.hpp"
+#include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
 #include "syscall/capio_syscall_adapter.hpp"
 
 class ReadCacheCloseTest : public testing::Test {
   protected:
-    static void SetUpTestSuite() { init_filesystem(); }
+    static void SetUpTestSuite() { process_state = new ProcessState(); }
 
     static void TearDownTestSuite() {
         delete thread_context;
-        destroy_filesystem();
+        delete process_state;
     }
 
     // Reproduce the per-thread client state: request buffers plus the caches, and a read

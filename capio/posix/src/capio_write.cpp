@@ -4,7 +4,7 @@
 
 #include "utils/cache.hpp"
 #include "utils/common.hpp"
-#include "utils/filesystem.hpp"
+#include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
 CPResult_t CapioWrite::write(int fd, const void *buffer, off64_t count, long tid) {

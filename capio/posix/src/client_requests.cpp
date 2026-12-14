@@ -8,8 +8,9 @@
 #include "common/requests.hpp"
 
 #include "calf/SyscallLogger.h"
-#include "utils/env.hpp"
-#include "utils/filesystem.hpp"
+#include "common/env.hpp"
+#include "utils/path_resolver.hpp"
+#include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
 ClientRequests::ClientRequests(const long tid)
@@ -53,7 +54,7 @@ struct stat ClientRequests::readStat() {
 
 off64_t ClientRequests::access(const std::filesystem::path &path) {
     START_LOG(ThreadContext::currentTid(), "call(path=%s, tid=%ld)", path.c_str(), _tid);
-    pathRequest(CAPIO_REQUEST_ACCESS, "", capio_virtual_path(path));
+    pathRequest(CAPIO_REQUEST_ACCESS, "", PathResolver::virtualPath(path));
     off64_t res;
     _responses.read(&res);
     return res;
@@ -77,8 +78,8 @@ off64_t ClientRequests::rename(const std::filesystem::path &old_path,
     // any character). The length of the old name, sent first, tells the server where it ends. As
     // in renameFs. A new name outside CAPIO_DIR is not sent: the file leaves the server.
     // TODO: write the file to its new name on the file system (#343)
-    const auto old_name = capio_virtual_path(old_path);
-    const auto new_name = new_is_capio ? capio_virtual_path(newpath) : std::string{};
+    const auto old_name = PathResolver::virtualPath(old_path);
+    const auto new_name = new_is_capio ? PathResolver::virtualPath(newpath) : std::string{};
     pathRequest(CAPIO_REQUEST_RENAME, std::to_string(old_name.size()) + " ", old_name + new_name);
     off64_t res;
     _responses.read(&res);
@@ -92,8 +93,8 @@ void ClientRequests::renameFs(const std::filesystem::path &old_path, const bool 
     // Both names go back to back. The length of the old name tells the server where it ends; a
     // separator would not work, since paths can contain spaces. A name outside CAPIO_DIR is not
     // sent: the server only needs to know that side is not CAPIO's.
-    const auto old_name = old_is_capio ? capio_virtual_path(old_path) : std::string{};
-    const auto new_name = new_is_capio ? capio_virtual_path(new_path) : std::string{};
+    const auto old_name = old_is_capio ? PathResolver::virtualPath(old_path) : std::string{};
+    const auto new_name = new_is_capio ? PathResolver::virtualPath(new_path) : std::string{};
     pathRequest(CAPIO_REQUEST_RENAME_FS,
                 std::to_string(old_is_capio ? 1 : 0) + " " + std::to_string(new_is_capio ? 1 : 0) +
                     " " + std::to_string(old_name.size()) + " ",
@@ -104,7 +105,7 @@ off64_t ClientRequests::create(const int fd, const std::filesystem::path &path, 
     START_LOG(ThreadContext::currentTid(), "call(fd=%ld, path=%s, tid=%ld, mode=%o)", fd,
               path.c_str(), _tid, mode);
     pathRequest(CAPIO_REQUEST_CREATE, std::to_string(fd) + " " + std::to_string(mode) + " ",
-                capio_virtual_path(path));
+                PathResolver::virtualPath(path));
     off64_t res;
     _responses.read(&res);
     return res;
@@ -115,7 +116,7 @@ void ClientRequests::createFs(const std::filesystem::path &path, const int fd, c
               path.c_str(), fd, produced, _tid);
     // no reply
     pathRequest(CAPIO_REQUEST_CREATE_FS, std::to_string(fd) + " " + std::to_string(produced) + " ",
-                capio_virtual_path(path));
+                PathResolver::virtualPath(path));
 }
 
 off64_t ClientRequests::createExclusive(const int fd, const std::filesystem::path &path,
@@ -123,7 +124,8 @@ off64_t ClientRequests::createExclusive(const int fd, const std::filesystem::pat
     START_LOG(ThreadContext::currentTid(), "call(fd=%ld, path=%s, tid=%ld, mode=%o)", fd,
               path.c_str(), _tid, mode);
     pathRequest(CAPIO_REQUEST_CREATE_EXCLUSIVE,
-                std::to_string(fd) + " " + std::to_string(mode) + " ", capio_virtual_path(path));
+                std::to_string(fd) + " " + std::to_string(mode) + " ",
+                PathResolver::virtualPath(path));
     off64_t res;
     _responses.read(&res);
     return res;
@@ -161,7 +163,7 @@ void ClientRequests::handshake(const long pid, const std::string &app_name, cons
     pathRequest(CAPIO_REQUEST_HANDSHAKE_NAMED,
                 std::to_string(pid) + " " + app_name + " " + (wait ? "1" : "0") + " " + variant +
                     " ",
-                MEMORY_MODE("") FS_MODE(get_capio_dir().native()));
+                MEMORY_MODE("") FS_MODE(PathResolver::capioDir().native()));
 
     // Every handshake waits for the server, so the server must be running before a client starts.
     // The answer is 1, or CAPIO_REPLY_VARIANT_REFUSED if the workflow uses the other library: the
@@ -189,7 +191,7 @@ off64_t ClientRequests::setattr(const int fd, const std::filesystem::path &path,
     pathRequest(CAPIO_REQUEST_SETATTR,
                 std::to_string(fd) + " " + std::to_string(mode) + " " + std::to_string(uid) + " " +
                     std::to_string(gid) + " ",
-                fd < 0 ? capio_virtual_path(path) : std::string{});
+                fd < 0 ? PathResolver::virtualPath(path) : std::string{});
     off64_t res;
     _responses.read(&res);
     return res;
@@ -204,7 +206,7 @@ struct stat ClientRequests::fstat(const int fd) {
 off64_t ClientRequests::mkdir(const std::filesystem::path &path, const mode_t mode) {
     START_LOG(ThreadContext::currentTid(), "call(path=%s, tid=%ld, mode=%o)", path.c_str(), _tid,
               mode);
-    pathRequest(CAPIO_REQUEST_MKDIR, std::to_string(mode) + " ", capio_virtual_path(path));
+    pathRequest(CAPIO_REQUEST_MKDIR, std::to_string(mode) + " ", PathResolver::virtualPath(path));
     off64_t res;
     _responses.read(&res);
     return res;
@@ -213,7 +215,7 @@ off64_t ClientRequests::mkdir(const std::filesystem::path &path, const mode_t mo
 off64_t ClientRequests::open(const int fd, const std::filesystem::path &path) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%ld, path=%s, tid=%ld)", fd, path.c_str(),
               _tid);
-    pathRequest(CAPIO_REQUEST_OPEN, std::to_string(fd) + " ", capio_virtual_path(path));
+    pathRequest(CAPIO_REQUEST_OPEN, std::to_string(fd) + " ", PathResolver::virtualPath(path));
     off64_t res;
     _responses.read(&res);
     return res;
@@ -234,7 +236,7 @@ off64_t ClientRequests::copyFileRange(const int fd_in, const int fd_out, const o
 
 bool ClientRequests::openFs(const std::filesystem::path &path) {
     START_LOG(ThreadContext::currentTid(), "call(path=%s, tid=%ld)", path.c_str(), _tid);
-    pathRequest(CAPIO_REQUEST_OPEN_FS, "", capio_virtual_path(path));
+    pathRequest(CAPIO_REQUEST_OPEN_FS, "", PathResolver::virtualPath(path));
     off64_t res;
     _responses.read(&res);
     return res != 0;
@@ -281,13 +283,13 @@ off64_t ClientRequests::seek(const int fd, const off64_t offset) {
 
 struct stat ClientRequests::stat(const std::filesystem::path &path) {
     START_LOG(ThreadContext::currentTid(), "call(path=%s, tid=%ld)", path.c_str(), _tid);
-    pathRequest(CAPIO_REQUEST_STAT, "", capio_virtual_path(path));
+    pathRequest(CAPIO_REQUEST_STAT, "", PathResolver::virtualPath(path));
     return readStat();
 }
 
 off64_t ClientRequests::unlink(const std::filesystem::path &path) {
     START_LOG(ThreadContext::currentTid(), "call(path=%s, tid=%ld)", path.c_str(), _tid);
-    pathRequest(CAPIO_REQUEST_UNLINK, "", capio_virtual_path(path));
+    pathRequest(CAPIO_REQUEST_UNLINK, "", PathResolver::virtualPath(path));
     off64_t res;
     _responses.read(&res);
     return res;
@@ -295,7 +297,7 @@ off64_t ClientRequests::unlink(const std::filesystem::path &path) {
 
 off64_t ClientRequests::rmdir(const std::filesystem::path &dir_path) {
     START_LOG(ThreadContext::currentTid(), "call(dir_path=%s, tid=%ld)", dir_path.c_str(), _tid);
-    pathRequest(CAPIO_REQUEST_RMDIR, "", capio_virtual_path(dir_path));
+    pathRequest(CAPIO_REQUEST_RMDIR, "", PathResolver::virtualPath(dir_path));
     off64_t res;
     _responses.read(&res);
     return res;
@@ -310,7 +312,7 @@ off64_t ClientRequests::consentToProceed(const std::filesystem::path &path,
                                          const std::string &source_func) {
     START_LOG(ThreadContext::currentTid(), "call(path=%s, tid=%ld, source_func=%s)", path.c_str(),
               _tid, source_func.c_str());
-    pathRequest(CAPIO_REQUEST_CONSENT, "", capio_virtual_path(path));
+    pathRequest(CAPIO_REQUEST_CONSENT, "", PathResolver::virtualPath(path));
     off64_t res;
     _responses.read(&res);
     LOG("Obtained from server %ld", res);

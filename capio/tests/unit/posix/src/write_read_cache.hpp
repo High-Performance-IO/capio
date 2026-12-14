@@ -13,7 +13,7 @@
 
 #include "test_cache.hpp"
 #include "test_client_requests.hpp"
-#include "utils/filesystem.hpp"
+#include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
 #include "handlers/capio_write.hpp"
@@ -29,7 +29,7 @@ class WriteReadCacheTest : public testing::Test {
     static constexpr int INPUT_FD  = 3;
     static constexpr int OUTPUT_FD = 4;
 
-    static void SetUpTestSuite() { init_filesystem(); }
+    static void SetUpTestSuite() { process_state = new ProcessState(); }
 
     // The descriptor table outlives a test: drop this test's descriptors so the next one can
     // bind the same numbers to other files.
@@ -43,7 +43,7 @@ class WriteReadCacheTest : public testing::Test {
 
     static void TearDownTestSuite() {
         delete thread_context;
-        destroy_filesystem();
+        delete process_state;
     }
 
     // Client state of a thread whose read cache holds prefetched, not yet consumed bytes of

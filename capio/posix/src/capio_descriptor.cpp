@@ -3,9 +3,8 @@
 #include "utils/cache.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
-#include "utils/filesystem.hpp"
+#include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
-#include "utils/umask.hpp"
 
 #include "common/syscall.hpp"
 #include "utils/types.hpp"
@@ -29,7 +28,7 @@ CPResult_t CapioDescriptor::dupOnto(const long tid, const int fd, const int fd2,
             cache->flushWrites();
             cache->flushReads();
         })
-        FS_MODE({ error = flush_capio_fd(fd2); })
+        FS_MODE({ error = process_state->flushFd(fd2); })
     }
 #ifdef SYS_dup2
     const long res = is_dup3 ? syscall_no_intercept(SYS_dup3, fd, fd2, flags)

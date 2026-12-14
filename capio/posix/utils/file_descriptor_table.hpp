@@ -155,4 +155,7 @@ class FileDescriptorTable final {
     void setCloexec(int fd, bool cloexec);
 };
 
+/// @brief The CAPIO files of the process. It points into the ProcessState that owns them.
+inline FileDescriptorTable *fd_table = nullptr;
+
 #endif // CAPIO_POSIX_UTILS_FILE_DESCRIPTOR_TABLE_HPP

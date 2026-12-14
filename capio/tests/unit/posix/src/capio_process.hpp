@@ -18,10 +18,12 @@
 #include "handlers/capio_process.hpp"
 #include "syscall/capio_syscall_adapter.hpp"
 
+#include "common/env.hpp"
 #include "test_cache.hpp"
 #include "test_client_requests.hpp"
 #include "utils/common.hpp"
-#include "utils/filesystem.hpp"
+#include "utils/path_resolver.hpp"
+#include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
 #include "file_descriptor_table.hpp" // MockSyscalls, forkKeepingCoverage, exitChild
@@ -40,8 +42,8 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
     int open_fd       = -1;
     long requests_tid = 0;
 
-    static void SetUpTestSuite() { init_filesystem(); }
-    static void TearDownTestSuite() { destroy_filesystem(); }
+    static void SetUpTestSuite() { process_state = new ProcessState(); }
+    static void TearDownTestSuite() { delete process_state; }
 
     void SetUp() override {
         static long next_tid      = 3500;
@@ -147,6 +149,17 @@ TEST_F(CapioProcessTest, execveSavesTheDescriptorsThatAreStillOpen) {
     EXPECT_TRUE(fd_table->cloexec(open_fd));
     EXPECT_TRUE(std::filesystem::exists(snapshot));
     std::filesystem::remove(snapshot);
+}
+
+// The handler of pthread_atfork, run by the child of a fork in the FS variant
+TEST_F(CapioProcessTest, theChildOfAForkAnnouncesItsDescriptors) {
+    ProcessState::announceInheritedDescriptorsFs();
+
+    ASSERT_EQ(pendingRequests(), 1);
+    char expected[CAPIO_REQ_MAX_SIZE];
+    sprintf(expected, "%04d %ld %d %d %s", CAPIO_REQUEST_CREATE_FS, requests_tid, open_fd,
+            CAPIO_FS_NOT_PRODUCED, PathResolver::virtualPath(file).c_str());
+    EXPECT_EQ(nextRequest(), expected);
 }
 
 #endif // CAPIO_TEST_UNIT_POSIX_CAPIO_PROCESS_HPP

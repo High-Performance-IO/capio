@@ -11,9 +11,10 @@
 #include <string>
 #include <vector>
 
+#include "common/env.hpp"
 #include "test_cache.hpp"
 #include "test_client_requests.hpp"
-#include "utils/filesystem.hpp"
+#include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
 /*
@@ -31,8 +32,8 @@ class WriteCacheTest : public testing::Test {
     // with the data not read yet.
     std::unique_ptr<SPSCQueue> server;
 
-    static void SetUpTestSuite() { init_filesystem(); }
-    static void TearDownTestSuite() { destroy_filesystem(); }
+    static void SetUpTestSuite() { process_state = new ProcessState(); }
+    static void TearDownTestSuite() { delete process_state; }
 
     void SetUp() override {
         static long next_tid = 3900;

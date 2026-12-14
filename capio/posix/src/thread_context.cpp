@@ -5,7 +5,7 @@
 
 #include "calf/SyscallLogger.h"
 #include "common/syscall.hpp"
-#include "utils/env.hpp"
+#include "utils/process_state.hpp"
 
 ThreadContext::ThreadContext(const long tid) : _tid(tid), _cache(tid), _requests(tid) {
     cache           = &_cache;
@@ -48,7 +48,7 @@ void ThreadContext::initialize(const bool wait) {
     const long tid = resetTid(); // a new thread, or the child of a fork
     const long pid = syscall_no_intercept(SYS_getpid);
 
-    const auto capio_app_name = get_capio_app_name();
+    const auto capio_app_name = ProcessState::appName();
 
     START_LOG(tid, "call(tid=%d, pid=%d, app_name=%s)", tid, pid, capio_app_name);
 
