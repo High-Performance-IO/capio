@@ -1,0 +1,89 @@
+# Writing code for CAPIO with an AI agent
+
+These are the choices of the maintainers on how code is written in CAPIO. An agent follows them
+when it writes or changes code. The file is a work in progress: it grows as more choices are made.
+
+## Classes
+
+- No free functions in a component: everything is a member of a class, and the execution is the
+  interaction of those classes.
+  The exception is the load-time constructor of the posix library, `init()`: it stays a free
+  function, not a member of `Interceptor`.
+- An object that several classes use is reached through a global pointer, declared after its class in
+  the header: `inline thread_local ClientRequests *client_requests;` for one of each thread,
+  `inline FileDescriptorTable *fd_table;` for one of the process. It is not a static member of the
+  class. There is no other global state.
+- A class initialises its own state. Its constructor takes only what its owner alone knows, such as
+  the thread id; the class reads its configuration itself.
+- **A class never assigns a global pointer to itself or to its members.** No `cache = this;` in a
+  constructor, no `fd_table = &_fdTable;`, and no destructor that clears the pointer. This has no
+  exception.
+- The assignment is explicit, written by the code that makes the object, where it makes it. It also
+  points the pointers to the members of the object, which the object gives with a getter:
+
+  ```cpp
+  thread_context  = new ThreadContext(tid);
+  cache           = &thread_context->getCache();
+  client_requests = &thread_context->getRequests();
+  ```
+
+  Whoever deletes an object clears the pointers in the same way.
+- The name of a class is in CamelCase. That of a class that handles system calls starts with `Capio`
+  (`CapioClose`, `CapioDescriptor`); that of a class that holds state need not (`ClientRequests`,
+  `FileDescriptorTable`).
+- The name of a member, function or attribute, is in camelCase (`closeRange`, `fcntlDupFd`,
+  `setflMask`). It has no `capio_` prefix: the class already says it.
+- The members are declared in this order: private, then protected, then public.
+- A class that handles system calls has one public member for each system call, named after it
+  (`CapioOpen::open`, `openAt`, `creat`). The steps they share are private, or protected when the
+  unit tests call them: the test fixture then derives from the class.
+- A class has no `#if defined(SYS_*)` guards. Whatever registers the system calls (the adapter) only
+  registers those that can be used. A guard inside a function body is accepted when it chooses code
+  (for instance a `SYS_` constant that some architecture lacks, or a `F_*` command that depends on the
+  kernel headers).
+- Every member has a Doxygen comment: what it does, `@param` for each parameter, and `@return`.
+
+## Files
+
+- A class has its declarations in a header and its code in a source file. In the posix component the
+  header of a class that handles system calls is in `handlers/`, that of any other class in
+  `utils/`, and the source file is in `src/`, which CMake collects with a glob. The file is named
+  after the class in snake case (`CapioClose` is `capio_close.hpp` and `capio_close.cpp`).
+- The adapter, which registers the system calls, is in `syscall/` of the posix component, with the
+  build of libsyscall_intercept.
+  The header of the `Interceptor` is there too; its code is in `libcapio_posix.cpp`, which only
+  the library is built from.
+- A global that several source files include is `inline`.
+- The code is formatted with clang-format, with the `.clang-format` of the repository. A function
+  made only of `MEMORY_MODE` and `FS_MODE` needs `// clang-format off` around it, or the two lines
+  are mangled.
+
+## Handlers of the posix component
+
+- Two levels: the classes do the work, and the adapter above them extracts the arguments of a
+  system call, casts them, calls the class, and builds the syscall table.
+- The classes come first and the adapter last, so that each pull request stays small.
+- The request codes and the handler tables are written by hand: no X-macros and no preprocessor lists.
+- The entry points (`*_handler`) stay in their headers until the adapter replaces them. They only
+  cast the arguments: checks on them, and the choice between the variants, are in the class.
+- A function that uses `LOG` has its own `START_LOG`.
+
+## Tests
+
+- `tests/unit/posix` calls the code directly and is built for the memory variant only.
+  `tests/unit/syscall` makes real system calls and runs under both variants: `memory_variant()`
+  in `helpers.hpp` tells which one.
+- In a syscall test, a path under `CAPIO_DIR` that does not exist makes CAPIO wait for a producer to
+  create it, and the test hangs until CI times out. A test of a missing file uses a path that the
+  configuration of the tests excludes (`aNonExistingFile`), or one outside `CAPIO_DIR`.
+
+## Pull requests and commits
+
+- One class, or one subject, for each pull request. A big one is split before it is opened.
+- Commit messages and pull request descriptions have no `Co-Authored-By` line and no "Generated with"
+  footer.
+- An agent does not run the test suites on the machine of the user: CI runs them. It builds both
+  variants (`capio_posix`, `capio_posix_fs`) and the unit-test binaries, to check that they compile.
+- A change adds tests for the lines it touches, so that the Codecov report of the pull request does
+  not show uncovered lines. Moved code counts as touched. A patch coverage under 90% is inspected,
+  and tests are added where they can be.
