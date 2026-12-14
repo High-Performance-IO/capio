@@ -11,6 +11,14 @@ when it writes or changes code. The file is a work in progress: it grows as more
   the header: `inline thread_local ClientRequests *client_requests;` for one of each thread,
   `inline FileDescriptorTable *fd_table;` for one of the process. It is not a static member of the
   class. There is no other global state.
+- A class initialises its own state. Its constructor takes only what its owner alone knows, such as
+  the thread id; the class reads its configuration itself.
+- An object made with `new` is assigned to its pointer where it is made
+  (`thread_context = new ThreadContext(tid);`), so that the code shows who holds it. An object that
+  is a member of another one sets its pointer in its own constructor (`cache = this;`). A destructor
+  clears the pointer to its object, if it still points to it.
+- No class assigns the pointer of another one. The exception is `fd_table`, which `ProcessState`
+  sets to the table it holds: the unit tests make other tables, which must not take its place.
 - The name of a class is in CamelCase. That of a class that handles system calls starts with `Capio`
   (`CapioClose`, `CapioDescriptor`); that of a class that holds state need not (`ClientRequests`,
   `FileDescriptorTable`).
@@ -34,6 +42,8 @@ when it writes or changes code. The file is a work in progress: it grows as more
   after the class in snake case (`CapioClose` is `capio_close.hpp` and `capio_close.cpp`).
 - The adapter, which registers the system calls, is in `syscall/` of the posix component, with the
   build of libsyscall_intercept.
+  The header of the `Interceptor` is there too; its code is in `libcapio_posix.cpp`, which only
+  the library is built from.
 - A global that several source files include is `inline`.
 - The code is formatted with clang-format, with the `.clang-format` of the repository. A function
   made only of `MEMORY_MODE` and `FS_MODE` needs `// clang-format off` around it, or the two lines
