@@ -15,6 +15,7 @@
 
 #include "calf/SyscallLogger.h"
 
+#include "file_descriptor_table.hpp" // MockSyscalls, exitChild
 #include "utils/path_resolver.hpp"
 #include "utils/process_state.hpp"
 
@@ -140,6 +141,58 @@ TEST_F(PathResolverTest, OnlyADescriptorOfADirectoryHasADirectoryPath) {
     ASSERT_NE(file, -1);
     EXPECT_TRUE(PathResolver::dirPath(file).empty());
     close(file);
+}
+
+TEST_F(PathResolverTest, ARelativePathIsNotInsideAnAbsoluteOne) {
+    EXPECT_FALSE(PathResolver::isPrefix("/capio", "capio"));
+}
+
+TEST_F(PathResolverTest, ADescriptorThatTheKernelDoesNotNameHasNoDirectoryPath) {
+    const int root = open("/", O_RDONLY | O_DIRECTORY);
+    ASSERT_NE(root, -1);
+    {
+        MockSyscalls system_calls;
+        system_calls.results[SYS_readlinkat] = -ENOENT;
+        EXPECT_TRUE(PathResolver::dirPath(root).empty());
+    }
+    close(root);
+}
+
+/*
+ * CAPIO_DIR is read once in a process: each of these runs in a child that executes the test program
+ * again, with another CAPIO_DIR.
+ */
+class CapioDirDeathTest : public testing::Test {
+  protected:
+    std::string previous;
+
+    void SetUp() override {
+        GTEST_FLAG_SET(death_test_style, "threadsafe");
+        previous = std::getenv("CAPIO_DIR");
+    }
+
+    void TearDown() override { setenv("CAPIO_DIR", previous.c_str(), 1); }
+};
+
+TEST_F(CapioDirDeathTest, ADirectoryThatDoesNotExistIsMadeAbsolute) {
+    setenv("CAPIO_DIR", "missing_capio_dir/./", 1);
+    const auto expected = std::filesystem::current_path() / "missing_capio_dir";
+    EXPECT_EXIT(exitChild(PathResolver::capioDir() == expected ? 0 : 1), testing::ExitedWithCode(0),
+                "");
+}
+
+TEST_F(CapioDirDeathTest, AForbiddenDirectoryIsRefused) {
+    setenv("CAPIO_DIR", "/proc/missing_capio_dir", 1);
+    EXPECT_EXIT(
+        {
+            try {
+                PathResolver::capioDir();
+            } catch (const std::runtime_error &) {
+                exitChild(0);
+            }
+            exitChild(1);
+        },
+        testing::ExitedWithCode(0), "");
 }
 
 #endif // CAPIO_TEST_UNIT_POSIX_PATH_RESOLVER_HPP
