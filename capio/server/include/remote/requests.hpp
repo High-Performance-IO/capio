@@ -6,9 +6,11 @@
 #include <sstream>
 #include <string>
 
+#include "client-manager/client_manager.hpp"
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
 #include "storage/manager.hpp"
+#include "utils/capiocl_adapter.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 
@@ -76,6 +78,10 @@ inline void handle_remote_stat_request(int tid, const std::filesystem::path &pat
     backend->send_request(message.c_str(), static_cast<int>(message.size()), dest);
 }
 
+/// @brief Flags of a remote read request: a getdents, and a reader that also produces the file
+constexpr int REMOTE_READ_GETDENTS    = 1;
+constexpr int REMOTE_READ_BY_PRODUCER = 2;
+
 /// @brief Ask @p dest, the home of the file open as @p fd, for the data a read or getdents needs
 inline void handle_remote_read_request(int tid, int fd, off64_t count, bool is_getdents,
                                        const std::string &dest) {
@@ -85,8 +91,14 @@ inline void handle_remote_read_request(int tid, int fd, off64_t count, bool is_g
     // If it is not in cache then send the request to the remote node
     const std::filesystem::path &path = storage_manager->getPath(tid, fd);
     off64_t offset                    = storage_manager->getFileOffset(tid, fd);
+    // the home cannot tell, and must not make a producer wait for the commit of its own file
+    const bool by_producer =
+        CapioCLEngine::get().isProducer(path, client_manager->getAppName(tid)) ||
+        client_manager->isProducer(tid, path);
+    const int flags =
+        (is_getdents ? REMOTE_READ_GETDENTS : 0) | (by_producer ? REMOTE_READ_BY_PRODUCER : 0);
     const std::string message =
-        server_request(CAPIO_SERVER_REQUEST_READ, path, tid, fd, count, offset, is_getdents);
+        server_request(CAPIO_SERVER_REQUEST_READ, path, tid, fd, count, offset, flags);
     backend->send_request(message.c_str(), static_cast<int>(message.size()), dest);
 }
 
