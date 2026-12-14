@@ -10,6 +10,7 @@
 #include "utils/cache.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
+#include "utils/path_resolver.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
@@ -36,18 +37,16 @@ CPResult_t CapioMetadata::changeMetadata(int dirfd, const char *pathname, int fl
     std::filesystem::path path(pathname);
     if (path.is_relative()) {
         if (dirfd == AT_FDCWD) {
-            path = process_state->posixRealpath(path);
-        } else if (ProcessState::isDirectory(dirfd)) {
-            const std::filesystem::path dir_path = process_state->dirPath(dirfd);
+            path = PathResolver::posixRealpath(path);
+        } else {
+            const std::filesystem::path dir_path = PathResolver::dirPath(dirfd);
             if (dir_path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
             path = (dir_path / path).lexically_normal();
-        } else {
-            return CAPIO_TO_KERNEL;
         }
     }
-    if (path.empty() || !ProcessState::isCapioPath(path)) {
+    if (path.empty() || !PathResolver::isCapioPath(path)) {
         return CAPIO_TO_KERNEL;
     }
     FS_MODE({
@@ -134,7 +133,7 @@ CPResult_t CapioMetadata::getxattr([[maybe_unused]] const char *path, const long
     START_LOG(tid, "call(path=%s)", path);
 
     MEMORY_MODE({
-        if (ProcessState::isCapioPath(process_state->posixRealpath(path))) {
+        if (PathResolver::isCapioPath(PathResolver::posixRealpath(path))) {
             return -ENOTSUP;
         }
     })

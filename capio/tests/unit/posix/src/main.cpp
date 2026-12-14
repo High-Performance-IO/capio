@@ -5,6 +5,7 @@
 #include "copy_file_range.hpp"
 #include "file_descriptor_table.hpp"
 #include "path.hpp"
+#include "path_resolver.hpp"
 #include "process_state.hpp"
 #include "write_cache.hpp"
 #include "write_read_cache.hpp"

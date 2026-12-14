@@ -12,6 +12,7 @@
 
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
+#include "utils/path_resolver.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
@@ -120,7 +121,7 @@ static __attribute__((constructor)) void init() {
     SET_CALF_SYSCALL_HANDLER(syscall_no_intercept);
 
     // Without CAPIO_DIR, CAPIO is off: no server, no hooks
-    if (ProcessState::capioDir().empty()) {
+    if (PathResolver::capioDir().empty()) {
         return;
     }
 

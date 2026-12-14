@@ -12,11 +12,8 @@
 
 /**
  * What CAPIO keeps for a process: its descriptor table, its current directory and its umask, and
- * what it reads from the environment (CAPIO_DIR, the app name). It also resolves the paths of the
- * system calls. The library makes one object when it starts, and reaches it through process_state,
+ * the app name. The library makes one object when it starts, and reaches it through process_state,
  * and reaches the table through fd_table, which points into it.
- *
- * The members that only need CAPIO_DIR are static, and can be called with no object.
  */
 class ProcessState {
     /// The umask of the process, which the memory variant applies to the files it creates. It is
@@ -46,66 +43,9 @@ class ProcessState {
     ~ProcessState();
 
     /**
-     * The CAPIO_DIR of this process, read once: the mount point of the virtual file system that the
-     * server sees, whose "/" it is. Empty if CAPIO_DIR is not set: then no path is CAPIO's, and the
-     * library leaves every system call to the kernel.
-     *
-     * The memory variant does not need the directory to exist: if it does, it is resolved like the
-     * paths the process gets from the kernel, otherwise it is only made absolute. The FS variant
-     * keeps its files there, so the directory must exist.
-     *
-     * @return CAPIO_DIR, or an empty path
-     */
-    static const std::filesystem::path &capioDir();
-
-    /**
      * @return CAPIO_APP_NAME, or the default app name if it is not set
      */
     static const char *appName();
-
-    /**
-     * @param path_1 a directory
-     * @param path_2 a path
-     * @return whether @p path_2 is @p path_1 or is inside it
-     */
-    static bool isPrefix(const std::filesystem::path &path_1, const std::filesystem::path &path_2);
-
-    /**
-     * @param path the path to check
-     * @return whether @p path is CAPIO_DIR
-     */
-    static bool isCapioDir(const std::filesystem::path &path);
-
-    /**
-     * @param path the path to check
-     * @return whether @p path is CAPIO_DIR or is inside it
-     */
-    static bool isCapioPath(const std::filesystem::path &path);
-
-    /**
-     * The name the server knows a CAPIO path by: its place in the virtual file system whose "/" is
-     * CAPIO_DIR, e.g. "/d/f" for CAPIO_DIR/d/f and "/" for CAPIO_DIR. The same file has the same
-     * name on every node, wherever CAPIO_DIR is mounted.
-     *
-     * @param path a normalized CAPIO path
-     * @return the name of @p path
-     */
-    static std::string virtualPath(const std::filesystem::path &path);
-
-    /**
-     * The form in which CAPIO registers a path: "d/.", "d/" and "d/x/.." all name the directory
-     * that mkdir registered as "d", as realpath would return for a path on disk.
-     *
-     * @param path the path
-     * @return @p path without ".", ".." and trailing slashes
-     */
-    static std::filesystem::path normalPath(const std::filesystem::path &path);
-
-    /**
-     * @param dirfd a descriptor
-     * @return whether @p dirfd is a directory, false also if it is not an open descriptor
-     */
-    static bool isDirectory(const int dirfd);
 
     /**
      * FS variant: tell the server the descriptors that a child got with fork, as the server knows
@@ -132,25 +72,6 @@ class ProcessState {
      * @return nothing
      */
     void setCurrentDir(const std::filesystem::path &cwd);
-
-    /**
-     * @param pathname a path
-     * @return @p pathname as an absolute path: a CAPIO path is resolved lexically, another by the
-     * kernel. Empty if a relative path does not resolve.
-     */
-    [[nodiscard]] std::filesystem::path posixRealpath(const std::filesystem::path &pathname) const;
-
-    /**
-     * @param path a path
-     * @return the absolute path of @p path
-     */
-    [[nodiscard]] std::filesystem::path absolute(const std::filesystem::path &path) const;
-
-    /**
-     * @param dirfd a descriptor of a directory, or AT_FDCWD
-     * @return the path of @p dirfd, empty if it cannot be found
-     */
-    [[nodiscard]] std::filesystem::path dirPath(const int dirfd) const;
 
     /**
      * FS variant: flush what was written through @p fd to the file system, as close(2) does,

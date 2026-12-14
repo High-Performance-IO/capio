@@ -8,6 +8,7 @@
 #include "common/path.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
+#include "utils/path_resolver.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
@@ -23,16 +24,12 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
     std::filesystem::path path(pathname);
     if (path.is_relative()) {
         if (dirfd == AT_FDCWD) {
-            path = process_state->posixRealpath(path);
+            path = PathResolver::posixRealpath(path);
             if (path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
         } else {
-            if (!ProcessState::isDirectory(dirfd)) {
-                LOG("dirfd does not point to a directory");
-                return CAPIO_TO_KERNEL;
-            }
-            const std::filesystem::path dir_path = process_state->dirPath(dirfd);
+            const std::filesystem::path dir_path = PathResolver::dirPath(dirfd);
             if (dir_path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
@@ -40,9 +37,9 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             path = dir_path / path;
         }
     }
-    path = ProcessState::normalPath(path);
+    path = PathResolver::normalPath(path);
 
-    if (ProcessState::isCapioPath(path)) {
+    if (PathResolver::isCapioPath(path)) {
         MEMORY_MODE({
             // Close-on-exec in the kernel too, which then closes it at an exec
             int fd = static_cast<int>(syscall_no_intercept(SYS_openat, AT_FDCWD, "/dev/null",
