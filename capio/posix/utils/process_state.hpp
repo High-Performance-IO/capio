@@ -55,8 +55,6 @@ class ProcessState {
      * Run by fork in the child, as a handler of pthread_atfork registered after the one of the
      * table (FileDescriptorTable::protectAcrossFork), and not in ThreadContext::cloneChild: that
      * hook runs before the handlers, when the table is still locked by the fork.
-     *
-     * @return nothing
      */
     static void announceInheritedDescriptorsFs();
 
@@ -69,7 +67,6 @@ class ProcessState {
      * Change the current directory.
      *
      * @param cwd the new current directory
-     * @return nothing
      */
     void setCurrentDir(const std::filesystem::path &cwd);
 
@@ -109,7 +106,6 @@ class ProcessState {
      * Keep the umask that the process has set.
      *
      * @param mask the new mask
-     * @return nothing
      */
     void setUmask(const mode_t mask);
 };
