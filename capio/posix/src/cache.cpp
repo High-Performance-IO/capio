@@ -30,9 +30,10 @@ void WriteCache::_write(off64_t count, const void *buffer) {
     }
 }
 
-WriteCache::WriteCache(long tid, off64_t lines, off64_t line_size, const std::string &workflow_name)
-    : _cache(nullptr), _fd(-1), _max_line_size(line_size), _actual_size(0),
-      _queue(SHM_SPSC_PREFIX_WRITE + std::to_string(tid), lines, line_size, workflow_name) {}
+WriteCache::WriteCache(long tid)
+    : _cache(nullptr), _fd(-1), _max_line_size(get_cache_line_size()), _actual_size(0),
+      _queue(SHM_SPSC_PREFIX_WRITE + std::to_string(tid), get_cache_lines(), _max_line_size,
+             get_capio_workflow_name()) {}
 
 void WriteCache::flush() {
     START_LOG(ThreadContext::currentTid(), "call()");
@@ -119,10 +120,10 @@ void ReadCache::_read(Line &line, void *buffer, const off64_t count) {
     }
 }
 
-ReadCache::ReadCache(long tid, off64_t lines, off64_t line_size, const std::string &workflow_name,
-                     WriteCache &writes)
-    : _slots(lines), _max_line_size(line_size),
-      _queue(SHM_SPSC_PREFIX_READ + std::to_string(tid), lines, line_size, workflow_name),
+ReadCache::ReadCache(long tid, WriteCache &writes)
+    : _slots(get_cache_lines()), _max_line_size(get_cache_line_size()),
+      _queue(SHM_SPSC_PREFIX_READ + std::to_string(tid), _slots, _max_line_size,
+             get_capio_workflow_name()),
       _writes(writes) {}
 
 void ReadCache::flush(const int fd) {
@@ -274,9 +275,7 @@ bool ReadCacheFS::isListedByKernel(const int fd) const {
 
 void ReadCacheFS::setListedByKernel(const int fd) { available_read_cache[fd_table->path(fd)] = -1; }
 
-Cache::Cache(const long tid)
-    : _writes(tid, get_cache_lines(), get_cache_line_size(), get_capio_workflow_name()),
-      _reads(tid, get_cache_lines(), get_cache_line_size(), get_capio_workflow_name(), _writes) {}
+Cache::Cache(const long tid) : _writes(tid), _reads(tid, _writes) {}
 
 off64_t Cache::read(const int fd, void *buffer, const off64_t count, const bool is_getdents,
                     const bool is64bit) {

@@ -21,35 +21,30 @@
 
 class ProcessStateTest : public testing::Test {
   protected:
-    static void SetUpTestSuite() { process_state = new ProcessState(); }
+    static void SetUpTestSuite() {
+        process_state = new ProcessState();
+        fd_table      = &process_state->getFdTable();
+    }
 
-    static void TearDownTestSuite() { delete process_state; }
+    static void TearDownTestSuite() {
+        delete process_state;
+        process_state = nullptr;
+        fd_table      = nullptr;
+    }
 };
 
-TEST_F(ProcessStateTest, FdTableIsOnTheTableOfTheObject) {
-    ProcessState *const shared       = process_state;
-    FileDescriptorTable *const table = fd_table;
-    process_state                    = new ProcessState();
-    EXPECT_NE(fd_table, table);
-    delete process_state;
-    EXPECT_EQ(process_state, nullptr);
-    EXPECT_EQ(fd_table, nullptr);
-    process_state = shared;
-    fd_table      = table;
-}
-
-TEST_F(ProcessStateTest, AnObjectClearsOnlyThePointersThatAreOnIt) {
-    ProcessState *const shared       = process_state;
-    FileDescriptorTable *const table = fd_table;
-    const auto *older                = new ProcessState();
-    process_state                    = new ProcessState();
-    FileDescriptorTable *const newer = fd_table;
-    delete older;
-    EXPECT_NE(process_state, nullptr);
-    EXPECT_EQ(fd_table, newer);
-    delete process_state;
-    process_state = shared;
-    fd_table      = table;
+// The pointers are set by who makes the object, not by the object
+TEST_F(ProcessStateTest, MakingAndDestroyingAnObjectSetsNoGlobalPointer) {
+    const ProcessState *const shared       = process_state;
+    const FileDescriptorTable *const table = fd_table;
+    {
+        ProcessState local;
+        EXPECT_NE(&local.getFdTable(), table);
+        EXPECT_EQ(process_state, shared);
+        EXPECT_EQ(fd_table, table);
+    }
+    EXPECT_EQ(process_state, shared);
+    EXPECT_EQ(fd_table, table);
 }
 
 TEST_F(ProcessStateTest, TheUmaskIsAppliedToTheModeOfANewFile) {

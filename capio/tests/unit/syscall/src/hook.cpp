@@ -13,7 +13,7 @@
 #include "helpers.hpp"
 
 /*
- * The hook of libcapio_posix.cpp: what it does with a system call before, or instead of, giving it
+ * Interceptor::hook: what it does with a system call before, or instead of, giving it
  * to a handler.
  */
 

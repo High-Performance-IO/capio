@@ -20,11 +20,19 @@
 
 class ReadCacheCloseTest : public testing::Test {
   protected:
-    static void SetUpTestSuite() { process_state = new ProcessState(); }
+    static void SetUpTestSuite() {
+        process_state = new ProcessState();
+        fd_table      = &process_state->getFdTable();
+    }
 
     static void TearDownTestSuite() {
         delete thread_context;
+        thread_context  = nullptr;
+        cache           = nullptr;
+        client_requests = nullptr;
         delete process_state;
+        process_state = nullptr;
+        fd_table      = nullptr;
     }
 
     // Reproduce the per-thread client state: request buffers plus the caches, and a read
@@ -33,6 +41,8 @@ class ReadCacheCloseTest : public testing::Test {
     static int PreparePendingReadCache(const long tid) {
         constexpr int fd = 2;
         thread_context   = new ThreadContext(tid);
+        cache            = &thread_context->getCache();
+        client_requests  = &thread_context->getRequests();
         fd_table->add(fd, "/capio/file_0.dat", 0, 0, O_RDONLY, false);
         TestCache::reads()._lines[0] = {fd, nullptr, 200, 100, 0};
         // The pending flush() sends a seek request; supply the reply it awaits.

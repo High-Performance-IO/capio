@@ -10,6 +10,7 @@
 #include "path.hpp"
 #include "path_resolver.hpp"
 #include "process_state.hpp"
+#include "thread_context.hpp"
 #include "write_cache.hpp"
 #include "write_read_cache.hpp"
 

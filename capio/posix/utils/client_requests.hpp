@@ -72,7 +72,6 @@ class ClientRequests {
   public:
     /**
      * Open the queues of a thread.
-     *
      * @param tid the thread, which the queue of the answers is for
      */
     explicit ClientRequests(const long tid);

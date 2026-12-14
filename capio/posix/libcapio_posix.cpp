@@ -2,6 +2,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <typeinfo>
 
 #include <cxxabi.h>
 #include <pthread.h>
@@ -9,6 +10,7 @@
 #include "common/syscall.hpp"
 
 #include "syscall/capio_syscall_adapter.hpp"
+#include "syscall/interceptor.hpp"
 
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
@@ -20,16 +22,37 @@
 #include "syscallnames.h"
 #endif
 
-template <typename T> std::string demangled_name(const T &obj) {
+std::string Interceptor::demangledName(const std::exception &exception) {
     int status;
-    const char *mangled = typeid(obj).name();
+    const char *mangled = typeid(exception).name();
     std::unique_ptr<char, void (*)(void *)> demangled(
         abi::__cxa_demangle(mangled, nullptr, nullptr, &status), std::free);
     return status == 0 ? demangled.get() : mangled;
 }
 
-static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3, long arg4,
-                long arg5, long *result) {
+void Interceptor::reportException(const std::exception &exception, const long syscall_number,
+                                  const long arg0, const long arg1, const long arg2,
+                                  const long arg3, const long arg4, const long arg5) {
+    std::cout << std::endl
+              << "~~~~~~~~~~~~~~[\033[31mlibcapio_posix.so: FATAL EXCEPTION\033[0m]~~~~~~~~~~~~~~"
+              << std::endl
+              << "|  Exception thrown while handling:" << std::endl
+              << "|  syscall(" << syscall_number << ", arg0:" << arg0 << ", arg1:" << arg1
+              << ", arg2:" << arg2 << ", arg3:" << arg3 << ", arg4:" << arg4 << ", arg5: " << arg5
+              << ")" << std::endl
+              << "|  TID of offending thread: " << ThreadContext::currentTid() << std::endl
+              << "|  PID of offending thread: " << syscall_no_intercept(SYS_getpid) << std::endl
+              << "|  PPID of offending thread: " << syscall_no_intercept(SYS_getppid) << std::endl
+              << "|  " << std::endl
+              << "|  `" << demangledName(exception) << ": " << exception.what() << std::endl
+              << "|" << std::endl
+              << "~~~~~~~~~~~~~~[\033[31mlibcapio_posix.so: FATAL EXCEPTION\033[0m]~~~~~~~~~~~~~~"
+              << std::endl
+              << std::endl;
+}
+
+int Interceptor::hook(long syscall_number, long arg0, long arg1, long arg2, long arg3, long arg4,
+                      long arg5, long *result) {
     static constexpr auto syscallTable = CapioSyscallAdapter::buildSyscallTable();
 
 #ifdef SYS_futex
@@ -94,25 +117,7 @@ static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3,
         return 0;
     } catch (const std::exception &exception) {
         syscall_no_intercept_flag = true;
-
-        std::cout
-            << std::endl
-            << "~~~~~~~~~~~~~~[\033[31mlibcapio_posix.so: FATAL EXCEPTION\033[0m]~~~~~~~~~~~~~~"
-            << std::endl
-            << "|  Exception thrown while handling:" << std::endl
-            << "|  syscall(" << syscall_number << ", arg0:" << arg0 << ", arg1:" << arg1
-            << ", arg2:" << arg2 << ", arg3:" << arg3 << ", arg4:" << arg4 << ", arg5: " << arg5
-            << ")" << std::endl
-            << "|  TID of offending thread: " << ThreadContext::currentTid() << std::endl
-            << "|  PID of offending thread: " << syscall_no_intercept(SYS_getpid) << std::endl
-            << "|  PPID of offending thread: " << syscall_no_intercept(SYS_getppid) << std::endl
-            << "|  " << std::endl
-            << "|  `" << demangled_name(exception) << ": " << exception.what() << std::endl
-            << "|" << std::endl
-            << "~~~~~~~~~~~~~~[\033[31mlibcapio_posix.so: FATAL EXCEPTION\033[0m]~~~~~~~~~~~~~~"
-            << std::endl
-            << std::endl;
-
+        reportException(exception, syscall_number, arg0, arg1, arg2, arg3, arg4, arg5);
         exit(EXIT_FAILURE);
     }
 }
@@ -131,6 +136,7 @@ static __attribute__((constructor)) void init() {
     // with the descriptors of the program before an exec, if any. Never deleted: system calls are
     // made until the process ends
     process_state = new ProcessState(ThreadContext::currentTid());
+    fd_table      = &process_state->getFdTable();
     ThreadContext::initialize();
     FS_MODE({
         // The program after an exec, e.g. the child of a fork, writes the files it got too
@@ -152,7 +158,7 @@ static __attribute__((constructor)) void init() {
 
     intercept_hook_point_clone_child  = ThreadContext::cloneChild;
     intercept_hook_point_clone_parent = ThreadContext::cloneParent;
-    intercept_hook_point              = hook;
+    intercept_hook_point              = Interceptor::hook;
 
     ENABLE_LOGGER();
 }

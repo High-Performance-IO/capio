@@ -22,7 +22,8 @@ class ThreadContext {
 
   public:
     /**
-     * Create the caches and the queues of a thread, and point cache and client_requests to them.
+     * Create the caches and the queues of a thread. It sets no global pointer: the caller keeps the
+     * object in thread_context, and points cache and client_requests into it.
      *
      * @param tid the thread
      */
@@ -32,9 +33,14 @@ class ThreadContext {
     ThreadContext &operator=(const ThreadContext &) = delete;
 
     /**
-     * Destroy the caches and the queues, and clear the pointers that are on them.
+     * @return the caches of the thread
      */
-    ~ThreadContext();
+    Cache &getCache();
+
+    /**
+     * @return the requests of the thread to the server
+     */
+    ClientRequests &getRequests();
 
     /**
      * @return the id of the calling thread. A thread with no context asks the kernel.
