@@ -12,8 +12,8 @@
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
-void CapioProcess::closeAllFs(const long tid) {
-    START_LOG(tid, "call()");
+void CapioProcess::closeAllFs() {
+    START_LOG(ThreadContext::currentTid(), "call()");
     for (const int fd : fd_table->fds()) {
         client_requests->close(fd, process_state->flushFd(fd));
     }
@@ -26,10 +26,11 @@ bool CapioProcess::isLastThreadFs() {
            tasks.st_nlink <= 3;
 }
 
-void CapioProcess::exitThread(const long tid, const bool whole_process) {
-    START_LOG(tid, "call(whole_process=%s)", whole_process ? "true" : "false");
+void CapioProcess::exitThread(const bool whole_process) {
+    START_LOG(ThreadContext::currentTid(), "call(whole_process=%s)",
+              whole_process ? "true" : "false");
 
-    LOG("Thread %d is a CAPIO thread: clean up", tid);
+    LOG("Thread %d is a CAPIO thread: clean up", ThreadContext::currentTid());
     MEMORY_MODE({
         cache->flushReads();
         cache->flushWrites();
@@ -37,7 +38,7 @@ void CapioProcess::exitThread(const long tid, const bool whole_process) {
     FS_MODE({
         // The end of a thread closes nothing: only the last one is the exit of the process
         if (whole_process || isLastThreadFs()) {
-            closeAllFs(tid);
+            closeAllFs();
         }
     })
     client_requests->exitGroup();
@@ -86,13 +87,13 @@ CPResult_t CapioProcess::execve() {
     return CAPIO_TO_KERNEL;
 }
 
-CPResult_t CapioProcess::exit(const long tid) {
-    exitThread(tid, false);
+CPResult_t CapioProcess::exit() {
+    exitThread(false);
     return CAPIO_TO_KERNEL;
 }
 
-CPResult_t CapioProcess::exitGroup(const long tid) {
-    exitThread(tid, true);
+CPResult_t CapioProcess::exitGroup() {
+    exitThread(true);
     return CAPIO_TO_KERNEL;
 }
 
@@ -118,7 +119,7 @@ CPResult_t CapioProcess::ioctl([[maybe_unused]] const int fd,
                 static_cast<int>(reinterpret_cast<const struct file_clone_range *>(arg)->src_fd);
         }
         if (source >= 0) {
-            CapioRead::waitForDataFs(source, 0, CAPIO_UNTIL_COMMIT_FS, ThreadContext::currentTid());
+            CapioRead::waitForDataFs(source, 0, CAPIO_UNTIL_COMMIT_FS);
         }
         return CAPIO_TO_KERNEL;
     })

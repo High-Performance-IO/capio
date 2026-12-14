@@ -32,11 +32,10 @@ class CapioSeek {
      * @param fd a CAPIO descriptor
      * @param offset the offset, relative to what @p whence says
      * @param whence SEEK_SET, SEEK_CUR, SEEK_END, SEEK_DATA or SEEK_HOLE
-     * @param tid the thread that made the call
      * @return the new offset, or a negated errno: EINVAL for a @p whence or an offset that is not
      * valid, ENXIO if there is no data or hole at @p offset or after it
      */
-    static CPResult_t lseekMemory(int fd, off64_t offset, int whence, long tid);
+    static CPResult_t lseekMemory(int fd, off64_t offset, int whence);
 
     /**
      * lseek on a CAPIO descriptor in the FS variant. A seek that depends on the data or on the end
@@ -46,10 +45,9 @@ class CapioSeek {
      * @param fd a CAPIO descriptor
      * @param offset the offset, relative to what @p whence says
      * @param whence SEEK_SET, SEEK_CUR, SEEK_END, SEEK_DATA or SEEK_HOLE
-     * @param tid the thread that made the call
      * @return the new offset, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t lseekFs(int fd, off64_t offset, int whence, long tid);
+    static CPResult_t lseekFs(int fd, off64_t offset, int whence);
 
   public:
     /**
@@ -58,10 +56,9 @@ class CapioSeek {
      * @param fd the descriptor
      * @param offset the offset, relative to what @p whence says
      * @param whence SEEK_SET, SEEK_CUR, SEEK_END, SEEK_DATA or SEEK_HOLE
-     * @param tid the thread that made the call
      * @return the new offset, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t lseek(int fd, off64_t offset, int whence, long tid);
+    static CPResult_t lseek(int fd, off64_t offset, int whence);
 };
 
 #endif // CAPIO_POSIX_HANDLERS_CAPIO_SEEK_HPP

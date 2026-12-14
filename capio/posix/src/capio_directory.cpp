@@ -17,9 +17,9 @@
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
-CPResult_t CapioDirectory::mkdirAt(int dirfd, const std::string_view &pathname, mode_t mode,
-                                   long tid) {
-    START_LOG(tid, "call(dirfd=%d, pathname=%s, mode=%o)", dirfd, pathname.data(), mode);
+CPResult_t CapioDirectory::mkdirAt(int dirfd, const std::string_view &pathname, mode_t mode) {
+    START_LOG(ThreadContext::currentTid(), "call(dirfd=%d, pathname=%s, mode=%o)", dirfd,
+              pathname.data(), mode);
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
@@ -68,13 +68,12 @@ CPResult_t CapioDirectory::mkdirAt(int dirfd, const std::string_view &pathname, 
     }
 }
 
-CPResult_t CapioDirectory::mkdir(const std::string_view &pathname, const mode_t mode,
-                                 const long tid) {
-    return mkdirAt(AT_FDCWD, pathname, mode, tid);
+CPResult_t CapioDirectory::mkdir(const std::string_view &pathname, const mode_t mode) {
+    return mkdirAt(AT_FDCWD, pathname, mode);
 }
 
-CPResult_t CapioDirectory::rmdir(const std::string_view &pathname, long tid) {
-    START_LOG(tid, "call(pathname=%s)", pathname.data());
+CPResult_t CapioDirectory::rmdir(const std::string_view &pathname) {
+    START_LOG(ThreadContext::currentTid(), "call(pathname=%s)", pathname.data());
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
@@ -120,8 +119,9 @@ CPResult_t CapioDirectory::rmdir(const std::string_view &pathname, long tid) {
     }
 }
 
-CPResult_t CapioDirectory::unlinkAbs(const std::filesystem::path &abs_path, long tid, bool is_dir) {
-    START_LOG(tid, "call(abs_path=%s, is_dir=%s)", abs_path.c_str(), is_dir ? "true" : "false");
+CPResult_t CapioDirectory::unlinkAbs(const std::filesystem::path &abs_path, bool is_dir) {
+    START_LOG(ThreadContext::currentTid(), "call(abs_path=%s, is_dir=%s)", abs_path.c_str(),
+              is_dir ? "true" : "false");
 
     if (!PathResolver::isCapioPath(abs_path)) {
         return CAPIO_TO_KERNEL;
@@ -133,7 +133,7 @@ CPResult_t CapioDirectory::unlinkAbs(const std::filesystem::path &abs_path, long
     // unlinkat(AT_REMOVEDIR) is rmdir: this is how glibc issues rmdir() on architectures without
     // SYS_rmdir (e.g. aarch64), so handle it exactly as SYS_rmdir is handled.
     if (is_dir) {
-        return rmdir(abs_path.native(), tid);
+        return rmdir(abs_path.native());
     }
 
     MEMORY_MODE({
@@ -159,9 +159,9 @@ CPResult_t CapioDirectory::unlinkAbs(const std::filesystem::path &abs_path, long
     })
 }
 
-CPResult_t CapioDirectory::unlinkAt(int dirfd, const std::string_view &pathname, int flags,
-                                    long tid) {
-    START_LOG(tid, "call(dirfd=%d, pathname=%s, flags=%X)", dirfd, pathname.data(), flags);
+CPResult_t CapioDirectory::unlinkAt(int dirfd, const std::string_view &pathname, int flags) {
+    START_LOG(ThreadContext::currentTid(), "call(dirfd=%d, pathname=%s, flags=%X)", dirfd,
+              pathname.data(), flags);
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
@@ -177,24 +177,24 @@ CPResult_t CapioDirectory::unlinkAt(int dirfd, const std::string_view &pathname,
             if (path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
-            res = unlinkAbs(path, tid, is_dir);
+            res = unlinkAbs(path, is_dir);
         } else {
             const std::filesystem::path dir_path = PathResolver::dirPath(dirfd);
             if (dir_path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
             path = (dir_path / path).lexically_normal();
-            res  = unlinkAbs(path, tid, is_dir);
+            res  = unlinkAbs(path, is_dir);
         }
     } else {
-        res = unlinkAbs(path, tid, is_dir);
+        res = unlinkAbs(path, is_dir);
     }
 
     return res;
 }
 
-CPResult_t CapioDirectory::unlink(const std::string_view &pathname, const long tid) {
-    return unlinkAt(AT_FDCWD, pathname, 0, tid);
+CPResult_t CapioDirectory::unlink(const std::string_view &pathname) {
+    return unlinkAt(AT_FDCWD, pathname, 0);
 }
 
 CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, const int newdirfd,
@@ -409,7 +409,7 @@ CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
         FS_MODE({
             // A real directory: wait for it, then the kernel changes directory as for any other
             // path
-            cache->requestConsent(path, ThreadContext::currentTid(), __FUNCTION__);
+            cache->requestConsent(path, __FUNCTION__);
             const long ret = syscall_no_intercept(SYS_chdir, pathname.data());
             if (ret == 0) {
                 process_state->setCurrentDir(path);

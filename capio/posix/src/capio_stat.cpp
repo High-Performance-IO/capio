@@ -62,9 +62,9 @@ void CapioStat::fillStatxbuf(struct statx *statxbuf, const struct stat &file, in
     statxbuf->stx_mtime           = time(file.st_mtim);
 }
 
-CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat *statbuf,
-                                   long tid) {
-    START_LOG(tid, "call(absolute_path=%s, statbuf=0x%08x)", pathname.data(), statbuf);
+CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat *statbuf) {
+    START_LOG(ThreadContext::currentTid(), "call(absolute_path=%s, statbuf=0x%08x)",
+              pathname.data(), statbuf);
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
@@ -92,15 +92,15 @@ CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat
         })
         FS_MODE({
             // The kernel runs it, once the file is there
-            cache->requestConsent(absolute_path, tid, __FUNCTION__);
+            cache->requestConsent(absolute_path, __FUNCTION__);
             return CAPIO_TO_KERNEL;
         })
     }
     return CAPIO_TO_KERNEL;
 }
 
-CPResult_t CapioStat::statPath(const std::string_view &pathname, struct stat *statbuf, long tid) {
-    START_LOG(tid, "call(path=%s, buf=0x%08x)", pathname.data(), statbuf);
+CPResult_t CapioStat::statPath(const std::string_view &pathname, struct stat *statbuf) {
+    START_LOG(ThreadContext::currentTid(), "call(path=%s, buf=0x%08x)", pathname.data(), statbuf);
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
@@ -111,13 +111,13 @@ CPResult_t CapioStat::statPath(const std::string_view &pathname, struct stat *st
     if (absolute_path.empty()) {
         return -ENOENT;
     }
-    return statResolved(absolute_path.native(), statbuf, tid);
+    return statResolved(absolute_path.native(), statbuf);
 }
 
 CPResult_t CapioStat::statAt(int dirfd, const std::string_view &pathname, struct stat *statbuf,
-                             int flags, long tid) {
-    START_LOG(tid, "call(dirfd=%ld, pathname=%s, statbuf=0x%08x, flags=%X)", dirfd, pathname.data(),
-              statbuf, flags);
+                             int flags) {
+    START_LOG(ThreadContext::currentTid(), "call(dirfd=%ld, pathname=%s, statbuf=0x%08x, flags=%X)",
+              dirfd, pathname.data(), statbuf, flags);
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
@@ -127,30 +127,31 @@ CPResult_t CapioStat::statAt(int dirfd, const std::string_view &pathname, struct
     std::filesystem::path path(pathname);
     if (path.empty() && (flags & AT_EMPTY_PATH) == AT_EMPTY_PATH) {
         if (dirfd == AT_FDCWD) { // operate on currdir
-            return statResolved(process_state->currentDir().native(), statbuf, tid);
+            return statResolved(process_state->currentDir().native(), statbuf);
         } else { // operate on dirfd. in this case dirfd can refer to any type of file
-            return fstat(dirfd, statbuf, tid);
+            return fstat(dirfd, statbuf);
         }
     } else if (path.is_relative()) {
         if (dirfd == AT_FDCWD) {
             // pathname is interpreted relative to currdir
-            return statPath(path.native(), statbuf, tid);
+            return statPath(path.native(), statbuf);
         } else {
             const std::filesystem::path dir_path = PathResolver::dirPath(dirfd);
             if (dir_path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
             path = (dir_path / path).lexically_normal();
-            return statResolved(path.native(), statbuf, tid);
+            return statResolved(path.native(), statbuf);
         }
     } else {
-        return statResolved(path.native(), statbuf, tid);
+        return statResolved(path.native(), statbuf);
     }
 }
 
 CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int flags, int mask,
-                              struct statx *statxbuf, long tid) {
-    START_LOG(tid, "call(dirfd=%d, pathname=%s, flags=%d, mask=%d, statxbuf=0x%08x)", dirfd,
+                              struct statx *statxbuf) {
+    START_LOG(ThreadContext::currentTid(),
+              "call(dirfd=%d, pathname=%s, flags=%d, mask=%d, statxbuf=0x%08x)", dirfd,
               pathname.data(), flags, mask, statxbuf);
 
     if (is_forbidden_path(pathname)) {
@@ -210,13 +211,13 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
     })
     FS_MODE({
         // The kernel runs it, once the file is there
-        cache->requestConsent(path, tid, __FUNCTION__);
+        cache->requestConsent(path, __FUNCTION__);
         return CAPIO_TO_KERNEL;
     })
 }
 
-CPResult_t CapioStat::fstat(int fd, struct stat *statbuf, long tid) {
-    START_LOG(tid, "call(fd=%d, statbuf=0x%08x)", fd, statbuf);
+CPResult_t CapioStat::fstat(int fd, struct stat *statbuf) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, statbuf=0x%08x)", fd, statbuf);
 
     if (fd_table->contains(fd)) {
         MEMORY_MODE({
@@ -233,7 +234,7 @@ CPResult_t CapioStat::fstat(int fd, struct stat *statbuf, long tid) {
         })
         FS_MODE({
             // The kernel runs it, once the file is there
-            cache->requestConsent(fd_table->path(fd), tid, __FUNCTION__);
+            cache->requestConsent(fd_table->path(fd), __FUNCTION__);
             return CAPIO_TO_KERNEL;
         })
     } else {
@@ -241,10 +242,10 @@ CPResult_t CapioStat::fstat(int fd, struct stat *statbuf, long tid) {
     }
 }
 
-CPResult_t CapioStat::faccessat(int dirfd, const std::string_view &pathname, mode_t mode, int flags,
-                                long tid) {
-    START_LOG(tid, "call(dirfd=%d, pathname=%s, mode=%o, flags=%X)", dirfd, pathname.data(), mode,
-              flags);
+CPResult_t CapioStat::faccessat(int dirfd, const std::string_view &pathname, mode_t mode,
+                                int flags) {
+    START_LOG(ThreadContext::currentTid(), "call(dirfd=%d, pathname=%s, mode=%o, flags=%X)", dirfd,
+              pathname.data(), mode, flags);
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
@@ -280,47 +281,45 @@ CPResult_t CapioStat::faccessat(int dirfd, const std::string_view &pathname, mod
     })
     FS_MODE({
         // The kernel runs it, once the file is there
-        cache->requestConsent(path, tid, __FUNCTION__);
+        cache->requestConsent(path, __FUNCTION__);
         return CAPIO_TO_KERNEL;
     })
 }
 
-CPResult_t CapioStat::stat(const char *path, struct stat *statbuf, long tid) {
-    START_LOG(tid, "call(path=%s)", path != nullptr ? path : "(null)");
+CPResult_t CapioStat::stat(const char *path, struct stat *statbuf) {
+    START_LOG(ThreadContext::currentTid(), "call(path=%s)", path != nullptr ? path : "(null)");
 
     // A null path fails with EFAULT, from the kernel, and a null buffer once the file is found
     if (path == nullptr) {
         return CAPIO_TO_KERNEL;
     }
-    return statPath(path, statbuf, tid);
+    return statPath(path, statbuf);
 }
 
-CPResult_t CapioStat::lstat(const char *path, struct stat *statbuf, long tid) {
-    START_LOG(tid, "call(path=%s)", path != nullptr ? path : "(null)");
+CPResult_t CapioStat::lstat(const char *path, struct stat *statbuf) {
+    START_LOG(ThreadContext::currentTid(), "call(path=%s)", path != nullptr ? path : "(null)");
 
     // A null path fails with EFAULT, from the kernel, and a null buffer once the file is found
     if (path == nullptr) {
         return CAPIO_TO_KERNEL;
     }
-    return statPath(path, statbuf, tid);
+    return statPath(path, statbuf);
 }
 
-CPResult_t CapioStat::fstatat(int dirfd, const char *path, struct stat *statbuf, int flags,
-                              long tid) {
-    START_LOG(tid, "call(dirfd=%d, path=%s, flags=%d)", dirfd, path != nullptr ? path : "(null)",
-              flags);
+CPResult_t CapioStat::fstatat(int dirfd, const char *path, struct stat *statbuf, int flags) {
+    START_LOG(ThreadContext::currentTid(), "call(dirfd=%d, path=%s, flags=%d)", dirfd,
+              path != nullptr ? path : "(null)", flags);
 
     // A null path fails with EFAULT, from the kernel. With AT_EMPTY_PATH a null path is the empty
     // one (Linux 6.11): the file of dirfd. A null buffer fails with EFAULT once the file is found.
     if (path == nullptr && (flags & AT_EMPTY_PATH) == 0) {
         return CAPIO_TO_KERNEL;
     }
-    return statAt(dirfd, path != nullptr ? path : "", statbuf, flags, tid);
+    return statAt(dirfd, path != nullptr ? path : "", statbuf, flags);
 }
 
-CPResult_t CapioStat::statx(int dirfd, const char *path, int flags, int mask, struct statx *buf,
-                            long tid) {
-    START_LOG(tid, "call(dirfd=%d, path=%s, flags=%d, mask=%d)", dirfd,
+CPResult_t CapioStat::statx(int dirfd, const char *path, int flags, int mask, struct statx *buf) {
+    START_LOG(ThreadContext::currentTid(), "call(dirfd=%d, path=%s, flags=%d, mask=%d)", dirfd,
               path != nullptr ? path : "(null)", flags, mask);
 
     // A null path or buffer fails with EFAULT, from the kernel. With AT_EMPTY_PATH a null path is
@@ -328,11 +327,11 @@ CPResult_t CapioStat::statx(int dirfd, const char *path, int flags, int mask, st
     if ((path == nullptr && (flags & AT_EMPTY_PATH) == 0) || buf == nullptr) {
         return CAPIO_TO_KERNEL;
     }
-    return statxAt(dirfd, path != nullptr ? path : "", flags, mask, buf, tid);
+    return statxAt(dirfd, path != nullptr ? path : "", flags, mask, buf);
 }
 
-CPResult_t CapioStat::fstatfs(int fd, [[maybe_unused]] struct statfs *buf, long tid) {
-    START_LOG(tid, "call(fd=%d, buf=0x%08x)", fd, buf);
+CPResult_t CapioStat::fstatfs(int fd, [[maybe_unused]] struct statfs *buf) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, buf=0x%08x)", fd, buf);
 
     if (!fd_table->contains(fd)) {
         return CAPIO_TO_KERNEL;
@@ -340,11 +339,11 @@ CPResult_t CapioStat::fstatfs(int fd, [[maybe_unused]] struct statfs *buf, long 
     MEMORY_MODE({ return syscall_no_intercept(SYS_statfs, PathResolver::capioDir().c_str(), buf); })
     FS_MODE({
         // The kernel runs it, once the file is there
-        cache->requestConsent(fd_table->path(fd), tid, __FUNCTION__);
+        cache->requestConsent(fd_table->path(fd), __FUNCTION__);
         return CAPIO_TO_KERNEL;
     })
 }
 
-CPResult_t CapioStat::access(const char *path, mode_t mode, long tid) {
-    return faccessat(AT_FDCWD, path, mode, 0, tid);
+CPResult_t CapioStat::access(const char *path, mode_t mode) {
+    return faccessat(AT_FDCWD, path, mode, 0);
 }

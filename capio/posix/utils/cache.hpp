@@ -168,11 +168,9 @@ class ConsentRequestCache {
      * Ask the server to let a call on a path go on, unless it already let one.
      *
      * @param path
-     * @param tid
      * @param source_func the function that asks, for the logs
      */
-    void consent_request(const std::filesystem::path &path, const long tid,
-                         const std::string &source_func);
+    void consent_request(const std::filesystem::path &path, const std::string &source_func);
 };
 
 /// @brief FS variant: block a read until the server says its bytes are on the file system
@@ -188,9 +186,8 @@ class ReadCacheFS {
      *
      * @param fd
      * @param end_of_read
-     * @param tid
      */
-    void read(const int fd, const off64_t end_of_read, const long tid);
+    void read(const int fd, const off64_t end_of_read);
 
     /**
      * @param fd
@@ -283,20 +280,17 @@ class Cache {
      * FS variant: block until the server lets a call on @p path go on.
      *
      * @param path
-     * @param tid
      * @param source_func the function that asks, for the logs
      */
-    void requestConsent(const std::filesystem::path &path, const long tid,
-                        const std::string &source_func);
+    void requestConsent(const std::filesystem::path &path, const std::string &source_func);
 
     /**
      * FS variant: block until the first @p end_of_read bytes of the file of @p fd can be read.
      *
      * @param fd
      * @param end_of_read
-     * @param tid
      */
-    void waitForData(const int fd, const off64_t end_of_read, const long tid);
+    void waitForData(const int fd, const off64_t end_of_read);
 
     /**
      * FS variant.

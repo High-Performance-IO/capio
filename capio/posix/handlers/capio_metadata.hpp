@@ -31,11 +31,10 @@ class CapioMetadata {
      * @param mode the new permissions
      * @param uid the new owner
      * @param gid the new group
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
     static CPResult_t changeMetadata(int dirfd, const char *pathname, int flags, mode_t mode,
-                                     uid_t uid, gid_t gid, long tid);
+                                     uid_t uid, gid_t gid);
 
   public:
     /**
@@ -43,20 +42,18 @@ class CapioMetadata {
      *
      * @param pathname the file, NUL terminated
      * @param mode the permissions; only the bits of 07777 count
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t chmod(const char *pathname, mode_t mode, long tid);
+    static CPResult_t chmod(const char *pathname, mode_t mode);
 
     /**
      * fchmod.
      *
      * @param fd the descriptor
      * @param mode the permissions; only the bits of 07777 count
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t fchmod(int fd, mode_t mode, long tid);
+    static CPResult_t fchmod(int fd, mode_t mode);
 
     /**
      * fchmodat.
@@ -64,10 +61,9 @@ class CapioMetadata {
      * @param dirfd the directory a relative path starts from, or AT_FDCWD
      * @param pathname the file, NUL terminated
      * @param mode the permissions; only the bits of 07777 count
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t fchmodat(int dirfd, const char *pathname, mode_t mode, long tid);
+    static CPResult_t fchmodat(int dirfd, const char *pathname, mode_t mode);
 
     /**
      * chown.
@@ -75,10 +71,9 @@ class CapioMetadata {
      * @param pathname the file, NUL terminated
      * @param uid the new owner, -1 to keep it
      * @param gid the new group, -1 to keep it
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t chown(const char *pathname, uid_t uid, gid_t gid, long tid);
+    static CPResult_t chown(const char *pathname, uid_t uid, gid_t gid);
 
     /**
      * fchown.
@@ -86,10 +81,9 @@ class CapioMetadata {
      * @param fd the descriptor
      * @param uid the new owner, -1 to keep it
      * @param gid the new group, -1 to keep it
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t fchown(int fd, uid_t uid, gid_t gid, long tid);
+    static CPResult_t fchown(int fd, uid_t uid, gid_t gid);
 
     /**
      * fchownat.
@@ -99,38 +93,33 @@ class CapioMetadata {
      * @param uid the new owner, -1 to keep it
      * @param gid the new group, -1 to keep it
      * @param flags AT_EMPTY_PATH, or 0
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t fchownat(int dirfd, const char *pathname, uid_t uid, gid_t gid, int flags,
-                               long tid);
+    static CPResult_t fchownat(int dirfd, const char *pathname, uid_t uid, gid_t gid, int flags);
 
     /**
      * getxattr.
      *
      * @param path the file, NUL terminated
-     * @param tid the thread that made the call
      * @return -ENOTSUP for a CAPIO file in the memory variant, else CAPIO_TO_KERNEL
      */
-    static CPResult_t getxattr(const char *path, long tid);
+    static CPResult_t getxattr(const char *path);
 
     /**
      * lgetxattr, which is getxattr: CAPIO paths have no symlinks.
      *
      * @param path the file, NUL terminated
-     * @param tid the thread that made the call
      * @return -ENOTSUP for a CAPIO file in the memory variant, else CAPIO_TO_KERNEL
      */
-    static CPResult_t lgetxattr(const char *path, long tid);
+    static CPResult_t lgetxattr(const char *path);
 
     /**
      * flistxattr.
      *
      * @param fd the descriptor
-     * @param tid the thread that made the call
      * @return -ENOTSUP for a CAPIO file in the memory variant, else CAPIO_TO_KERNEL
      */
-    static CPResult_t flistxattr(int fd, long tid);
+    static CPResult_t flistxattr(int fd);
 
     /**
      * fgetxattr. The memory variant answers ENODATA for the access control list, which tools
@@ -138,11 +127,10 @@ class CapioMetadata {
      *
      * @param fd the descriptor
      * @param name the attribute asked for
-     * @param tid the thread that made the call
      * @return -ENODATA, or CAPIO_TO_KERNEL; the memory variant throws CapioUnimplementedException
      * for another attribute of a CAPIO file
      */
-    static CPResult_t fgetxattr(int fd, std::string_view name, long tid);
+    static CPResult_t fgetxattr(int fd, std::string_view name);
 };
 
 #endif // CAPIO_POSIX_HANDLERS_CAPIO_METADATA_HPP

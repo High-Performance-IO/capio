@@ -12,9 +12,9 @@
 #include <string>
 #include <unordered_map>
 
-CPResult_t CapioDescriptor::dupOnto(const long tid, const int fd, const int fd2, const int flags,
+CPResult_t CapioDescriptor::dupOnto(const int fd, const int fd2, const int flags,
                                     const bool is_dup3) {
-    START_LOG(tid, "call(fd=%d, fd2=%d, flags=%X)", fd, fd2, flags);
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, fd2=%d, flags=%X)", fd, fd2, flags);
     const bool fd_is_capio  = fd_table->contains(fd);
     const bool fd2_is_capio = fd_table->contains(fd2);
     if (fd == fd2 || (!fd_is_capio && !fd2_is_capio)) {
@@ -57,8 +57,9 @@ std::unordered_map<std::string, uint64_t> &CapioDescriptor::rwHints() {
     return hints;
 }
 
-long CapioDescriptor::fcntlDupFd(long tid, int fd, int min_fd, bool is_cloexec) {
-    START_LOG(tid, "call(fd=%d, min_fd=%d, is_cloexec=%d)", fd, min_fd, is_cloexec);
+long CapioDescriptor::fcntlDupFd(int fd, int min_fd, bool is_cloexec) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, min_fd=%d, is_cloexec=%d)", fd, min_fd,
+              is_cloexec);
     const long res =
         syscall_no_intercept(SYS_fcntl, fd, is_cloexec ? F_DUPFD_CLOEXEC : F_DUPFD, min_fd);
     if (res < 0) {
@@ -144,8 +145,7 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
     FS_MODE({
         // A real descriptor: the kernel runs it, and CAPIO tracks the copies and close-on-exec
         if (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC) {
-            return CapioDescriptor::fcntlDupFd(ThreadContext::currentTid(), fd,
-                                               static_cast<int>(arg), cmd == F_DUPFD_CLOEXEC);
+            return CapioDescriptor::fcntlDupFd(fd, static_cast<int>(arg), cmd == F_DUPFD_CLOEXEC);
         }
         if (cmd == F_SETFD) {
             const long res = syscall_no_intercept(SYS_fcntl, fd, cmd, arg);
@@ -159,12 +159,10 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
 
     switch (cmd) {
     case F_DUPFD:
-        return CapioDescriptor::fcntlDupFd(ThreadContext::currentTid(), fd, static_cast<int>(arg),
-                                           false);
+        return CapioDescriptor::fcntlDupFd(fd, static_cast<int>(arg), false);
 
     case F_DUPFD_CLOEXEC:
-        return CapioDescriptor::fcntlDupFd(ThreadContext::currentTid(), fd, static_cast<int>(arg),
-                                           true);
+        return CapioDescriptor::fcntlDupFd(fd, static_cast<int>(arg), true);
 
     case F_GETFD:
         return fd_table->cloexec(fd) ? FD_CLOEXEC : 0;

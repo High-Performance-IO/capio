@@ -23,11 +23,10 @@ class CapioDirectory {
      * unlink or rmdir of an absolute path.
      *
      * @param abs_path the absolute path
-     * @param tid the thread making the call
      * @param is_dir whether the call is an rmdir
      * @return the result of the call, or CAPIO_TO_KERNEL if @p abs_path is not a CAPIO path
      */
-    static CPResult_t unlinkAbs(const std::filesystem::path &abs_path, long tid, bool is_dir);
+    static CPResult_t unlinkAbs(const std::filesystem::path &abs_path, bool is_dir);
 
     /**
      * getdents and getdents64: a CAPIO directory is read as read reads a file.
@@ -51,10 +50,9 @@ class CapioDirectory {
      *
      * @param pathname the directory
      * @param mode its permissions
-     * @param tid the thread making the call
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
-    static CPResult_t mkdir(const std::string_view &pathname, const mode_t mode, const long tid);
+    static CPResult_t mkdir(const std::string_view &pathname, const mode_t mode);
 
     /**
      * mkdirat.
@@ -62,28 +60,25 @@ class CapioDirectory {
      * @param dirfd the directory a relative @p pathname starts from
      * @param pathname the directory
      * @param mode its permissions
-     * @param tid the thread making the call
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
-    static CPResult_t mkdirAt(int dirfd, const std::string_view &pathname, mode_t mode, long tid);
+    static CPResult_t mkdirAt(int dirfd, const std::string_view &pathname, mode_t mode);
 
     /**
      * rmdir.
      *
      * @param pathname the directory
-     * @param tid the thread making the call
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
-    static CPResult_t rmdir(const std::string_view &pathname, long tid);
+    static CPResult_t rmdir(const std::string_view &pathname);
 
     /**
      * unlink.
      *
      * @param pathname the file
-     * @param tid the thread making the call
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
-    static CPResult_t unlink(const std::string_view &pathname, const long tid);
+    static CPResult_t unlink(const std::string_view &pathname);
 
     /**
      * unlinkat.
@@ -91,10 +86,9 @@ class CapioDirectory {
      * @param dirfd the directory a relative @p pathname starts from
      * @param pathname the file or directory
      * @param flags AT_REMOVEDIR for an rmdir
-     * @param tid the thread making the call
      * @return the result of the call, or CAPIO_TO_KERNEL
      */
-    static CPResult_t unlinkAt(int dirfd, const std::string_view &pathname, int flags, long tid);
+    static CPResult_t unlinkAt(int dirfd, const std::string_view &pathname, int flags);
 
     /**
      * rename.
