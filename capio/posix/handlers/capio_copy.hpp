@@ -23,6 +23,16 @@ class CapioCopy {
     // The steps of a copy. They are not private so that the unit tests reach them.
 
     /**
+     * The largest number of bytes a single call moves, as in the kernel: the caller asks again for
+     * the rest. The kernel limit, MAX_RW_COUNT, is INT_MAX rounded down to a page, and is not
+     * exported to user space: it is computed here from the page size, which getauxval reads without
+     * a system call.
+     *
+     * @return the largest number of bytes a call moves
+     */
+    static off64_t maxRwCount();
+
+    /**
      * Gather what a copy needs to know about @p fd, and the position the copy starts at: the offset
      * passed by the caller, or else the descriptor offset.
      *

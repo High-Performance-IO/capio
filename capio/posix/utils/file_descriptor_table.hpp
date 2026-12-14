@@ -1,6 +1,7 @@
 #ifndef CAPIO_POSIX_UTILS_FILE_DESCRIPTOR_TABLE_HPP
 #define CAPIO_POSIX_UTILS_FILE_DESCRIPTOR_TABLE_HPP
 
+#include <climits>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -46,6 +47,57 @@ class FileDescriptorTable final {
     std::unordered_map<int, Descriptor> _descriptors;
     std::unordered_map<std::string, std::unordered_set<int>> _paths; ///< path -> its descriptors
     std::vector<int> _closed_by_exec; ///< in the snapshot, but closed by the exec (close-on-exec)
+
+    /*
+     * The snapshot: a file in /dev/shm, named after the process that execs, holding the number of
+     * descriptors, then one entry for each. Its system calls go to the kernel through
+     * syscall_no_intercept, as CAPIO would handle them otherwise, and its handlers use the table.
+     */
+
+    /// @brief The start of a snapshot
+    struct SnapshotHeader {
+        size_t count; ///< the number of entries that follow
+    };
+
+    /// @brief A descriptor in a snapshot
+    struct SnapshotEntry {
+        int fd;
+        int copy_of; ///< the first entry that shares its offset (dup): its own index if none
+        off64_t offset;
+        off64_t size;
+        int flags;
+        bool cloexec;
+        char path[PATH_MAX];
+    };
+
+    /**
+     * @param tid the process that execs
+     * @return the path of its snapshot
+     */
+    static std::string snapshotPath(long tid);
+
+    /**
+     * @param count a number of descriptors
+     * @return the bytes of a snapshot of that many
+     */
+    static size_t snapshotLength(size_t count);
+
+    /**
+     * mmap of a snapshot.
+     *
+     * @param fd the descriptor of the snapshot
+     * @param length the bytes to map
+     * @param protection PROT_READ, or PROT_READ | PROT_WRITE
+     * @return the mapping, nullptr if it fails
+     */
+    static void *mapSnapshot(long fd, size_t length, int protection);
+
+    /**
+     * Unlink a snapshot.
+     *
+     * @param path the path of the snapshot
+     */
+    static void removeSnapshot(const std::string &path);
 
     /// @brief The lock of the tables: one, as a process has one table of descriptors
     static std::shared_mutex &mutex();

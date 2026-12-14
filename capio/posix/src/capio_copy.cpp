@@ -1,9 +1,11 @@
 #include "handlers/capio_copy.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <cstdint>
 
 #include <fcntl.h>
+#include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -17,6 +19,11 @@
 #include "utils/common.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
+
+off64_t CapioCopy::maxRwCount() {
+    static const off64_t max_count = INT_MAX & ~(static_cast<off64_t>(getauxval(AT_PAGESZ)) - 1);
+    return max_count;
+}
 
 CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, offset=0x%08x)", fd, offset);
@@ -328,8 +335,8 @@ CPResult_t CapioCopy::copyFileRange(int fd_in, loff_t *off_in, int fd_out, loff_
         }
     }
 
-    // as in the kernel, a single call copies at most capio_max_rw_count() bytes
-    const auto count = static_cast<off64_t>(std::min<size_t>(len, capio_max_rw_count()));
+    // as in the kernel, a single call copies at most maxRwCount() bytes
+    const auto count = static_cast<off64_t>(std::min<size_t>(len, maxRwCount()));
 
     off64_t error        = 0;
     const off64_t copied = in.is_capio && out.is_capio ? onServer(in, out, count)
