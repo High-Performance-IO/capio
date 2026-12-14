@@ -193,6 +193,13 @@ class ReadCacheFS {
     void read(const int fd, const off64_t end_of_read, const long tid);
 
     /**
+     * @param fd
+     * @param end_of_read
+     * @return whether the first @p end_of_read bytes of the file of @p fd are known to be readable
+     */
+    [[nodiscard]] bool covers(const int fd, const off64_t end_of_read) const;
+
+    /**
      * @param fd a descriptor of a directory
      * @return whether the server lets the kernel list it (see getdents): it is kept as a file with
      * nothing to wait for
@@ -290,6 +297,15 @@ class Cache {
      * @param tid
      */
     void waitForData(const int fd, const off64_t end_of_read, const long tid);
+
+    /**
+     * FS variant.
+     *
+     * @param fd
+     * @param end_of_read
+     * @return whether waitForData would return without asking the server
+     */
+    [[nodiscard]] bool hasData(const int fd, const off64_t end_of_read) const;
 
     /**
      * @param fd a descriptor of a directory
