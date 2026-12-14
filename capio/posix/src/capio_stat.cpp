@@ -10,9 +10,9 @@
 #include "common/env.hpp"
 
 #include "utils/cache.hpp"
+#include "utils/capio_process_state.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
-#include "utils/filesystem.hpp"
 #include "utils/thread_context.hpp"
 
 blkcnt_t CapioStat::nblocks(off64_t file_size) {
@@ -71,7 +71,7 @@ CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat
     }
 
     const std::filesystem::path absolute_path(pathname);
-    if (is_capio_path(absolute_path)) {
+    if (CapioProcessState::isCapioPath(absolute_path)) {
         MEMORY_MODE({
             cache->flushWrites();
             const auto file = client_requests->stat(absolute_path);
@@ -106,7 +106,7 @@ CPResult_t CapioStat::statPath(const std::string_view &pathname, struct stat *st
         return CAPIO_TO_KERNEL;
     }
 
-    const std::filesystem::path absolute_path = capio_posix_realpath(pathname);
+    const std::filesystem::path absolute_path = process_state->posixRealpath(pathname);
     if (absolute_path.empty()) {
         return -ENOENT;
     }
@@ -126,7 +126,7 @@ CPResult_t CapioStat::statAt(int dirfd, const std::string_view &pathname, struct
     std::filesystem::path path(pathname);
     if (path.empty() && (flags & AT_EMPTY_PATH) == AT_EMPTY_PATH) {
         if (dirfd == AT_FDCWD) { // operate on currdir
-            return statResolved(get_current_dir().native(), statbuf, tid);
+            return statResolved(process_state->currentDir().native(), statbuf, tid);
         } else { // operate on dirfd. in this case dirfd can refer to any type of file
             return fstat(dirfd, statbuf, tid);
         }
@@ -135,10 +135,10 @@ CPResult_t CapioStat::statAt(int dirfd, const std::string_view &pathname, struct
             // pathname is interpreted relative to currdir
             return statPath(path.native(), statbuf, tid);
         } else {
-            if (!is_directory(dirfd)) {
+            if (!CapioProcessState::isDirectory(dirfd)) {
                 return -ENOTDIR;
             }
-            const std::filesystem::path dir_path = get_dir_path(dirfd);
+            const std::filesystem::path dir_path = process_state->dirPath(dirfd);
             if (dir_path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
@@ -165,7 +165,7 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
         LOG("pathname is empty and AT_EMPTY_PATH is set");
         if (dirfd == AT_FDCWD) { // operate on currdir
             LOG("dirfd is AT_FDCWD");
-            path = get_current_dir();
+            path = process_state->currentDir();
         } else { // operate on dirfd. in this case dirfd can refer to any type of file
             if (fd_table->contains(dirfd)) {
                 path = fd_table->path(dirfd);
@@ -178,17 +178,17 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
         if (path.is_relative()) {
             if (dirfd == AT_FDCWD) {
                 LOG("dirfd is AT_FDCWD");
-                path = capio_posix_realpath(path);
+                path = process_state->posixRealpath(path);
                 if (path.empty()) {
                     LOG("pathname does not resolve");
                     return -ENOENT;
                 }
             } else {
-                if (!is_directory(dirfd)) {
+                if (!CapioProcessState::isDirectory(dirfd)) {
                     LOG("dirfd is not a directory");
                     return -ENOTDIR;
                 }
-                const std::filesystem::path dir_path = get_dir_path(dirfd);
+                const std::filesystem::path dir_path = process_state->dirPath(dirfd);
                 if (dir_path.empty()) {
                     LOG("the path of dirfd is not known");
                     return CAPIO_TO_KERNEL;
@@ -196,7 +196,7 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
                 path = (dir_path / path).lexically_normal();
             }
         }
-        if (!is_capio_path(path)) {
+        if (!CapioProcessState::isCapioPath(path)) {
             LOG("not a CAPIO path");
             return CAPIO_TO_KERNEL;
         }
@@ -260,16 +260,16 @@ CPResult_t CapioStat::faccessat(int dirfd, const std::string_view &pathname, mod
     std::filesystem::path path(pathname);
     if (path.is_relative()) {
         if (dirfd == AT_FDCWD) {
-            path = capio_posix_realpath(pathname);
+            path = process_state->posixRealpath(pathname);
             if (path.empty()) {
                 return -ENOENT;
             }
         } else {
-            if (!is_directory(dirfd)) {
+            if (!CapioProcessState::isDirectory(dirfd)) {
                 LOG("dirfd does not point to a directory");
                 return CAPIO_TO_KERNEL;
             }
-            const std::filesystem::path dir_path = get_dir_path(dirfd);
+            const std::filesystem::path dir_path = process_state->dirPath(dirfd);
             if (dir_path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
@@ -277,7 +277,7 @@ CPResult_t CapioStat::faccessat(int dirfd, const std::string_view &pathname, mod
         }
     }
 
-    if (!is_capio_path(path)) {
+    if (!CapioProcessState::isCapioPath(path)) {
         return CAPIO_TO_KERNEL;
     }
     MEMORY_MODE({
@@ -347,7 +347,8 @@ CPResult_t CapioStat::fstatfs(int fd, [[maybe_unused]] struct statfs *buf, long 
     if (!fd_table->contains(fd)) {
         return CAPIO_TO_KERNEL;
     }
-    MEMORY_MODE({ return syscall_no_intercept(SYS_statfs, get_capio_dir().c_str(), buf); })
+    MEMORY_MODE(
+        { return syscall_no_intercept(SYS_statfs, CapioProcessState::capioDir().c_str(), buf); })
     FS_MODE({
         // The kernel runs it, once the file is there
         cache->requestConsent(fd_table->path(fd), tid, __FUNCTION__);

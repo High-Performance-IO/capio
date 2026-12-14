@@ -5,11 +5,11 @@
 #include <fcntl.h>
 #include <sys/syscall.h>
 
+#include "common/path.hpp"
+#include "utils/capio_process_state.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
-#include "utils/filesystem.hpp"
 #include "utils/thread_context.hpp"
-#include "utils/umask.hpp"
 
 CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int flags, mode_t mode,
                             long tid) {
@@ -23,16 +23,16 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
     std::filesystem::path path(pathname);
     if (path.is_relative()) {
         if (dirfd == AT_FDCWD) {
-            path = capio_posix_realpath(path);
+            path = process_state->posixRealpath(path);
             if (path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
         } else {
-            if (!is_directory(dirfd)) {
+            if (!CapioProcessState::isDirectory(dirfd)) {
                 LOG("dirfd does not point to a directory");
                 return CAPIO_TO_KERNEL;
             }
-            const std::filesystem::path dir_path = get_dir_path(dirfd);
+            const std::filesystem::path dir_path = process_state->dirPath(dirfd);
             if (dir_path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
@@ -40,9 +40,9 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             path = dir_path / path;
         }
     }
-    path = capio_normal_path(path);
+    path = CapioProcessState::normalPath(path);
 
-    if (is_capio_path(path)) {
+    if (CapioProcessState::isCapioPath(path)) {
         MEMORY_MODE({
             // Close-on-exec in the kernel too, which then closes it at an exec
             int fd = static_cast<int>(syscall_no_intercept(SYS_openat, AT_FDCWD, "/dev/null",
@@ -55,7 +55,7 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             if (excl) {
                 LOG("excl");
                 off64_t return_code =
-                    client_requests->createExclusive(fd, path, capio_creation_mode(mode));
+                    client_requests->createExclusive(fd, path, process_state->creationMode(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);
@@ -66,7 +66,8 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
                 }
             } else if (create) {
                 LOG("create");
-                off64_t return_code = client_requests->create(fd, path, capio_creation_mode(mode));
+                off64_t return_code =
+                    client_requests->create(fd, path, process_state->creationMode(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);

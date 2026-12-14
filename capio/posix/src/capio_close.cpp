@@ -6,9 +6,9 @@
 #include <linux/close_range.h>
 
 #include "utils/cache.hpp"
+#include "utils/capio_process_state.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
-#include "utils/filesystem.hpp"
 #include "utils/thread_context.hpp"
 
 CPResult_t CapioClose::close(const int fd) {
@@ -49,7 +49,7 @@ CPResult_t CapioClose::closeRange(const unsigned first, const unsigned last, con
         std::unordered_map<int, long> errors;
         if (!only_cloexec) {
             for (const int fd : affected) {
-                errors.emplace(fd, flush_capio_fd(fd));
+                errors.emplace(fd, process_state->flushFd(fd));
             }
         }
         return fd_table->closeRange(first, last, flags, [&errors](const int fd) {

@@ -10,12 +10,10 @@
 
 #include "syscall/capio_syscall_adapter.hpp"
 
+#include "utils/capio_process_state.hpp"
 #include "utils/client_requests.hpp"
-#include "utils/clone.hpp"
 #include "utils/common.hpp"
-#include "utils/filesystem.hpp"
 #include "utils/thread_context.hpp"
-#include "utils/umask.hpp"
 
 #ifdef CAPIO_LOG
 #include "syscallnames.h"
@@ -122,16 +120,16 @@ static __attribute__((constructor)) void init() {
     SET_CALF_SYSCALL_HANDLER(syscall_no_intercept);
 
     // Without CAPIO_DIR, CAPIO is off: no server, no hooks
-    if (get_capio_dir().empty()) {
+    if (CapioProcessState::capioDir().empty()) {
         return;
     }
 
-    capio_read_umask();
     FileDescriptorTable::protectAcrossFork();
     // After the handlers of the table, so that the child has a free lock
-    FS_MODE({ pthread_atfork(nullptr, nullptr, announce_inherited_descriptors_fs); })
+    FS_MODE(
+        { pthread_atfork(nullptr, nullptr, CapioProcessState::announceInheritedDescriptorsFs); })
     // with the descriptors of the program before an exec, if any
-    init_filesystem(ThreadContext::currentTid());
+    new CapioProcessState(ThreadContext::currentTid());
     ThreadContext::initialize();
     FS_MODE({
         // The program after an exec, e.g. the child of a fork, writes the files it got too

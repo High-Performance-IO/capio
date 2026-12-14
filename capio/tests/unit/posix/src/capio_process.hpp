@@ -18,10 +18,11 @@
 #include "handlers/capio_process.hpp"
 #include "syscall/capio_syscall_adapter.hpp"
 
+#include "common/env.hpp"
 #include "test_cache.hpp"
 #include "test_client_requests.hpp"
+#include "utils/capio_process_state.hpp"
 #include "utils/common.hpp"
-#include "utils/filesystem.hpp"
 #include "utils/thread_context.hpp"
 
 #include "file_descriptor_table.hpp" // MockSyscalls, forkKeepingCoverage, exitChild
@@ -40,8 +41,8 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
     int open_fd       = -1;
     long requests_tid = 0;
 
-    static void SetUpTestSuite() { init_filesystem(); }
-    static void TearDownTestSuite() { destroy_filesystem(); }
+    static void SetUpTestSuite() { new CapioProcessState(); }
+    static void TearDownTestSuite() { delete process_state; }
 
     void SetUp() override {
         static long next_tid      = 3500;

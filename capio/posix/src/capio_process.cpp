@@ -7,17 +7,15 @@
 
 #include "handlers/capio_read.hpp"
 #include "utils/cache.hpp"
+#include "utils/capio_process_state.hpp"
 #include "utils/client_requests.hpp"
-#include "utils/clone.hpp"
 #include "utils/common.hpp"
-#include "utils/filesystem.hpp"
 #include "utils/thread_context.hpp"
-#include "utils/umask.hpp"
 
 void CapioProcess::closeAllFs(const long tid) {
     START_LOG(tid, "call()");
     for (const int fd : fd_table->fds()) {
-        client_requests->close(fd, flush_capio_fd(fd));
+        client_requests->close(fd, process_state->flushFd(fd));
     }
 }
 
@@ -100,7 +98,7 @@ CPResult_t CapioProcess::exitGroup(const long tid) {
 
 CPResult_t CapioProcess::umask(const mode_t mask) {
     const long previous = syscall_no_intercept(SYS_umask, mask);
-    capio_umask         = mask & 0777;
+    process_state->setUmask(mask);
     return previous;
 }
 
