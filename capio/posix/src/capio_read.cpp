@@ -96,16 +96,23 @@ CPResult_t CapioRead::readvMemory(int fd, const struct iovec *iov, int iovcnt, l
 void CapioRead::waitForDataFs(int fd, off64_t offset, off64_t count, long tid) {
     START_LOG(tid, "call(fd=%d, offset=%ld, count=%ld)", fd, offset, count);
 
-    struct stat info{};
-    if (!fd_table->contains(fd) || (fd_table->flags(fd) & O_ACCMODE) == O_WRONLY ||
-        syscall_no_intercept(SYS_fstat, fd, &info) != 0 || !S_ISREG(info.st_mode)) {
-        // not CAPIO, a writer (fopen(..., "a") seeks to the end), or nothing that streams
-        return;
+    if (!fd_table->contains(fd) || (fd_table->flags(fd) & O_ACCMODE) == O_WRONLY) {
+        return; // not CAPIO, or a writer (fopen(..., "a") seeks to the end)
     }
     if (offset < 0) {
         offset = std::max<long>(syscall_no_intercept(SYS_lseek, fd, 0, SEEK_CUR), 0);
     }
-    cache->waitForData(fd, count > LLONG_MAX - offset ? LLONG_MAX : offset + count, tid);
+    const off64_t end_of_read = count > LLONG_MAX - offset ? LLONG_MAX : offset + count;
+    if (cache->hasData(fd, end_of_read)) {
+        return;
+    }
+    // fstat asks the file system for the size, which is slow on a file that another node is
+    // writing: only a call that may have to wait makes it
+    if (struct stat info{};
+        syscall_no_intercept(SYS_fstat, fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+        return; // nothing that streams
+    }
+    cache->waitForData(fd, end_of_read, tid);
 }
 
 CPResult_t CapioRead::readFs(int fd, void *buffer, off64_t count, long tid) {

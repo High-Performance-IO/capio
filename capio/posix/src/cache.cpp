@@ -255,9 +255,7 @@ void ReadCacheFS::read(const int fd, const off64_t end_of_read, const long tid) 
     START_LOG(ThreadContext::currentTid(), "call(path=%s, end_of_read=%ld, tid=%ld)", path.c_str(),
               end_of_read, tid);
 
-    const auto known = available_read_cache.find(path);
-    if (known != available_read_cache.end() &&
-        (known->second == -1 || end_of_read <= known->second)) {
+    if (covers(fd, end_of_read)) {
         return;
     }
     available_read_cache[path] = client_requests->readFs(fd, end_of_read);
@@ -266,6 +264,12 @@ void ReadCacheFS::read(const int fd, const off64_t end_of_read, const long tid) 
     struct statx fresh{};
     capio_syscall(SYS_statx, fd, "", AT_EMPTY_PATH | AT_STATX_FORCE_SYNC, STATX_SIZE, &fresh);
 #endif
+}
+
+bool ReadCacheFS::covers(const int fd, const off64_t end_of_read) const {
+    const auto known = available_read_cache.find(fd_table->path(fd));
+    return known != available_read_cache.end() &&
+           (known->second == -1 || end_of_read <= known->second);
 }
 
 bool ReadCacheFS::isListedByKernel(const int fd) const {
@@ -310,6 +314,10 @@ void Cache::requestConsent(const std::filesystem::path &path, const long tid,
 
 void Cache::waitForData(const int fd, const off64_t end_of_read, const long tid) {
     _readable.read(fd, end_of_read, tid);
+}
+
+bool Cache::hasData(const int fd, const off64_t end_of_read) const {
+    return _readable.covers(fd, end_of_read);
 }
 
 bool Cache::isListedByKernel(const int fd) const { return _readable.isListedByKernel(fd); }
