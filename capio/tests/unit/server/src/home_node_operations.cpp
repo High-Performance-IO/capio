@@ -80,8 +80,7 @@ class HomeNodeOperationsTest : public testing::Test {
     static CapioFile &produce(const std::string &file, const std::string &data) {
         CapioFile &c_file = storage_manager->addFile(file, 0);
         c_file.createBuffer(file, true);
-        c_file.expandBuffer(static_cast<off64_t>(data.size()));
-        std::memcpy(c_file.getBuffer(), data.data(), data.size());
+        c_file.read(std::string_view(data), 0);
         register_written_data(TID, file, c_file, 0, static_cast<off64_t>(data.size()));
         return c_file;
     }
@@ -92,9 +91,9 @@ class HomeNodeOperationsTest : public testing::Test {
         int count               = 0;
         for (off64_t offset = 0; offset < c_file.getStoredSize();
              offset += sizeof(linux_dirent64)) {
-            const auto *entry =
-                reinterpret_cast<const linux_dirent64 *>(c_file.getBuffer() + offset);
-            count += name == entry->d_name ? 1 : 0;
+            linux_dirent64 entry{};
+            c_file.copyData(offset, reinterpret_cast<char *>(&entry), sizeof(entry));
+            count += name == entry.d_name ? 1 : 0;
         }
         return count;
     }

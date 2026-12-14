@@ -57,25 +57,8 @@ void StorageManager::addDirectoryEntry(const pid_t tid, const std::filesystem::p
         client_manager->registerProducedFile(tid, dir);
         return;
     }
-    void *file_shm              = c_file.getBuffer();
-    const off64_t file_size     = c_file.getStoredSize();
-    const off64_t data_size     = file_size + ld.d_reclen;
-    const off64_t file_shm_size = c_file.getBufSize();
-    ld.d_off                    = data_size;
-
-    if (data_size > file_shm_size) {
-        file_shm = c_file.expandBuffer(data_size);
-    }
-
     ld.d_type = d_type;
-
-    memcpy((char *) file_shm + file_size, &ld, sizeof(ld));
-    const off64_t base_offset = file_size;
-
-    LOG("STORED FILENAME LD: %s",
-        reinterpret_cast<linux_dirent64 *>(static_cast<char *>(file_shm) + file_size)->d_name);
-
-    c_file.insertSector(base_offset, data_size);
+    c_file.addDirectoryEntry(ld);
     c_file.markModified();
     c_file.incrementDirectoryFileCount();
     client_manager->registerProducedFile(tid, dir);
