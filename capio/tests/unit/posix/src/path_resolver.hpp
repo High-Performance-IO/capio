@@ -21,9 +21,16 @@
 
 class PathResolverTest : public testing::Test {
   protected:
-    static void SetUpTestSuite() { process_state = new ProcessState(); }
+    static void SetUpTestSuite() {
+        process_state = new ProcessState();
+        fd_table      = &process_state->getFdTable();
+    }
 
-    static void TearDownTestSuite() { delete process_state; }
+    static void TearDownTestSuite() {
+        delete process_state;
+        process_state = nullptr;
+        fd_table      = nullptr;
+    }
 };
 
 // CAPIO registers a directory as mkdir names it, without "." or a trailing slash, as realpath

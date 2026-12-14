@@ -29,7 +29,10 @@ class WriteReadCacheTest : public testing::Test {
     static constexpr int INPUT_FD  = 3;
     static constexpr int OUTPUT_FD = 4;
 
-    static void SetUpTestSuite() { process_state = new ProcessState(); }
+    static void SetUpTestSuite() {
+        process_state = new ProcessState();
+        fd_table      = &process_state->getFdTable();
+    }
 
     // The descriptor table outlives a test: drop this test's descriptors so the next one can
     // bind the same numbers to other files.
@@ -43,14 +46,21 @@ class WriteReadCacheTest : public testing::Test {
 
     static void TearDownTestSuite() {
         delete thread_context;
+        thread_context  = nullptr;
+        cache           = nullptr;
+        client_requests = nullptr;
         delete process_state;
+        process_state = nullptr;
+        fd_table      = nullptr;
     }
 
     // Client state of a thread whose read cache holds prefetched, not yet consumed bytes of
     // input_path on INPUT_FD. Each test uses its own tid so the shared-memory buffer names do not
     // collide.
     static void PrepareReadCacheWithPrefetchedInput(const long tid, const char *input_path) {
-        thread_context = new ThreadContext(tid);
+        thread_context  = new ThreadContext(tid);
+        cache           = &thread_context->getCache();
+        client_requests = &thread_context->getRequests();
         fd_table->add(INPUT_FD, input_path, 0, 0, O_RDONLY, false);
         TestCache::reads()._lines[0] = {INPUT_FD, nullptr, 256 * 1024, 8192, 0};
         // If the cache is flushed, flush() sends a seek request: supply the reply it awaits

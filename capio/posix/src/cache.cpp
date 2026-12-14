@@ -275,13 +275,7 @@ bool ReadCacheFS::isListedByKernel(const int fd) const {
 
 void ReadCacheFS::setListedByKernel(const int fd) { available_read_cache[fd_table->path(fd)] = -1; }
 
-Cache::Cache(const long tid) : _writes(tid), _reads(tid, _writes) { cache = this; }
-
-Cache::~Cache() {
-    if (cache == this) {
-        cache = nullptr;
-    }
-}
+Cache::Cache(const long tid) : _writes(tid), _reads(tid, _writes) {}
 
 off64_t Cache::read(const int fd, void *buffer, const off64_t count, const bool is_getdents,
                     const bool is64bit) {

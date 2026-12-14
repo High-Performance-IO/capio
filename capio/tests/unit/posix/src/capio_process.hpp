@@ -42,14 +42,23 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
     int open_fd       = -1;
     long requests_tid = 0;
 
-    static void SetUpTestSuite() { process_state = new ProcessState(); }
-    static void TearDownTestSuite() { delete process_state; }
+    static void SetUpTestSuite() {
+        process_state = new ProcessState();
+        fd_table      = &process_state->getFdTable();
+    }
+    static void TearDownTestSuite() {
+        delete process_state;
+        process_state = nullptr;
+        fd_table      = nullptr;
+    }
 
     void SetUp() override {
         static long next_tid      = 3500;
         const long tid            = next_tid++;
         requests_tid              = tid;
         thread_context            = new ThreadContext(tid);
+        cache                     = &thread_context->getCache();
+        client_requests           = &thread_context->getRequests();
         const std::string channel = get_capio_workflow_name() + SHM_SEM_ELEMS + SHM_COMM_CHAN_NAME;
         requests_available        = sem_open(channel.c_str(), 0);
         ASSERT_NE(requests_available, SEM_FAILED);
@@ -71,6 +80,9 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
         close(open_fd);
         sem_close(requests_available);
         delete thread_context;
+        thread_context  = nullptr;
+        cache           = nullptr;
+        client_requests = nullptr;
         std::filesystem::remove(file);
     }
 

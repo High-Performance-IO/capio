@@ -5,10 +5,9 @@
 #include <string>
 
 /**
- * What connects libcapio to libsyscall_intercept: it sets CAPIO up when the library is loaded,
- * registers the hooks, and gives each system call to CapioSyscallAdapter. Its code is in
- * libcapio_posix.cpp, which only the library is built from: the constructor does not run in the
- * unit tests.
+ * What libsyscall_intercept calls: it gives each system call to CapioSyscallAdapter, and reports
+ * the exception that a handler throws. Its code is in libcapio_posix.cpp, next to the load-time
+ * constructor of the library, which registers the hook.
  */
 class Interceptor {
     /**
@@ -32,6 +31,7 @@ class Interceptor {
     static void reportException(const std::exception &exception, long syscall_number, long arg0,
                                 long arg1, long arg2, long arg3, long arg4, long arg5);
 
+  public:
     /**
      * The hook of libsyscall_intercept, called for each system call that libc makes.
      *
@@ -47,12 +47,6 @@ class Interceptor {
      */
     static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3, long arg4,
                     long arg5, long *result);
-
-    /**
-     * The load-time entry point of the library: make the state of the process and of the main
-     * thread, and register the hooks. Without CAPIO_DIR it does nothing.
-     */
-    static void init() __attribute__((constructor));
 };
 
 #endif // CAPIO_POSIX_SYSCALL_INTERCEPTOR_HPP

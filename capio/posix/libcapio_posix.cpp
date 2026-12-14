@@ -122,7 +122,7 @@ int Interceptor::hook(long syscall_number, long arg0, long arg1, long arg2, long
     }
 }
 
-void Interceptor::init() {
+static __attribute__((constructor)) void init() {
     SET_CALF_SYSCALL_HANDLER(syscall_no_intercept);
 
     // Without CAPIO_DIR, CAPIO is off: no server, no hooks
@@ -136,6 +136,7 @@ void Interceptor::init() {
     // with the descriptors of the program before an exec, if any. Never deleted: system calls are
     // made until the process ends
     process_state = new ProcessState(ThreadContext::currentTid());
+    fd_table      = &process_state->getFdTable();
     ThreadContext::initialize();
     FS_MODE({
         // The program after an exec, e.g. the child of a fork, writes the files it got too
@@ -157,7 +158,7 @@ void Interceptor::init() {
 
     intercept_hook_point_clone_child  = ThreadContext::cloneChild;
     intercept_hook_point_clone_parent = ThreadContext::cloneParent;
-    intercept_hook_point              = hook;
+    intercept_hook_point              = Interceptor::hook;
 
     ENABLE_LOGGER();
 }

@@ -32,13 +32,22 @@ class WriteCacheTest : public testing::Test {
     // with the data not read yet.
     std::unique_ptr<SPSCQueue> server;
 
-    static void SetUpTestSuite() { process_state = new ProcessState(); }
-    static void TearDownTestSuite() { delete process_state; }
+    static void SetUpTestSuite() {
+        process_state = new ProcessState();
+        fd_table      = &process_state->getFdTable();
+    }
+    static void TearDownTestSuite() {
+        delete process_state;
+        process_state = nullptr;
+        fd_table      = nullptr;
+    }
 
     void SetUp() override {
         static long next_tid = 3900;
         tid                  = next_tid++;
         thread_context       = new ThreadContext(tid);
+        cache                = &thread_context->getCache();
+        client_requests      = &thread_context->getRequests();
         server = std::make_unique<SPSCQueue>(SHM_SPSC_PREFIX_WRITE + std::to_string(tid),
                                              get_cache_lines(), get_cache_line_size(),
                                              get_capio_workflow_name());
@@ -53,6 +62,9 @@ class WriteCacheTest : public testing::Test {
         sem_close(requests_available);
         server.reset();
         delete thread_context;
+        thread_context  = nullptr;
+        cache           = nullptr;
+        client_requests = nullptr;
     }
 
     int pendingRequests() const {

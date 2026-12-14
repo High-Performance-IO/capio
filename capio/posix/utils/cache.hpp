@@ -221,19 +221,11 @@ class Cache {
 
   public:
     /**
-     * Create the caches of a thread, and point cache to them.
+     * Create the caches of a thread.
      *
      * @param tid the thread, which the queues of the data are for
      */
     explicit Cache(const long tid);
-
-    Cache(const Cache &)            = delete;
-    Cache &operator=(const Cache &) = delete;
-
-    /**
-     * Destroy the caches, and clear cache if it is on this object.
-     */
-    ~Cache();
 
     /**
      * Read up to @p count bytes of the CAPIO descriptor @p fd, at its file offset, through the read

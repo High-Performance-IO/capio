@@ -42,8 +42,15 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
     std::vector<int> kernel_fds;
     sem_t *requests_available = nullptr;
 
-    static void SetUpTestSuite() { process_state = new ProcessState(); }
-    static void TearDownTestSuite() { delete process_state; }
+    static void SetUpTestSuite() {
+        process_state = new ProcessState();
+        fd_table      = &process_state->getFdTable();
+    }
+    static void TearDownTestSuite() {
+        delete process_state;
+        process_state = nullptr;
+        fd_table      = nullptr;
+    }
 
     void SetUp() override {
         // Each test has its own client, so the shared-memory buffers of a test never hold data
@@ -51,6 +58,8 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
         static long next_tid      = 3100;
         tid                       = next_tid++;
         thread_context            = new ThreadContext(tid);
+        cache                     = &thread_context->getCache();
+        client_requests           = &thread_context->getRequests();
         const std::string channel = get_capio_workflow_name() + SHM_SEM_ELEMS + SHM_COMM_CHAN_NAME;
         requests_available        = sem_open(channel.c_str(), 0);
         ASSERT_NE(requests_available, SEM_FAILED);
@@ -73,6 +82,9 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
         sem_close(requests_available);
         // The destructors remove the shared memory of the client.
         delete thread_context;
+        thread_context  = nullptr;
+        cache           = nullptr;
+        client_requests = nullptr;
         std::filesystem::remove_all(directory);
     }
 

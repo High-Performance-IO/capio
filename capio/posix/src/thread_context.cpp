@@ -9,11 +9,9 @@
 
 ThreadContext::ThreadContext(const long tid) : _tid(tid), _cache(tid), _requests(tid) {}
 
-ThreadContext::~ThreadContext() {
-    if (thread_context == this) {
-        thread_context = nullptr;
-    }
-}
+Cache &ThreadContext::getCache() { return _cache; }
+
+ClientRequests &ThreadContext::getRequests() { return _requests; }
 
 long ThreadContext::currentTid() {
     return thread_context != nullptr ? thread_context->_tid : syscall_no_intercept(SYS_gettid);
@@ -43,7 +41,9 @@ void ThreadContext::initialize(const bool wait) {
 
     START_LOG(tid, "call(tid=%d, pid=%d, app_name=%s)", tid, pid, capio_app_name);
 
-    thread_context = new ThreadContext(tid);
+    thread_context  = new ThreadContext(tid);
+    cache           = &thread_context->getCache();
+    client_requests = &thread_context->getRequests();
 
     client_requests->handshake(pid, capio_app_name, wait);
     LOG("Starting child thread %d", tid);

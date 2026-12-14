@@ -27,18 +27,9 @@ ProcessState::ProcessState(const long tid)
     const std::unique_ptr<char[]> buf(new char[PATH_MAX]);
     syscall_no_intercept(SYS_getcwd, buf.get(), PATH_MAX);
     _currentDir = buf.get();
-
-    fd_table = &_fdTable;
 }
 
-ProcessState::~ProcessState() {
-    if (fd_table == &_fdTable) {
-        fd_table = nullptr;
-    }
-    if (process_state == this) {
-        process_state = nullptr;
-    }
-}
+FileDescriptorTable &ProcessState::getFdTable() { return _fdTable; }
 
 const char *ProcessState::appName() {
     static const char *capio_app_name = std::getenv("CAPIO_APP_NAME");

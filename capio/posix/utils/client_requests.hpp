@@ -72,19 +72,9 @@ class ClientRequests {
   public:
     /**
      * Open the queues of a thread.
-     * Points client_requests to the object.
-     *
      * @param tid the thread, which the queue of the answers is for
      */
     explicit ClientRequests(const long tid);
-
-    ClientRequests(const ClientRequests &)            = delete;
-    ClientRequests &operator=(const ClientRequests &) = delete;
-
-    /**
-     * Destroy the queues, and clear client_requests if it is on this object.
-     */
-    ~ClientRequests();
 
     /**
      * Ask whether there is a file at @p path.
