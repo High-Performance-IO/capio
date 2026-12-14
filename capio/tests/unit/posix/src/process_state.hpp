@@ -17,47 +17,47 @@
 
 #include "utils/process_state.hpp"
 
-class CapioProcessStateTest : public testing::Test {
+class ProcessStateTest : public testing::Test {
   protected:
-    static void SetUpTestSuite() { new CapioProcessState(); }
+    static void SetUpTestSuite() { new ProcessState(); }
 
     static void TearDownTestSuite() { delete process_state; }
 };
 
 // CAPIO registers a directory as mkdir names it, without "." or a trailing slash, as realpath
 // would: every other spelling of the same path must reach the same entry.
-TEST_F(CapioProcessStateTest, TestNormalPathDropsDotsAndTrailingSlashes) {
-    EXPECT_EQ(CapioProcessState::normalPath("/capio/d/."), "/capio/d");
-    EXPECT_EQ(CapioProcessState::normalPath("/capio/d/"), "/capio/d");
-    EXPECT_EQ(CapioProcessState::normalPath("/capio/d//"), "/capio/d");
-    EXPECT_EQ(CapioProcessState::normalPath("/capio/d/x/.."), "/capio/d");
-    EXPECT_EQ(CapioProcessState::normalPath("/capio/./d"), "/capio/d");
-    EXPECT_EQ(CapioProcessState::normalPath("/"), "/");
+TEST_F(ProcessStateTest, TestNormalPathDropsDotsAndTrailingSlashes) {
+    EXPECT_EQ(ProcessState::normalPath("/capio/d/."), "/capio/d");
+    EXPECT_EQ(ProcessState::normalPath("/capio/d/"), "/capio/d");
+    EXPECT_EQ(ProcessState::normalPath("/capio/d//"), "/capio/d");
+    EXPECT_EQ(ProcessState::normalPath("/capio/d/x/.."), "/capio/d");
+    EXPECT_EQ(ProcessState::normalPath("/capio/./d"), "/capio/d");
+    EXPECT_EQ(ProcessState::normalPath("/"), "/");
 }
 
 TEST(IsPrefixTest, APathIsInsideItselfAndItsParents) {
-    EXPECT_TRUE(CapioProcessState::isPrefix("/capio", "/capio"));
-    EXPECT_TRUE(CapioProcessState::isPrefix("/capio", "/capio/f"));
-    EXPECT_TRUE(CapioProcessState::isPrefix("/capio", "/capio/d/f"));
-    EXPECT_TRUE(CapioProcessState::isPrefix("/", "/capio"));
+    EXPECT_TRUE(ProcessState::isPrefix("/capio", "/capio"));
+    EXPECT_TRUE(ProcessState::isPrefix("/capio", "/capio/f"));
+    EXPECT_TRUE(ProcessState::isPrefix("/capio", "/capio/d/f"));
+    EXPECT_TRUE(ProcessState::isPrefix("/", "/capio"));
 }
 
 TEST(IsPrefixTest, ALongerNameIsNotInside) {
-    EXPECT_FALSE(CapioProcessState::isPrefix("/capio", "/capio2"));
-    EXPECT_FALSE(CapioProcessState::isPrefix("/capio", "/capi"));
-    EXPECT_FALSE(CapioProcessState::isPrefix("/capio/d", "/capio"));
-    EXPECT_FALSE(CapioProcessState::isPrefix("/capio", "/other/capio"));
+    EXPECT_FALSE(ProcessState::isPrefix("/capio", "/capio2"));
+    EXPECT_FALSE(ProcessState::isPrefix("/capio", "/capi"));
+    EXPECT_FALSE(ProcessState::isPrefix("/capio/d", "/capio"));
+    EXPECT_FALSE(ProcessState::isPrefix("/capio", "/other/capio"));
 }
 
 // Only a first component ".." leaves the directory: "..f" is a name like any other
 TEST(IsPrefixTest, NamesStartingWithTwoDotsAreInside) {
-    EXPECT_TRUE(CapioProcessState::isPrefix("/capio", "/capio/..f"));
-    EXPECT_TRUE(CapioProcessState::isPrefix("/capio", "/capio/..."));
-    EXPECT_TRUE(CapioProcessState::isPrefix("/capio", "/capio/d/..f"));
+    EXPECT_TRUE(ProcessState::isPrefix("/capio", "/capio/..f"));
+    EXPECT_TRUE(ProcessState::isPrefix("/capio", "/capio/..."));
+    EXPECT_TRUE(ProcessState::isPrefix("/capio", "/capio/d/..f"));
 }
 
-TEST_F(CapioProcessStateTest, TestAbsolutePathsInCapioDirWhenPathExists) {
-    const std::filesystem::path PATHNAME = CapioProcessState::capioDir() / "test";
+TEST_F(ProcessStateTest, TestAbsolutePathsInCapioDirWhenPathExists) {
+    const std::filesystem::path PATHNAME = ProcessState::capioDir() / "test";
     EXPECT_NE(mkdir(PATHNAME.c_str(), S_IRWXU), -1);
     EXPECT_EQ(access(PATHNAME.c_str(), F_OK), 0);
     EXPECT_EQ(process_state->posixRealpath(PATHNAME), PATHNAME);
@@ -65,12 +65,12 @@ TEST_F(CapioProcessStateTest, TestAbsolutePathsInCapioDirWhenPathExists) {
     EXPECT_NE(access(PATHNAME.c_str(), F_OK), 0);
 }
 
-TEST_F(CapioProcessStateTest, TestAbsolutePathsInCapioDirWhenPathDoesNotExist) {
-    const std::filesystem::path PATHNAME = CapioProcessState::capioDir() / "test";
+TEST_F(ProcessStateTest, TestAbsolutePathsInCapioDirWhenPathDoesNotExist) {
+    const std::filesystem::path PATHNAME = ProcessState::capioDir() / "test";
     EXPECT_EQ(process_state->posixRealpath(PATHNAME), PATHNAME);
 }
 
-TEST_F(CapioProcessStateTest, TestAbsolutePathsOutsideCapioDirWhenPathExists) {
+TEST_F(ProcessStateTest, TestAbsolutePathsOutsideCapioDirWhenPathExists) {
     const std::filesystem::path PATHNAME = "/tmp/test";
     EXPECT_NE(mkdir(PATHNAME.c_str(), S_IRWXU), -1);
     EXPECT_EQ(access(PATHNAME.c_str(), F_OK), 0);
@@ -79,13 +79,13 @@ TEST_F(CapioProcessStateTest, TestAbsolutePathsOutsideCapioDirWhenPathExists) {
     EXPECT_NE(access(PATHNAME.c_str(), F_OK), 0);
 }
 
-TEST_F(CapioProcessStateTest, TestAbsolutePathOutsideCapioDirWhenPathDoesNotExist) {
+TEST_F(ProcessStateTest, TestAbsolutePathOutsideCapioDirWhenPathDoesNotExist) {
     const std::filesystem::path PATHNAME = "/tmp/test";
     EXPECT_EQ(process_state->posixRealpath(PATHNAME), PATHNAME);
 }
 
-TEST_F(CapioProcessStateTest, TestRelativePathsInCapioDirWhenCwdIsCapioDir) {
-    const std::filesystem::path &capio_dir = CapioProcessState::capioDir();
+TEST_F(ProcessStateTest, TestRelativePathsInCapioDirWhenCwdIsCapioDir) {
+    const std::filesystem::path &capio_dir = ProcessState::capioDir();
     const std::filesystem::path PATHNAME   = capio_dir / "test";
     process_state->setCurrentDir(capio_dir);
     EXPECT_NE(mkdir(PATHNAME.c_str(), S_IRWXU), -1);
@@ -95,8 +95,8 @@ TEST_F(CapioProcessStateTest, TestRelativePathsInCapioDirWhenCwdIsCapioDir) {
     EXPECT_NE(access(PATHNAME.c_str(), F_OK), 0);
 }
 
-TEST_F(CapioProcessStateTest, TestRelativePathsInCapioDirWhenCwdIsParentOfCapioDir) {
-    const std::filesystem::path &capio_dir = CapioProcessState::capioDir();
+TEST_F(ProcessStateTest, TestRelativePathsInCapioDirWhenCwdIsParentOfCapioDir) {
+    const std::filesystem::path &capio_dir = ProcessState::capioDir();
     const std::filesystem::path PATHNAME   = capio_dir / "test";
     process_state->setCurrentDir(capio_dir.parent_path());
     EXPECT_NE(mkdir(PATHNAME.c_str(), S_IRWXU), -1);
@@ -106,11 +106,11 @@ TEST_F(CapioProcessStateTest, TestRelativePathsInCapioDirWhenCwdIsParentOfCapioD
     EXPECT_NE(access(PATHNAME.c_str(), F_OK), 0);
 }
 
-TEST_F(CapioProcessStateTest, TheObjectIsReachedThroughTheGlobalPointers) {
-    CapioProcessState *const shared  = process_state;
+TEST_F(ProcessStateTest, TheObjectIsReachedThroughTheGlobalPointers) {
+    ProcessState *const shared       = process_state;
     FileDescriptorTable *const table = fd_table;
     {
-        const CapioProcessState local;
+        const ProcessState local;
         EXPECT_EQ(process_state, &local);
         EXPECT_NE(fd_table, table);
     }
@@ -120,18 +120,18 @@ TEST_F(CapioProcessStateTest, TheObjectIsReachedThroughTheGlobalPointers) {
     fd_table      = table;
 }
 
-TEST_F(CapioProcessStateTest, APathIsNamedFromCapioDir) {
-    const std::filesystem::path &capio_dir = CapioProcessState::capioDir();
-    EXPECT_TRUE(CapioProcessState::isCapioDir(capio_dir));
-    EXPECT_FALSE(CapioProcessState::isCapioDir(capio_dir / "f"));
-    EXPECT_TRUE(CapioProcessState::isCapioPath(capio_dir / "f"));
-    EXPECT_FALSE(CapioProcessState::isCapioPath(capio_dir.parent_path()));
-    EXPECT_EQ(CapioProcessState::virtualPath(capio_dir), "/");
-    EXPECT_EQ(CapioProcessState::virtualPath(capio_dir / "d" / "f"), "/d/f");
+TEST_F(ProcessStateTest, APathIsNamedFromCapioDir) {
+    const std::filesystem::path &capio_dir = ProcessState::capioDir();
+    EXPECT_TRUE(ProcessState::isCapioDir(capio_dir));
+    EXPECT_FALSE(ProcessState::isCapioDir(capio_dir / "f"));
+    EXPECT_TRUE(ProcessState::isCapioPath(capio_dir / "f"));
+    EXPECT_FALSE(ProcessState::isCapioPath(capio_dir.parent_path()));
+    EXPECT_EQ(ProcessState::virtualPath(capio_dir), "/");
+    EXPECT_EQ(ProcessState::virtualPath(capio_dir / "d" / "f"), "/d/f");
 }
 
-TEST_F(CapioProcessStateTest, APathIsMadeAbsoluteFromTheCurrentDirectory) {
-    const std::filesystem::path &capio_dir = CapioProcessState::capioDir();
+TEST_F(ProcessStateTest, APathIsMadeAbsoluteFromTheCurrentDirectory) {
+    const std::filesystem::path &capio_dir = ProcessState::capioDir();
     process_state->setCurrentDir(capio_dir);
     EXPECT_EQ(process_state->currentDir(), capio_dir);
     EXPECT_EQ(process_state->absolute("d/."), capio_dir / "d");
@@ -139,7 +139,7 @@ TEST_F(CapioProcessStateTest, APathIsMadeAbsoluteFromTheCurrentDirectory) {
     EXPECT_EQ(process_state->dirPath(AT_FDCWD), capio_dir);
 }
 
-TEST_F(CapioProcessStateTest, ADescriptorHasThePathOfTheTableOrOfTheKernel) {
+TEST_F(ProcessStateTest, ADescriptorHasThePathOfTheTableOrOfTheKernel) {
     constexpr int capio_fd = 1010;
     fd_table->add(capio_fd, "/capio/d", 0, 0, O_RDONLY, false);
     EXPECT_EQ(process_state->dirPath(capio_fd), "/capio/d");
@@ -148,14 +148,14 @@ TEST_F(CapioProcessStateTest, ADescriptorHasThePathOfTheTableOrOfTheKernel) {
     const int root = open("/", O_RDONLY | O_DIRECTORY);
     ASSERT_NE(root, -1);
     EXPECT_EQ(process_state->dirPath(root), "/");
-    EXPECT_TRUE(CapioProcessState::isDirectory(root));
+    EXPECT_TRUE(ProcessState::isDirectory(root));
     close(root);
 
     EXPECT_TRUE(process_state->dirPath(-1).empty());
-    EXPECT_FALSE(CapioProcessState::isDirectory(-1)); // not an open descriptor
+    EXPECT_FALSE(ProcessState::isDirectory(-1)); // not an open descriptor
 }
 
-TEST_F(CapioProcessStateTest, TheUmaskIsAppliedToTheModeOfANewFile) {
+TEST_F(ProcessStateTest, TheUmaskIsAppliedToTheModeOfANewFile) {
     const mode_t previous = syscall(SYS_umask, 0);
     syscall(SYS_umask, previous);
     EXPECT_EQ(process_state->creationMode(0100666), 0666 & ~previous);
@@ -164,7 +164,7 @@ TEST_F(CapioProcessStateTest, TheUmaskIsAppliedToTheModeOfANewFile) {
     process_state->setUmask(previous);
 }
 
-TEST_F(CapioProcessStateTest, FlushingADescriptorKeepsItOpen) {
+TEST_F(ProcessStateTest, FlushingADescriptorKeepsItOpen) {
     const std::filesystem::path file =
         std::filesystem::temp_directory_path() / ("capio_state_" + std::to_string(getpid()));
     const int fd = open(file.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0600);

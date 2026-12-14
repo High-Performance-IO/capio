@@ -28,7 +28,7 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
                 return CAPIO_TO_KERNEL;
             }
         } else {
-            if (!CapioProcessState::isDirectory(dirfd)) {
+            if (!ProcessState::isDirectory(dirfd)) {
                 LOG("dirfd does not point to a directory");
                 return CAPIO_TO_KERNEL;
             }
@@ -40,9 +40,9 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             path = dir_path / path;
         }
     }
-    path = CapioProcessState::normalPath(path);
+    path = ProcessState::normalPath(path);
 
-    if (CapioProcessState::isCapioPath(path)) {
+    if (ProcessState::isCapioPath(path)) {
         MEMORY_MODE({
             // Close-on-exec in the kernel too, which then closes it at an exec
             int fd = static_cast<int>(syscall_no_intercept(SYS_openat, AT_FDCWD, "/dev/null",

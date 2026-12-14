@@ -41,7 +41,7 @@ class CapioProcessTest : public testing::Test, protected CapioProcess {
     int open_fd       = -1;
     long requests_tid = 0;
 
-    static void SetUpTestSuite() { new CapioProcessState(); }
+    static void SetUpTestSuite() { new ProcessState(); }
     static void TearDownTestSuite() { delete process_state; }
 
     void SetUp() override {

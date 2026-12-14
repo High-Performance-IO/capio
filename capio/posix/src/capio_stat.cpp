@@ -71,7 +71,7 @@ CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat
     }
 
     const std::filesystem::path absolute_path(pathname);
-    if (CapioProcessState::isCapioPath(absolute_path)) {
+    if (ProcessState::isCapioPath(absolute_path)) {
         MEMORY_MODE({
             cache->flushWrites();
             const auto file = client_requests->stat(absolute_path);
@@ -135,7 +135,7 @@ CPResult_t CapioStat::statAt(int dirfd, const std::string_view &pathname, struct
             // pathname is interpreted relative to currdir
             return statPath(path.native(), statbuf, tid);
         } else {
-            if (!CapioProcessState::isDirectory(dirfd)) {
+            if (!ProcessState::isDirectory(dirfd)) {
                 return CAPIO_TO_KERNEL; // ENOTDIR or EBADF, as the kernel tells
             }
             const std::filesystem::path dir_path = process_state->dirPath(dirfd);
@@ -184,7 +184,7 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
                     return -ENOENT;
                 }
             } else {
-                if (!CapioProcessState::isDirectory(dirfd)) {
+                if (!ProcessState::isDirectory(dirfd)) {
                     LOG("dirfd is not a directory");
                     return CAPIO_TO_KERNEL; // ENOTDIR or EBADF, as the kernel tells
                 }
@@ -196,7 +196,7 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
                 path = (dir_path / path).lexically_normal();
             }
         }
-        if (!CapioProcessState::isCapioPath(path)) {
+        if (!ProcessState::isCapioPath(path)) {
             LOG("not a CAPIO path");
             return CAPIO_TO_KERNEL;
         }
@@ -265,7 +265,7 @@ CPResult_t CapioStat::faccessat(int dirfd, const std::string_view &pathname, mod
                 return -ENOENT;
             }
         } else {
-            if (!CapioProcessState::isDirectory(dirfd)) {
+            if (!ProcessState::isDirectory(dirfd)) {
                 LOG("dirfd does not point to a directory");
                 return CAPIO_TO_KERNEL;
             }
@@ -277,7 +277,7 @@ CPResult_t CapioStat::faccessat(int dirfd, const std::string_view &pathname, mod
         }
     }
 
-    if (!CapioProcessState::isCapioPath(path)) {
+    if (!ProcessState::isCapioPath(path)) {
         return CAPIO_TO_KERNEL;
     }
     MEMORY_MODE({
@@ -347,8 +347,7 @@ CPResult_t CapioStat::fstatfs(int fd, [[maybe_unused]] struct statfs *buf, long 
     if (!fd_table->contains(fd)) {
         return CAPIO_TO_KERNEL;
     }
-    MEMORY_MODE(
-        { return syscall_no_intercept(SYS_statfs, CapioProcessState::capioDir().c_str(), buf); })
+    MEMORY_MODE({ return syscall_no_intercept(SYS_statfs, ProcessState::capioDir().c_str(), buf); })
     FS_MODE({
         // The kernel runs it, once the file is there
         cache->requestConsent(fd_table->path(fd), tid, __FUNCTION__);

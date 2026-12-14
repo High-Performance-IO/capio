@@ -18,7 +18,7 @@
  *
  * The members that only need CAPIO_DIR are static, and can be called with no object.
  */
-class CapioProcessState {
+class ProcessState {
     /// The umask of the process, which the memory variant applies to the files it creates. It is
     /// kept here because it can only be read by changing it, which other threads would see: it is
     /// read once, before there are threads, and then followed through the calls to umask(2)
@@ -35,15 +35,15 @@ class CapioProcessState {
      * @param tid the thread that started the program: its table is the one it had before an exec,
      * if the program started with one. -1 for an empty table.
      */
-    explicit CapioProcessState(const long tid = -1);
+    explicit ProcessState(const long tid = -1);
 
-    CapioProcessState(const CapioProcessState &)            = delete;
-    CapioProcessState &operator=(const CapioProcessState &) = delete;
+    ProcessState(const ProcessState &)            = delete;
+    ProcessState &operator=(const ProcessState &) = delete;
 
     /**
      * Destroy the table, and clear the pointers that are on it and on this object.
      */
-    ~CapioProcessState();
+    ~ProcessState();
 
     /**
      * The CAPIO_DIR of this process, read once: the mount point of the virtual file system that the
@@ -190,6 +190,6 @@ class CapioProcessState {
 };
 
 /// @brief The state of the process, nullptr until it is made
-inline CapioProcessState *process_state = nullptr;
+inline ProcessState *process_state = nullptr;
 
 #endif // CAPIO_POSIX_UTILS_PROCESS_STATE_HPP

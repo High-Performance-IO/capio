@@ -20,7 +20,7 @@
 
 class ReadCacheCloseTest : public testing::Test {
   protected:
-    static void SetUpTestSuite() { new CapioProcessState(); }
+    static void SetUpTestSuite() { new ProcessState(); }
 
     static void TearDownTestSuite() {
         delete thread_context;

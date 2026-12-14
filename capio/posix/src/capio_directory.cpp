@@ -33,7 +33,7 @@ CPResult_t CapioDirectory::mkdirAt(int dirfd, const std::string_view &pathname, 
                 return CAPIO_TO_KERNEL;
             }
         } else {
-            if (!CapioProcessState::isDirectory(dirfd)) {
+            if (!ProcessState::isDirectory(dirfd)) {
                 return CAPIO_TO_KERNEL;
             }
             const std::filesystem::path dir_path = process_state->dirPath(dirfd);
@@ -44,7 +44,7 @@ CPResult_t CapioDirectory::mkdirAt(int dirfd, const std::string_view &pathname, 
         }
     }
 
-    if (CapioProcessState::isCapioPath(path)) {
+    if (ProcessState::isCapioPath(path)) {
         MEMORY_MODE({
             if (fd_table->containsPath(path)) {
                 return -EEXIST;
@@ -92,7 +92,7 @@ CPResult_t CapioDirectory::rmdir(const std::string_view &pathname, long tid) {
         }
     }
 
-    if (CapioProcessState::isCapioPath(path)) {
+    if (ProcessState::isCapioPath(path)) {
         FS_MODE({
             const long res =
                 syscall_no_intercept(SYS_unlinkat, AT_FDCWD, path.c_str(), AT_REMOVEDIR);
@@ -125,10 +125,10 @@ CPResult_t CapioDirectory::rmdir(const std::string_view &pathname, long tid) {
 CPResult_t CapioDirectory::unlinkAbs(const std::filesystem::path &abs_path, long tid, bool is_dir) {
     START_LOG(tid, "call(abs_path=%s, is_dir=%s)", abs_path.c_str(), is_dir ? "true" : "false");
 
-    if (!CapioProcessState::isCapioPath(abs_path)) {
+    if (!ProcessState::isCapioPath(abs_path)) {
         return CAPIO_TO_KERNEL;
     }
-    if (CapioProcessState::isCapioDir(abs_path)) {
+    if (ProcessState::isCapioDir(abs_path)) {
         ERR_EXIT("ERROR: unlink to the capio_dir %s", abs_path.c_str());
     }
 
@@ -181,7 +181,7 @@ CPResult_t CapioDirectory::unlinkAt(int dirfd, const std::string_view &pathname,
             }
             res = unlinkAbs(path, tid, is_dir);
         } else {
-            if (!CapioProcessState::isDirectory(dirfd)) {
+            if (!ProcessState::isDirectory(dirfd)) {
                 return CAPIO_TO_KERNEL;
             }
             const std::filesystem::path dir_path = process_state->dirPath(dirfd);
@@ -220,8 +220,8 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
     const auto new_path_abs =
         new_path.is_absolute() ? new_path : process_state->absolute(new_dir_fd_path / new_path);
 
-    const bool old_is_capio = CapioProcessState::isCapioPath(old_path_abs);
-    const bool new_is_capio = CapioProcessState::isCapioPath(new_path_abs);
+    const bool old_is_capio = ProcessState::isCapioPath(old_path_abs);
+    const bool new_is_capio = ProcessState::isCapioPath(new_path_abs);
     if (!old_is_capio && !new_is_capio) {
         return CAPIO_TO_KERNEL;
     }
@@ -261,7 +261,7 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
         if (old_path_abs == new_path_abs) { // a rename of a file to itself does nothing
             return 0;
         }
-        if (CapioProcessState::isPrefix(old_path_abs, new_path_abs)) {
+        if (ProcessState::isPrefix(old_path_abs, new_path_abs)) {
             // Into a directory's own subtree, or under a file, which is not a directory
             const bool old_is_dir =
                 !old_is_capio || S_ISDIR(client_requests->stat(old_path_abs).st_mode);
@@ -380,7 +380,7 @@ CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
         }
     }
 
-    if (CapioProcessState::isCapioPath(path)) {
+    if (ProcessState::isCapioPath(path)) {
         MEMORY_MODE({
             const off64_t res = client_requests->access(path);
             if (res == CAPIO_REPLY_EXCLUDED) {
@@ -450,7 +450,7 @@ CPResult_t CapioDirectory::getcwd(char *buf, const size_t size) {
      * not a CAPIO path helps to solve timing issues with network
      * file systems such as NFS.
      */
-    if (!CapioProcessState::isCapioPath(cwd)) {
+    if (!ProcessState::isCapioPath(cwd)) {
         return CAPIO_TO_KERNEL;
     }
 

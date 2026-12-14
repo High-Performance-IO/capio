@@ -19,7 +19,7 @@
 #include "utils/client_requests.hpp"
 #include "utils/thread_context.hpp"
 
-CapioProcessState::CapioProcessState(const long tid)
+ProcessState::ProcessState(const long tid)
     : _fdTable(tid < 0 ? FileDescriptorTable() : FileDescriptorTable(tid)) {
     const auto mask = static_cast<mode_t>(syscall_no_intercept(SYS_umask, 0));
     syscall_no_intercept(SYS_umask, mask);
@@ -33,7 +33,7 @@ CapioProcessState::CapioProcessState(const long tid)
     fd_table      = &_fdTable;
 }
 
-CapioProcessState::~CapioProcessState() {
+ProcessState::~ProcessState() {
     if (fd_table == &_fdTable) {
         fd_table = nullptr;
     }
@@ -42,7 +42,7 @@ CapioProcessState::~CapioProcessState() {
     }
 }
 
-const std::filesystem::path &CapioProcessState::capioDir() {
+const std::filesystem::path &ProcessState::capioDir() {
     // Never destroyed: the hook still needs it for the system calls made while the process exits,
     // after the static objects are gone
     static const std::filesystem::path &capio_dir = *new std::filesystem::path([] {
@@ -73,7 +73,7 @@ const std::filesystem::path &CapioProcessState::capioDir() {
     return capio_dir;
 }
 
-const char *CapioProcessState::appName() {
+const char *ProcessState::appName() {
     static const char *capio_app_name = std::getenv("CAPIO_APP_NAME");
 
     if (capio_app_name == nullptr) {
@@ -82,14 +82,14 @@ const char *CapioProcessState::appName() {
     return capio_app_name;
 }
 
-bool CapioProcessState::isPrefix(const std::filesystem::path &path_1,
-                                 const std::filesystem::path &path_2) {
+bool ProcessState::isPrefix(const std::filesystem::path &path_1,
+                            const std::filesystem::path &path_2) {
     const auto relpath = path_2.lexically_relative(path_1);
     // A first component "..": outside. A name that only starts with "..", as "..f", is inside
     return !relpath.empty() && *relpath.begin() != "..";
 }
 
-bool CapioProcessState::isCapioDir(const std::filesystem::path &path) {
+bool ProcessState::isCapioDir(const std::filesystem::path &path) {
     START_LOG(ThreadContext::currentTid(), "call(path_to_check=%s)", path.c_str());
 
     const auto res = capioDir().compare(path) == 0;
@@ -97,7 +97,7 @@ bool CapioProcessState::isCapioDir(const std::filesystem::path &path) {
     return res;
 }
 
-bool CapioProcessState::isCapioPath(const std::filesystem::path &path) {
+bool ProcessState::isCapioPath(const std::filesystem::path &path) {
     START_LOG(ThreadContext::currentTid(), "call(path_to_check=%s)", path.c_str());
 
     // check if path begins with CAPIO_DIR
@@ -106,12 +106,12 @@ bool CapioProcessState::isCapioPath(const std::filesystem::path &path) {
     return res;
 }
 
-std::string CapioProcessState::virtualPath(const std::filesystem::path &path) {
+std::string ProcessState::virtualPath(const std::filesystem::path &path) {
     const auto relative = path.lexically_relative(capioDir());
     return relative == "." ? "/" : "/" + relative.native();
 }
 
-std::filesystem::path CapioProcessState::normalPath(const std::filesystem::path &path) {
+std::filesystem::path ProcessState::normalPath(const std::filesystem::path &path) {
     auto normal = path.lexically_normal().native();
     while (normal.size() > 1 && normal.back() == '/') {
         normal.pop_back();
@@ -119,7 +119,7 @@ std::filesystem::path CapioProcessState::normalPath(const std::filesystem::path 
     return {normal};
 }
 
-bool CapioProcessState::isDirectory(const int dirfd) {
+bool ProcessState::isDirectory(const int dirfd) {
     START_LOG(ThreadContext::currentTid(), "call(dirfd=%d)", dirfd);
 
     struct stat path_stat{};
@@ -132,19 +132,18 @@ bool CapioProcessState::isDirectory(const int dirfd) {
     return S_ISDIR(path_stat.st_mode);
 }
 
-void CapioProcessState::announceInheritedDescriptorsFs() {
+void ProcessState::announceInheritedDescriptorsFs() {
     START_LOG(ThreadContext::currentTid(), "call()");
     for (const int fd : fd_table->fds()) {
         client_requests->createFs(fd_table->path(fd), fd, CAPIO_FS_NOT_PRODUCED);
     }
 }
 
-const std::filesystem::path &CapioProcessState::currentDir() const { return _currentDir; }
+const std::filesystem::path &ProcessState::currentDir() const { return _currentDir; }
 
-void CapioProcessState::setCurrentDir(const std::filesystem::path &cwd) { _currentDir = cwd; }
+void ProcessState::setCurrentDir(const std::filesystem::path &cwd) { _currentDir = cwd; }
 
-std::filesystem::path
-CapioProcessState::posixRealpath(const std::filesystem::path &pathname) const {
+std::filesystem::path ProcessState::posixRealpath(const std::filesystem::path &pathname) const {
     START_LOG(ThreadContext::currentTid(), "call(path=%s)", pathname.c_str());
     // Relative paths start from CAPIO's working directory, which differs from the kernel's after
     // a chdir into a CAPIO directory. CAPIO paths have no symlinks, so they are resolved
@@ -169,11 +168,11 @@ CapioProcessState::posixRealpath(const std::filesystem::path &pathname) const {
     return {real_path.get()};
 }
 
-std::filesystem::path CapioProcessState::absolute(const std::filesystem::path &path) const {
+std::filesystem::path ProcessState::absolute(const std::filesystem::path &path) const {
     return path.is_absolute() ? normalPath(path) : posixRealpath(path);
 }
 
-std::filesystem::path CapioProcessState::dirPath(const int dirfd) const {
+std::filesystem::path ProcessState::dirPath(const int dirfd) const {
     START_LOG(ThreadContext::currentTid(), "call(dirfd=%d)", dirfd);
 
     if (dirfd == AT_FDCWD) {
@@ -197,7 +196,7 @@ std::filesystem::path CapioProcessState::dirPath(const int dirfd) const {
     return {dir_pathname};
 }
 
-long CapioProcessState::flushFd(const int fd) const {
+long ProcessState::flushFd(const int fd) const {
     if ((_fdTable.flags(fd) & O_ACCMODE) == O_RDONLY) {
         return 0;
     }
@@ -206,6 +205,6 @@ long CapioProcessState::flushFd(const int fd) const {
     return res < 0 && res != -EINTR ? -res : 0; // EINTR: the copy is closed anyway
 }
 
-mode_t CapioProcessState::creationMode(const mode_t mode) const { return mode & 07777 & ~_umask; }
+mode_t ProcessState::creationMode(const mode_t mode) const { return mode & 07777 & ~_umask; }
 
-void CapioProcessState::setUmask(const mode_t mask) { _umask = mask & 0777; }
+void ProcessState::setUmask(const mode_t mask) { _umask = mask & 0777; }

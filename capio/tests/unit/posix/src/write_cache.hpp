@@ -32,7 +32,7 @@ class WriteCacheTest : public testing::Test {
     // with the data not read yet.
     std::unique_ptr<SPSCQueue> server;
 
-    static void SetUpTestSuite() { new CapioProcessState(); }
+    static void SetUpTestSuite() { new ProcessState(); }
     static void TearDownTestSuite() { delete process_state; }
 
     void SetUp() override {

@@ -37,7 +37,7 @@ CPResult_t CapioMetadata::changeMetadata(int dirfd, const char *pathname, int fl
     if (path.is_relative()) {
         if (dirfd == AT_FDCWD) {
             path = process_state->posixRealpath(path);
-        } else if (CapioProcessState::isDirectory(dirfd)) {
+        } else if (ProcessState::isDirectory(dirfd)) {
             const std::filesystem::path dir_path = process_state->dirPath(dirfd);
             if (dir_path.empty()) {
                 return CAPIO_TO_KERNEL;
@@ -47,7 +47,7 @@ CPResult_t CapioMetadata::changeMetadata(int dirfd, const char *pathname, int fl
             return CAPIO_TO_KERNEL;
         }
     }
-    if (path.empty() || !CapioProcessState::isCapioPath(path)) {
+    if (path.empty() || !ProcessState::isCapioPath(path)) {
         return CAPIO_TO_KERNEL;
     }
     FS_MODE({
@@ -134,7 +134,7 @@ CPResult_t CapioMetadata::getxattr([[maybe_unused]] const char *path, const long
     START_LOG(tid, "call(path=%s)", path);
 
     MEMORY_MODE({
-        if (CapioProcessState::isCapioPath(process_state->posixRealpath(path))) {
+        if (ProcessState::isCapioPath(process_state->posixRealpath(path))) {
             return -ENOTSUP;
         }
     })
