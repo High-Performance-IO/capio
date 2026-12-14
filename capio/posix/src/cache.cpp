@@ -11,8 +11,8 @@
 #include "common/dirent.hpp"
 #include "common/env.hpp"
 #include "common/syscall.hpp"
-#include "utils/capio_process_state.hpp"
 #include "utils/client_requests.hpp"
+#include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
 void WriteCache::_write(off64_t count, const void *buffer) {

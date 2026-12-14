@@ -1,5 +1,5 @@
-#ifndef CAPIO_TEST_UNIT_POSIX_CAPIO_PROCESS_STATE_HPP
-#define CAPIO_TEST_UNIT_POSIX_CAPIO_PROCESS_STATE_HPP
+#ifndef CAPIO_TEST_UNIT_POSIX_PROCESS_STATE_HPP
+#define CAPIO_TEST_UNIT_POSIX_PROCESS_STATE_HPP
 
 #include <gtest/gtest.h>
 
@@ -15,7 +15,7 @@
 
 #include "calf/SyscallLogger.h"
 
-#include "utils/capio_process_state.hpp"
+#include "utils/process_state.hpp"
 
 class CapioProcessStateTest : public testing::Test {
   protected:
@@ -179,4 +179,4 @@ TEST_F(CapioProcessStateTest, FlushingADescriptorKeepsItOpen) {
     std::filesystem::remove(file);
 }
 
-#endif // CAPIO_TEST_UNIT_POSIX_CAPIO_PROCESS_STATE_HPP
+#endif // CAPIO_TEST_UNIT_POSIX_PROCESS_STATE_HPP

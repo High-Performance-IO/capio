@@ -1,5 +1,5 @@
-#ifndef CAPIO_POSIX_UTILS_CAPIO_PROCESS_STATE_HPP
-#define CAPIO_POSIX_UTILS_CAPIO_PROCESS_STATE_HPP
+#ifndef CAPIO_POSIX_UTILS_PROCESS_STATE_HPP
+#define CAPIO_POSIX_UTILS_PROCESS_STATE_HPP
 
 #include <atomic>
 #include <filesystem>
@@ -192,4 +192,4 @@ class CapioProcessState {
 /// @brief The state of the process, nullptr until it is made
 inline CapioProcessState *process_state = nullptr;
 
-#endif // CAPIO_POSIX_UTILS_CAPIO_PROCESS_STATE_HPP
+#endif // CAPIO_POSIX_UTILS_PROCESS_STATE_HPP

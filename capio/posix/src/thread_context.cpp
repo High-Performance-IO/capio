@@ -5,7 +5,7 @@
 
 #include "calf/SyscallLogger.h"
 #include "common/syscall.hpp"
-#include "utils/capio_process_state.hpp"
+#include "utils/process_state.hpp"
 
 ThreadContext::ThreadContext(const long tid) : _tid(tid), _cache(tid), _requests(tid) {
     cache           = &_cache;

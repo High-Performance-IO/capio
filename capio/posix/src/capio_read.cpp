@@ -11,8 +11,8 @@
 #include "common/constants.hpp"
 
 #include "utils/cache.hpp"
-#include "utils/capio_process_state.hpp"
 #include "utils/common.hpp"
+#include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
 // clang-format off: each variant keeps one of the two lines

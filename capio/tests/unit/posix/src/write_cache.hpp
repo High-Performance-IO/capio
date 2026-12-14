@@ -14,7 +14,7 @@
 #include "common/env.hpp"
 #include "test_cache.hpp"
 #include "test_client_requests.hpp"
-#include "utils/capio_process_state.hpp"
+#include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
 /*
