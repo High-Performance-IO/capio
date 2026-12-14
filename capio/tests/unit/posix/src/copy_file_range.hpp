@@ -159,9 +159,9 @@ class CopyFileRangeHandlerTest : public testing::Test, protected CapioCopy {
 
 TEST_F(CopyFileRangeHandlerTest, maxRwCountIsIntMaxRoundedDownToAPage) {
     const auto page = static_cast<off64_t>(sysconf(_SC_PAGESIZE));
-    EXPECT_EQ(capio_max_rw_count() % page, 0);
-    EXPECT_LE(capio_max_rw_count(), INT_MAX);
-    EXPECT_GT(capio_max_rw_count(), INT_MAX - page);
+    EXPECT_EQ(maxRwCount() % page, 0);
+    EXPECT_LE(maxRwCount(), INT_MAX);
+    EXPECT_GT(maxRwCount(), INT_MAX - page);
 }
 
 TEST_F(CopyFileRangeHandlerTest, accessModesOfAnEnd) {

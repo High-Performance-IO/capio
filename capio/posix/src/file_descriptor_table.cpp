@@ -1,6 +1,5 @@
 #include "utils/file_descriptor_table.hpp"
 
-#include <climits>
 #include <cstring>
 #include <new>
 
@@ -16,46 +15,24 @@
 #include "common/constants.hpp"
 #include "common/path.hpp"
 
-namespace {
+std::string FileDescriptorTable::snapshotPath(const long tid) {
+    return SHM_SNAPSHOT_PREFIX + std::to_string(tid);
+}
 
-/*
- * The snapshot: a file in /dev/shm, named after the process that execs, holding the number of
- * descriptors, then one entry for each. Its system calls go to the kernel through
- * syscall_no_intercept, as CAPIO would handle them otherwise, and its handlers use the table.
- */
-std::string snapshotPath(const long tid) { return SHM_SNAPSHOT_PREFIX + std::to_string(tid); }
-
-struct SnapshotEntry {
-    int fd;
-    int copy_of; ///< the first entry that shares its offset (dup): its own index if none
-    off64_t offset;
-    off64_t size;
-    int flags;
-    bool cloexec;
-    char path[PATH_MAX];
-};
-
-struct SnapshotHeader {
-    size_t count;
-};
-
-size_t snapshotLength(const size_t count) {
+size_t FileDescriptorTable::snapshotLength(const size_t count) {
     return sizeof(SnapshotHeader) + count * sizeof(SnapshotEntry);
 }
 
-/// @brief mmap of @p length bytes of @p fd, nullptr if it fails
-void *mapSnapshot(const long fd, const size_t length, const int protection) {
+void *FileDescriptorTable::mapSnapshot(const long fd, const size_t length, const int protection) {
     const long address =
         syscall_no_intercept(SYS_mmap, nullptr, length, protection, MAP_SHARED, fd, 0);
     // An address of user space is never negative: a negative result is -errno
     return address < 0 ? nullptr : reinterpret_cast<void *>(address);
 }
 
-void removeSnapshot(const std::string &path) {
+void FileDescriptorTable::removeSnapshot(const std::string &path) {
     syscall_no_intercept(SYS_unlinkat, AT_FDCWD, path.c_str(), 0);
 }
-
-} // namespace
 
 FileDescriptorTable::FileDescriptorTable(const long tid) {
     const auto path = snapshotPath(tid);
