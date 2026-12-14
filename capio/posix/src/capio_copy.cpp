@@ -18,8 +18,8 @@
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
-CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset, const long tid) {
-    START_LOG(tid, "call(fd=%d, offset=0x%08x)", fd, offset);
+CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, offset=0x%08x)", fd, offset);
 
     CPCopyFileRangeEnd_t end;
     end.fd       = fd;
@@ -68,9 +68,8 @@ void CapioCopy::seekEnd(const CPCopyFileRangeEnd_t &end) {
     }
 }
 
-off64_t CapioCopy::readEnd(CPCopyFileRangeEnd_t &end, char *buffer, const off64_t count,
-                           const long tid) {
-    START_LOG(tid, "call(fd=%d, count=%ld)", end.fd, count);
+off64_t CapioCopy::readEnd(CPCopyFileRangeEnd_t &end, char *buffer, const off64_t count) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, count=%ld)", end.fd, count);
 
     if (end.is_capio) {
         seekEnd(end);
@@ -89,9 +88,8 @@ off64_t CapioCopy::readEnd(CPCopyFileRangeEnd_t &end, char *buffer, const off64_
     return syscall_no_intercept(SYS_read, end.fd, buffer, count);
 }
 
-off64_t CapioCopy::writeEnd(CPCopyFileRangeEnd_t &end, const char *buffer, const off64_t count,
-                            const long tid) {
-    START_LOG(tid, "call(fd=%d, count=%ld)", end.fd, count);
+off64_t CapioCopy::writeEnd(CPCopyFileRangeEnd_t &end, const char *buffer, const off64_t count) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, count=%ld)", end.fd, count);
 
     if (end.is_capio) {
         seekEnd(end);
@@ -111,12 +109,12 @@ off64_t CapioCopy::writeEnd(CPCopyFileRangeEnd_t &end, const char *buffer, const
 }
 
 off64_t CapioCopy::writeAll(CPCopyFileRangeEnd_t &end, const char *buffer, const off64_t count,
-                            off64_t &error, const long tid) {
-    START_LOG(tid, "call(fd=%d, count=%ld)", end.fd, count);
+                            off64_t &error) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, count=%ld)", end.fd, count);
 
     off64_t bytes_written = 0;
     while (bytes_written < count) {
-        const off64_t res = writeEnd(end, buffer + bytes_written, count - bytes_written, tid);
+        const off64_t res = writeEnd(end, buffer + bytes_written, count - bytes_written);
         if (res <= 0) {
             LOG("write returned %ld after %ld bytes", res, bytes_written);
             // a write of 0 bytes makes no progress: it is reported as an I/O error
@@ -136,7 +134,7 @@ void CapioCopy::unread(CPCopyFileRangeEnd_t &end, const off64_t count) {
     }
 }
 
-void CapioCopy::finishEnd(CPCopyFileRangeEnd_t &end, const off64_t copied, const long tid) {
+void CapioCopy::finishEnd(CPCopyFileRangeEnd_t &end, const off64_t copied) {
     if (end.offset != nullptr) {
         *end.offset += copied;
         if (end.is_capio) {
@@ -149,8 +147,9 @@ void CapioCopy::finishEnd(CPCopyFileRangeEnd_t &end, const off64_t copied, const
 }
 
 off64_t CapioCopy::onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
-                            const off64_t count, const long tid) {
-    START_LOG(tid, "call(fd_in=%d, fd_out=%d, count=%ld)", in.fd, out.fd, count);
+                            const off64_t count) {
+    START_LOG(ThreadContext::currentTid(), "call(fd_in=%d, fd_out=%d, count=%ld)", in.fd, out.fd,
+              count);
 
     // the server copies the data it holds: the data this thread wrote must reach it first, and the
     // read cache must not keep data of the output that the copy changes
@@ -173,8 +172,9 @@ off64_t CapioCopy::onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
 }
 
 off64_t CapioCopy::throughBuffer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
-                                 const off64_t count, off64_t &error, const long tid) {
-    START_LOG(tid, "call(fd_in=%d, fd_out=%d, count=%ld)", in.fd, out.fd, count);
+                                 const off64_t count, off64_t &error) {
+    START_LOG(ThreadContext::currentTid(), "call(fd_in=%d, fd_out=%d, count=%ld)", in.fd, out.fd,
+              count);
 
     // TODO: read and write CAPIO data in place in the shared memory caches, to avoid the copy into
     //  and out of this buffer
@@ -192,7 +192,7 @@ off64_t CapioCopy::throughBuffer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t 
     auto *buffer   = reinterpret_cast<char *>(mapping);
     off64_t copied = 0;
     while (copied < count) {
-        const off64_t bytes_read = readEnd(in, buffer, std::min(count - copied, chunk_size), tid);
+        const off64_t bytes_read = readEnd(in, buffer, std::min(count - copied, chunk_size));
         if (bytes_read == 0) {
             LOG("end of fd_in reached");
             break;
@@ -203,7 +203,7 @@ off64_t CapioCopy::throughBuffer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t 
             break;
         }
 
-        const off64_t bytes_written = writeAll(out, buffer, bytes_read, error, tid);
+        const off64_t bytes_written = writeAll(out, buffer, bytes_read, error);
         copied += bytes_written;
         if (bytes_written < bytes_read) {
             // the bytes read but not written are not copied: the input goes back to the first one
@@ -215,14 +215,13 @@ off64_t CapioCopy::throughBuffer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t 
     return copied;
 }
 
-CPResult_t CapioCopy::inKernelCopy(int fd_in, const loff_t *off_in, size_t count, int fd_out,
-                                   long tid) {
-    START_LOG(tid, "call(fd_in=%d, fd_out=%d)", fd_in, fd_out);
+CPResult_t CapioCopy::inKernelCopy(int fd_in, const loff_t *off_in, size_t count, int fd_out) {
+    START_LOG(ThreadContext::currentTid(), "call(fd_in=%d, fd_out=%d)", fd_in, fd_out);
 
     FS_MODE({
         // It may copy less, but 0 only at the commit
         if (count != 0) {
-            CapioRead::waitForDataFs(fd_in, off_in != nullptr ? *off_in : -1, 1, tid);
+            CapioRead::waitForDataFs(fd_in, off_in != nullptr ? *off_in : -1, 1);
         }
         return CAPIO_TO_KERNEL;
     })
@@ -236,14 +235,15 @@ CPResult_t CapioCopy::inKernelCopy(int fd_in, const loff_t *off_in, size_t count
 }
 
 CPResult_t CapioCopy::copyFileRange(int fd_in, loff_t *off_in, int fd_out, loff_t *off_out,
-                                    size_t len, unsigned int flags, long tid) {
-    START_LOG(tid, "call(fd_in=%d, off_in=0x%08x, fd_out=%d, off_out=0x%08x, len=%ld, flags=%u)",
-              fd_in, off_in, fd_out, off_out, len, flags);
+                                    size_t len, unsigned int flags) {
+    START_LOG(ThreadContext::currentTid(),
+              "call(fd_in=%d, off_in=0x%08x, fd_out=%d, off_out=0x%08x, len=%ld, flags=%u)", fd_in,
+              off_in, fd_out, off_out, len, flags);
 
     FS_MODE({
         // The kernel copies, once there is data. It may copy less, but 0 only at the commit.
         if (len != 0) {
-            CapioRead::waitForDataFs(fd_in, off_in != nullptr ? *off_in : -1, 1, tid);
+            CapioRead::waitForDataFs(fd_in, off_in != nullptr ? *off_in : -1, 1);
         }
         return CAPIO_TO_KERNEL;
     })
@@ -258,12 +258,12 @@ CPResult_t CapioCopy::copyFileRange(int fd_in, loff_t *off_in, int fd_out, loff_
         return -EINVAL;
     }
 
-    CPCopyFileRangeEnd_t in = gatherEnd(fd_in, off_in, tid);
+    CPCopyFileRangeEnd_t in = gatherEnd(fd_in, off_in);
     if (!in.is_open) {
         return -EBADF;
     }
 
-    CPCopyFileRangeEnd_t out = gatherEnd(fd_out, off_out, tid);
+    CPCopyFileRangeEnd_t out = gatherEnd(fd_out, off_out);
     if (!out.is_open) {
         return -EBADF;
     }
@@ -332,18 +332,18 @@ CPResult_t CapioCopy::copyFileRange(int fd_in, loff_t *off_in, int fd_out, loff_
     const auto count = static_cast<off64_t>(std::min<size_t>(len, capio_max_rw_count()));
 
     off64_t error        = 0;
-    const off64_t copied = in.is_capio && out.is_capio ? onServer(in, out, count, tid)
-                                                       : throughBuffer(in, out, count, error, tid);
+    const off64_t copied = in.is_capio && out.is_capio ? onServer(in, out, count)
+                                                       : throughBuffer(in, out, count, error);
     LOG("copied %ld bytes", copied);
 
     // when the two ends share the descriptor offset, the end without an offset passed by the caller
     // moves it, so it is finished last
     if (in.offset == nullptr) {
-        finishEnd(out, copied, tid);
-        finishEnd(in, copied, tid);
+        finishEnd(out, copied);
+        finishEnd(in, copied);
     } else {
-        finishEnd(in, copied, tid);
-        finishEnd(out, copied, tid);
+        finishEnd(in, copied);
+        finishEnd(out, copied);
     }
 
     // as in the kernel, an error is reported only when no byte was copied
@@ -353,15 +353,16 @@ CPResult_t CapioCopy::copyFileRange(int fd_in, loff_t *off_in, int fd_out, loff_
     return copied;
 }
 
-CPResult_t CapioCopy::splice(int fd_in, const loff_t *off_in, int fd_out, size_t len, long tid) {
-    START_LOG(tid, "call(fd_in=%d, fd_out=%d, len=%zu)", fd_in, fd_out, len);
+CPResult_t CapioCopy::splice(int fd_in, const loff_t *off_in, int fd_out, size_t len) {
+    START_LOG(ThreadContext::currentTid(), "call(fd_in=%d, fd_out=%d, len=%zu)", fd_in, fd_out,
+              len);
 
-    return inKernelCopy(fd_in, off_in, len, fd_out, tid);
+    return inKernelCopy(fd_in, off_in, len, fd_out);
 }
 
-CPResult_t CapioCopy::sendfile(int out_fd, int in_fd, const loff_t *offset, size_t count,
-                               long tid) {
-    START_LOG(tid, "call(out_fd=%d, in_fd=%d, count=%zu)", out_fd, in_fd, count);
+CPResult_t CapioCopy::sendfile(int out_fd, int in_fd, const loff_t *offset, size_t count) {
+    START_LOG(ThreadContext::currentTid(), "call(out_fd=%d, in_fd=%d, count=%zu)", out_fd, in_fd,
+              count);
 
-    return inKernelCopy(in_fd, offset, count, out_fd, tid);
+    return inKernelCopy(in_fd, offset, count, out_fd);
 }

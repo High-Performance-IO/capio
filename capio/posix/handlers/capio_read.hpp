@@ -22,10 +22,9 @@ class CapioRead {
      * @param fd the descriptor
      * @param buffer where the bytes go
      * @param count how many bytes to read
-     * @param tid the thread that made the call
      * @return the bytes read, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t readMemory(int fd, void *buffer, off64_t count, long tid);
+    static CPResult_t readMemory(int fd, void *buffer, off64_t count);
 
     /**
      * readv in the memory variant.
@@ -33,10 +32,9 @@ class CapioRead {
      * @param fd the descriptor
      * @param iov the buffers, in the order they are filled
      * @param iovcnt how many buffers there are
-     * @param tid the thread that made the call
      * @return the bytes read, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t readvMemory(int fd, const struct iovec *iov, int iovcnt, long tid);
+    static CPResult_t readvMemory(int fd, const struct iovec *iov, int iovcnt);
 
     /**
      * read in the FS variant: wait for the data, then the kernel reads.
@@ -44,10 +42,9 @@ class CapioRead {
      * @param fd the descriptor
      * @param buffer where the bytes go
      * @param count how many bytes to read
-     * @param tid the thread that made the call
      * @return CAPIO_TO_KERNEL
      */
-    static CPResult_t readFs(int fd, void *buffer, off64_t count, long tid);
+    static CPResult_t readFs(int fd, void *buffer, off64_t count);
 
     /**
      * readv in the FS variant: wait for the data of all the buffers.
@@ -55,10 +52,9 @@ class CapioRead {
      * @param fd the descriptor
      * @param iov the buffers, in the order they are filled
      * @param iovcnt how many buffers there are
-     * @param tid the thread that made the call
      * @return CAPIO_TO_KERNEL
      */
-    static CPResult_t readvFs(int fd, const struct iovec *iov, int iovcnt, long tid);
+    static CPResult_t readvFs(int fd, const struct iovec *iov, int iovcnt);
 
     /**
      * The bytes of the buffers of a vectored call.
@@ -76,10 +72,9 @@ class CapioRead {
      * @param fd the descriptor
      * @param buffer where the bytes go
      * @param count how many bytes to read
-     * @param tid the thread that made the call
      * @return the bytes read, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t read(int fd, void *buffer, off64_t count, long tid);
+    static CPResult_t read(int fd, void *buffer, off64_t count);
 
     /**
      * readv, at the file offset.
@@ -87,10 +82,9 @@ class CapioRead {
      * @param fd the descriptor
      * @param iov the buffers, in the order they are filled
      * @param iovcnt how many buffers there are
-     * @param tid the thread that made the call
      * @return the bytes read, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t readv(int fd, const struct iovec *iov, int iovcnt, long tid);
+    static CPResult_t readv(int fd, const struct iovec *iov, int iovcnt);
 
     /**
      * pread. The memory variant does not implement it on CAPIO files.
@@ -98,11 +92,10 @@ class CapioRead {
      * @param fd the descriptor
      * @param count how many bytes to read
      * @param offset where the read starts
-     * @param tid the thread that made the call
      * @return CAPIO_TO_KERNEL; the memory variant throws CapioUnimplementedException for a
      * CAPIO descriptor
      */
-    static CPResult_t pread(int fd, off64_t count, off64_t offset, long tid);
+    static CPResult_t pread(int fd, off64_t count, off64_t offset);
 
     /**
      * preadv and preadv2. The memory variant does not implement them on CAPIO files.
@@ -111,11 +104,10 @@ class CapioRead {
      * @param iov the buffers, in the order they are filled
      * @param iovcnt how many buffers there are
      * @param offset where the read starts, -1 for the file offset
-     * @param tid the thread that made the call
      * @return CAPIO_TO_KERNEL; the memory variant throws CapioUnimplementedException for a
      * CAPIO descriptor
      */
-    static CPResult_t preadv(int fd, const struct iovec *iov, int iovcnt, off64_t offset, long tid);
+    static CPResult_t preadv(int fd, const struct iovec *iov, int iovcnt, off64_t offset);
 
     /**
      * FS variant: block until the bytes from @p offset (the file offset if negative) to @p offset +
@@ -140,9 +132,8 @@ class CapioRead {
      * @param fd the descriptor the call reads from
      * @param offset where the read starts, the file offset if negative
      * @param count how many bytes are needed
-     * @param tid the thread that made the call
      */
-    static void waitForDataFs(int fd, off64_t offset, off64_t count, long tid);
+    static void waitForDataFs(int fd, off64_t offset, off64_t count);
 };
 
 #endif // CAPIO_POSIX_HANDLERS_CAPIO_READ_HPP

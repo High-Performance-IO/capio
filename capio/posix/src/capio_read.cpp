@@ -16,20 +16,19 @@
 #include "utils/thread_context.hpp"
 
 // clang-format off: each variant keeps one of the two lines
-CPResult_t CapioRead::read(const int fd, void *buffer, const off64_t count, const long tid) {
-    MEMORY_MODE({ return readMemory(fd, buffer, count, tid); })
-    FS_MODE({ return readFs(fd, buffer, count, tid); })
+CPResult_t CapioRead::read(const int fd, void *buffer, const off64_t count) {
+    MEMORY_MODE({ return readMemory(fd, buffer, count); })
+    FS_MODE({ return readFs(fd, buffer, count); })
 }
 
-CPResult_t CapioRead::readv(const int fd, const struct iovec *iov, const int iovcnt,
-                            const long tid) {
-    MEMORY_MODE({ return readvMemory(fd, iov, iovcnt, tid); })
-    FS_MODE({ return readvFs(fd, iov, iovcnt, tid); })
+CPResult_t CapioRead::readv(const int fd, const struct iovec *iov, const int iovcnt) {
+    MEMORY_MODE({ return readvMemory(fd, iov, iovcnt); })
+    FS_MODE({ return readvFs(fd, iov, iovcnt); })
 } // clang-format on
 
 CPResult_t CapioRead::pread(const int fd, [[maybe_unused]] const off64_t count,
-                            [[maybe_unused]] const off64_t offset, const long tid) {
-    START_LOG(tid, "call(fd=%d, count=%ld, offset=%ld)", fd, count, offset);
+                            [[maybe_unused]] const off64_t offset) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, count=%ld, offset=%ld)", fd, count, offset);
 
     MEMORY_MODE({
         if (fd_table->contains(fd)) {
@@ -39,7 +38,7 @@ CPResult_t CapioRead::pread(const int fd, [[maybe_unused]] const off64_t count,
     FS_MODE({
         // A negative offset is EINVAL, from the kernel
         if (offset >= 0) {
-            waitForDataFs(fd, offset, count, tid);
+            waitForDataFs(fd, offset, count);
         }
     })
     return CAPIO_TO_KERNEL;
@@ -47,8 +46,9 @@ CPResult_t CapioRead::pread(const int fd, [[maybe_unused]] const off64_t count,
 
 CPResult_t CapioRead::preadv(const int fd, [[maybe_unused]] const struct iovec *iov,
                              [[maybe_unused]] const int iovcnt,
-                             [[maybe_unused]] const off64_t offset, const long tid) {
-    START_LOG(tid, "call(fd=%d, iovcnt=%d, offset=%ld)", fd, iovcnt, offset);
+                             [[maybe_unused]] const off64_t offset) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, iovcnt=%d, offset=%ld)", fd, iovcnt,
+              offset);
 
     MEMORY_MODE({
         if (fd_table->contains(fd)) {
@@ -57,14 +57,14 @@ CPResult_t CapioRead::preadv(const int fd, [[maybe_unused]] const struct iovec *
     })
     FS_MODE({
         if (offset >= -1) {
-            waitForDataFs(fd, offset, iovLength(iov, iovcnt), tid);
+            waitForDataFs(fd, offset, iovLength(iov, iovcnt));
         }
     })
     return CAPIO_TO_KERNEL;
 }
 
-CPResult_t CapioRead::readMemory(int fd, void *buffer, off64_t count, long tid) {
-    START_LOG(tid, "call(fd=%d, buf=0x%08x, count=%ld)", fd, buffer, count);
+CPResult_t CapioRead::readMemory(int fd, void *buffer, off64_t count) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, buf=0x%08x, count=%ld)", fd, buffer, count);
 
     if (fd_table->contains(fd)) {
         return cache->read(fd, buffer, count);
@@ -73,9 +73,10 @@ CPResult_t CapioRead::readMemory(int fd, void *buffer, off64_t count, long tid) 
     }
 }
 
-CPResult_t CapioRead::readvMemory(int fd, const struct iovec *iov, int iovcnt, long tid) {
-    START_LOG(tid, "call(fd=%d, iov.iov_base=0x%08x, iov.iov_len=%ld, iovcnt=%d)", fd,
-              iov->iov_base, iov->iov_len, iovcnt);
+CPResult_t CapioRead::readvMemory(int fd, const struct iovec *iov, int iovcnt) {
+    START_LOG(ThreadContext::currentTid(),
+              "call(fd=%d, iov.iov_base=0x%08x, iov.iov_len=%ld, iovcnt=%d)", fd, iov->iov_base,
+              iov->iov_len, iovcnt);
 
     if (fd_table->contains(fd)) {
         LOG("fd %d exists and is a capio fd", fd);
@@ -93,8 +94,8 @@ CPResult_t CapioRead::readvMemory(int fd, const struct iovec *iov, int iovcnt, l
     }
 }
 
-void CapioRead::waitForDataFs(int fd, off64_t offset, off64_t count, long tid) {
-    START_LOG(tid, "call(fd=%d, offset=%ld, count=%ld)", fd, offset, count);
+void CapioRead::waitForDataFs(int fd, off64_t offset, off64_t count) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, offset=%ld, count=%ld)", fd, offset, count);
 
     if (!fd_table->contains(fd) || (fd_table->flags(fd) & O_ACCMODE) == O_WRONLY) {
         return; // not CAPIO, or a writer (fopen(..., "a") seeks to the end)
@@ -112,12 +113,12 @@ void CapioRead::waitForDataFs(int fd, off64_t offset, off64_t count, long tid) {
         syscall_no_intercept(SYS_fstat, fd, &info) != 0 || !S_ISREG(info.st_mode)) {
         return; // nothing that streams
     }
-    cache->waitForData(fd, end_of_read, tid);
+    cache->waitForData(fd, end_of_read);
 }
 
-CPResult_t CapioRead::readFs(int fd, void *buffer, off64_t count, long tid) {
-    START_LOG(tid, "call(fd=%d, buf=0x%08x, count=%ld)", fd, buffer, count);
-    waitForDataFs(fd, -1, count, tid);
+CPResult_t CapioRead::readFs(int fd, void *buffer, off64_t count) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, buf=0x%08x, count=%ld)", fd, buffer, count);
+    waitForDataFs(fd, -1, count);
     return CAPIO_TO_KERNEL;
 }
 
@@ -130,7 +131,7 @@ off64_t CapioRead::iovLength(const struct iovec *iov, int iovcnt) {
     return count;
 }
 
-CPResult_t CapioRead::readvFs(int fd, const struct iovec *iov, int iovcnt, long tid) {
-    START_LOG(tid, "call(fd=%d, iovcnt=%d)", fd, iovcnt);
-    return readFs(fd, nullptr, iovLength(iov, iovcnt), tid);
+CPResult_t CapioRead::readvFs(int fd, const struct iovec *iov, int iovcnt) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, iovcnt=%d)", fd, iovcnt);
+    return readFs(fd, nullptr, iovLength(iov, iovcnt));
 }

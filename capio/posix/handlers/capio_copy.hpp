@@ -28,11 +28,10 @@ class CapioCopy {
      *
      * @param fd
      * @param offset the offset passed by the caller, or nullptr
-     * @param tid
      * @return the end of the copy; is_open is false, and the other fields are not set, if @p fd is
      * not an open descriptor
      */
-    static CPCopyFileRangeEnd_t gatherEnd(const int fd, loff_t *offset, const long tid);
+    static CPCopyFileRangeEnd_t gatherEnd(const int fd, loff_t *offset);
 
     /**
      * Move the CAPIO descriptor of @p end to the position of the next read or write. The two ends
@@ -49,11 +48,9 @@ class CapioCopy {
      * @param end
      * @param buffer
      * @param count
-     * @param tid
      * @return the number of bytes read, 0 at the end of the file, or -errno
      */
-    static off64_t readEnd(CPCopyFileRangeEnd_t &end, char *buffer, const off64_t count,
-                           const long tid);
+    static off64_t readEnd(CPCopyFileRangeEnd_t &end, char *buffer, const off64_t count);
 
     /**
      * Write up to @p count bytes of @p buffer to @p end.
@@ -61,11 +58,9 @@ class CapioCopy {
      * @param end
      * @param buffer
      * @param count
-     * @param tid
      * @return the number of bytes written, or -errno
      */
-    static off64_t writeEnd(CPCopyFileRangeEnd_t &end, const char *buffer, const off64_t count,
-                            const long tid);
+    static off64_t writeEnd(CPCopyFileRangeEnd_t &end, const char *buffer, const off64_t count);
 
     /**
      * Write all the @p count bytes of @p buffer to @p end, writing the rest again after a short
@@ -75,11 +70,10 @@ class CapioCopy {
      * @param buffer
      * @param count
      * @param error set to -errno when a write fails
-     * @param tid
      * @return the number of bytes written: @p count, or fewer if a write failed
      */
     static off64_t writeAll(CPCopyFileRangeEnd_t &end, const char *buffer, const off64_t count,
-                            off64_t &error, const long tid);
+                            off64_t &error);
 
     /**
      * Give back to the input the @p count bytes it was read past the data copied, when a write
@@ -97,9 +91,8 @@ class CapioCopy {
      *
      * @param end
      * @param copied
-     * @param tid
      */
-    static void finishEnd(CPCopyFileRangeEnd_t &end, const off64_t copied, const long tid);
+    static void finishEnd(CPCopyFileRangeEnd_t &end, const off64_t copied);
 
     /**
      * Copy @p count bytes between two CAPIO descriptors on the server: the server copies the data
@@ -110,11 +103,10 @@ class CapioCopy {
      * @param in
      * @param out
      * @param count
-     * @param tid
      * @return the number of bytes copied
      */
     static off64_t onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
-                            const off64_t count, const long tid);
+                            const off64_t count);
 
     /**
      * Copy @p count bytes between a CAPIO descriptor and a descriptor of the kernel, through a
@@ -127,11 +119,10 @@ class CapioCopy {
      * @param out
      * @param count
      * @param error set to -errno when a read or a write fails, or the buffer cannot be mapped
-     * @param tid
      * @return the number of bytes copied
      */
     static off64_t throughBuffer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
-                                 const off64_t count, off64_t &error, const long tid);
+                                 const off64_t count, off64_t &error);
 
     /**
      * splice and sendfile: in the memory variant they fail on a CAPIO descriptor, in the FS variant
@@ -141,11 +132,9 @@ class CapioCopy {
      * @param off_in the offset of the copy in @p fd_in, or nullptr for the file offset
      * @param count the number of bytes to copy
      * @param fd_out the descriptor the data goes to
-     * @param tid the thread that made the call
      * @return -EINVAL, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t inKernelCopy(int fd_in, const loff_t *off_in, size_t count, int fd_out,
-                                   long tid);
+    static CPResult_t inKernelCopy(int fd_in, const loff_t *off_in, size_t count, int fd_out);
 
   public:
     /**
@@ -158,11 +147,10 @@ class CapioCopy {
      * @param off_out the offset in @p fd_out, or nullptr for the file offset
      * @param len the number of bytes to copy
      * @param flags must be 0
-     * @param tid the thread that made the call
      * @return the bytes copied, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
     static CPResult_t copyFileRange(int fd_in, loff_t *off_in, int fd_out, loff_t *off_out,
-                                    size_t len, unsigned int flags, long tid);
+                                    size_t len, unsigned int flags);
 
     /**
      * splice, which moves data inside the kernel: see the class.
@@ -171,10 +159,9 @@ class CapioCopy {
      * @param off_in the offset in @p fd_in, or nullptr for the file offset
      * @param fd_out the descriptor the data goes to
      * @param len the number of bytes to copy
-     * @param tid the thread that made the call
      * @return the bytes copied, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t splice(int fd_in, const loff_t *off_in, int fd_out, size_t len, long tid);
+    static CPResult_t splice(int fd_in, const loff_t *off_in, int fd_out, size_t len);
 
     /**
      * sendfile, which moves data inside the kernel: see the class.
@@ -183,10 +170,9 @@ class CapioCopy {
      * @param in_fd the descriptor the data comes from
      * @param offset the offset in @p in_fd, or nullptr for the file offset
      * @param count the number of bytes to copy
-     * @param tid the thread that made the call
      * @return the bytes copied, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t sendfile(int out_fd, int in_fd, const loff_t *offset, size_t count, long tid);
+    static CPResult_t sendfile(int out_fd, int in_fd, const loff_t *offset, size_t count);
 };
 
 #endif // CAPIO_POSIX_HANDLERS_CAPIO_COPY_HPP

@@ -14,15 +14,15 @@
 #include "utils/thread_context.hpp"
 
 // clang-format off: each variant keeps one of the two lines
-CPResult_t CapioSeek::lseek(int fd, off64_t offset, int whence, long tid) {
-    START_LOG(tid, "call(fd=%d, offset=%ld, whence=%d)", fd, offset, whence);
+CPResult_t CapioSeek::lseek(int fd, off64_t offset, int whence) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, offset=%ld, whence=%d)", fd, offset, whence);
 
     if (!fd_table->contains(fd)) {
         return CAPIO_TO_KERNEL;
     }
 
-    MEMORY_MODE({ return lseekMemory(fd, offset, whence, tid); })
-    FS_MODE({ return lseekFs(fd, offset, whence, tid); })
+    MEMORY_MODE({ return lseekMemory(fd, offset, whence); })
+    FS_MODE({ return lseekFs(fd, offset, whence); })
 }
 // clang-format on
 
@@ -31,8 +31,9 @@ off64_t CapioSeek::seekTarget(const off64_t base, const off64_t offset) {
     return __builtin_add_overflow(base, offset, &target) ? -1 : target;
 }
 
-CPResult_t CapioSeek::lseekMemory(int fd, off64_t offset, int whence, long tid) {
-    START_LOG(tid, "call(fd=%d, offset=%ld, whence=%d)", fd, offset, whence);
+CPResult_t CapioSeek::lseekMemory(int fd, off64_t offset, int whence) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, offset=%ld, whence=%d)", fd, offset,
+              whence);
 
     cache->flushReads(fd); // the other files' lines stay
     cache->flushWrites();
@@ -89,7 +90,7 @@ CPResult_t CapioSeek::lseekMemory(int fd, off64_t offset, int whence, long tid) 
     }
 }
 
-CPResult_t CapioSeek::lseekFs(int fd, off64_t offset, int whence, long tid) {
+CPResult_t CapioSeek::lseekFs(int fd, off64_t offset, int whence) {
     // A directory that the server lists (see getdents) is sent the offset: a seek, as
     // rewinddir and seekdir make, only moves it. telldir reads it back.
     if ((fd_table->flags(fd) & O_DIRECTORY) != 0 && !cache->isListedByKernel(fd)) {
@@ -106,9 +107,9 @@ CPResult_t CapioSeek::lseekFs(int fd, off64_t offset, int whence, long tid) {
     // waits for them first. The other whence values only move the offset of a real descriptor.
     const bool looks_for_data = whence == SEEK_DATA || whence == SEEK_HOLE;
     if (whence == SEEK_END) {
-        CapioRead::waitForDataFs(fd, 0, CAPIO_UNTIL_COMMIT_FS, tid);
+        CapioRead::waitForDataFs(fd, 0, CAPIO_UNTIL_COMMIT_FS);
     } else if (looks_for_data && offset >= 0) {
-        CapioRead::waitForDataFs(fd, offset, 1, tid);
+        CapioRead::waitForDataFs(fd, offset, 1);
     }
     if (!looks_for_data) {
         return CAPIO_TO_KERNEL;
@@ -116,7 +117,7 @@ CPResult_t CapioSeek::lseekFs(int fd, off64_t offset, int whence, long tid) {
     long res = syscall_no_intercept(SYS_lseek, fd, offset, whence);
     if (res == -ENXIO) {
         // Only a hole so far. Whether data follows is known at the commit.
-        CapioRead::waitForDataFs(fd, 0, CAPIO_UNTIL_COMMIT_FS, tid);
+        CapioRead::waitForDataFs(fd, 0, CAPIO_UNTIL_COMMIT_FS);
         res = syscall_no_intercept(SYS_lseek, fd, offset, whence);
     }
     return res;

@@ -119,7 +119,7 @@ TEST_F(CapioProcessTest, exitGroupTellsTheServer) {
 }
 
 TEST_F(CapioProcessTest, closeAllFsAnnouncesTheCloseOfEveryDescriptor) {
-    closeAllFs(requests_tid);
+    closeAllFs();
 
     ASSERT_EQ(pendingRequests(), 1);
     EXPECT_EQ(nextRequest(), closeRequest(requests_tid, open_fd));

@@ -231,9 +231,9 @@ off64_t ReadCache::read(int fd, void *buffer, off64_t count, bool is_getdents, b
     return bytes_read;
 }
 
-void ConsentRequestCache::consent_request(const std::filesystem::path &path, const long tid,
+void ConsentRequestCache::consent_request(const std::filesystem::path &path,
                                           const std::string &source_func) {
-    START_LOG(ThreadContext::currentTid(), "call(path=%s, tid=%ld, source=%s)", path.c_str(), tid,
+    START_LOG(ThreadContext::currentTid(), "call(path=%s, source=%s)", path.c_str(),
               source_func.c_str());
 
     if (received_consents.find(path) != received_consents.end()) {
@@ -250,10 +250,10 @@ void ConsentRequestCache::consent_request(const std::filesystem::path &path, con
     }
 }
 
-void ReadCacheFS::read(const int fd, const off64_t end_of_read, const long tid) {
+void ReadCacheFS::read(const int fd, const off64_t end_of_read) {
     const std::string &path = fd_table->path(fd);
-    START_LOG(ThreadContext::currentTid(), "call(path=%s, end_of_read=%ld, tid=%ld)", path.c_str(),
-              end_of_read, tid);
+    START_LOG(ThreadContext::currentTid(), "call(path=%s, end_of_read=%ld)", path.c_str(),
+              end_of_read);
 
     if (covers(fd, end_of_read)) {
         return;
@@ -307,13 +307,12 @@ void Cache::flushWrites() { _writes.flush(); }
 
 void Cache::flushReads(const int fd) { _reads.flush(fd); }
 
-void Cache::requestConsent(const std::filesystem::path &path, const long tid,
-                           const std::string &source_func) {
-    _consents.consent_request(path, tid, source_func);
+void Cache::requestConsent(const std::filesystem::path &path, const std::string &source_func) {
+    _consents.consent_request(path, source_func);
 }
 
-void Cache::waitForData(const int fd, const off64_t end_of_read, const long tid) {
-    _readable.read(fd, end_of_read, tid);
+void Cache::waitForData(const int fd, const off64_t end_of_read) {
+    _readable.read(fd, end_of_read);
 }
 
 bool Cache::hasData(const int fd, const off64_t end_of_read) const {

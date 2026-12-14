@@ -19,10 +19,9 @@ class CapioProcess {
     /**
      * What exit and exit_group share: flush the caches and tell the server.
      *
-     * @param tid the thread that exits
      * @param whole_process exit_group, or exit of what may be the last thread
      */
-    static void exitThread(const long tid, const bool whole_process);
+    static void exitThread(const bool whole_process);
 
   protected:
     /**
@@ -30,9 +29,8 @@ class CapioProcess {
      * tell the server. Each CAPIO descriptor is flushed first, so that its data is on the file
      * system before the server commits the file, then its close is announced.
      *
-     * @param tid the thread that exits
      */
-    static void closeAllFs(const long tid);
+    static void closeAllFs();
 
     /**
      * @return whether the calling thread is the last one of the process
@@ -57,18 +55,16 @@ class CapioProcess {
     /**
      * exit, the end of a thread.
      *
-     * @param tid the thread that exits
      * @return CAPIO_TO_KERNEL: the kernel runs the exit
      */
-    static CPResult_t exit(const long tid);
+    static CPResult_t exit();
 
     /**
      * exit_group, the end of the process.
      *
-     * @param tid the thread that exits
      * @return CAPIO_TO_KERNEL: the kernel runs the exit
      */
-    static CPResult_t exitGroup(const long tid);
+    static CPResult_t exitGroup();
 
     /**
      * umask. The kernel runs it, and CAPIO keeps the mask for the files it creates.

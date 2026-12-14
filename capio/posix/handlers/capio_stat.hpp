@@ -53,21 +53,18 @@ class CapioStat {
      *
      * @param pathname the file
      * @param statbuf where the answer goes
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t statResolved(const std::string_view &pathname, struct stat *statbuf,
-                                   long tid);
+    static CPResult_t statResolved(const std::string_view &pathname, struct stat *statbuf);
 
     /**
      * stat of a path, which is resolved against the working directory.
      *
      * @param pathname the file
      * @param statbuf where the answer goes
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t statPath(const std::string_view &pathname, struct stat *statbuf, long tid);
+    static CPResult_t statPath(const std::string_view &pathname, struct stat *statbuf);
 
     /**
      * fstatat once its path is known not to be null.
@@ -76,11 +73,10 @@ class CapioStat {
      * @param pathname the file
      * @param statbuf where the answer goes
      * @param flags AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW, ...
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
     static CPResult_t statAt(int dirfd, const std::string_view &pathname, struct stat *statbuf,
-                             int flags, long tid);
+                             int flags);
 
     /**
      * statx once its path is known not to be null.
@@ -90,11 +86,10 @@ class CapioStat {
      * @param flags AT_EMPTY_PATH, ...
      * @param mask the fields the call asks for
      * @param statxbuf where the answer goes
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
     static CPResult_t statxAt(int dirfd, const std::string_view &pathname, int flags, int mask,
-                              struct statx *statxbuf, long tid);
+                              struct statx *statxbuf);
 
   public:
     /**
@@ -102,30 +97,27 @@ class CapioStat {
      *
      * @param path the file, NUL terminated
      * @param statbuf where the answer goes
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t stat(const char *path, struct stat *statbuf, long tid);
+    static CPResult_t stat(const char *path, struct stat *statbuf);
 
     /**
      * lstat, which is stat: CAPIO paths have no symlinks.
      *
      * @param path the file, NUL terminated
      * @param statbuf where the answer goes
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t lstat(const char *path, struct stat *statbuf, long tid);
+    static CPResult_t lstat(const char *path, struct stat *statbuf);
 
     /**
      * fstat.
      *
      * @param fd the descriptor
      * @param statbuf where the answer goes
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t fstat(int fd, struct stat *statbuf, long tid);
+    static CPResult_t fstat(int fd, struct stat *statbuf);
 
     /**
      * fstatat. With AT_EMPTY_PATH a null path is the empty one: the file of @p dirfd.
@@ -134,11 +126,9 @@ class CapioStat {
      * @param path the file, NUL terminated
      * @param statbuf where the answer goes
      * @param flags the flags of the call
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t fstatat(int dirfd, const char *path, struct stat *statbuf, int flags,
-                              long tid);
+    static CPResult_t fstatat(int dirfd, const char *path, struct stat *statbuf, int flags);
 
     /**
      * statx. A null path or buffer is left to the kernel, as in fstatat.
@@ -148,31 +138,27 @@ class CapioStat {
      * @param flags the flags of the call
      * @param mask the fields the call asks for
      * @param buf where the answer goes
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t statx(int dirfd, const char *path, int flags, int mask, struct statx *buf,
-                            long tid);
+    static CPResult_t statx(int dirfd, const char *path, int flags, int mask, struct statx *buf);
 
     /**
      * fstatfs: in the memory variant, the file system of CAPIO_DIR.
      *
      * @param fd the descriptor
      * @param buf where the answer goes
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t fstatfs(int fd, struct statfs *buf, long tid);
+    static CPResult_t fstatfs(int fd, struct statfs *buf);
 
     /**
      * access.
      *
      * @param path the file, NUL terminated
      * @param mode the accesses to check
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t access(const char *path, mode_t mode, long tid);
+    static CPResult_t access(const char *path, mode_t mode);
 
     /**
      * faccessat. CAPIO only checks that the file exists.
@@ -181,11 +167,10 @@ class CapioStat {
      * @param pathname the file
      * @param mode the accesses to check
      * @param flags the flags of the call
-     * @param tid the thread that made the call
      * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
      */
-    static CPResult_t faccessat(int dirfd, const std::string_view &pathname, mode_t mode, int flags,
-                                long tid);
+    static CPResult_t faccessat(int dirfd, const std::string_view &pathname, mode_t mode,
+                                int flags);
 };
 
 #endif // CAPIO_POSIX_HANDLERS_CAPIO_STAT_HPP
