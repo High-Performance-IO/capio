@@ -203,8 +203,9 @@ constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_TAG_HELP[] =
     "Only the Headscale nodes with this tag are CAPIO servers ('headscale' discovery). Empty: "
     "every node. The tag is the one of the pre-auth key that the servers join with.";
 constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_API_KEY_HELP[] =
-    "API key of Headscale, to read its node list ('headscale' discovery). It is a secret: "
-    "--print-config shows it.";
+    "Optional API key of Headscale, to read its node list from it ('headscale' discovery, needs "
+    "url). Empty: the 'tailnet' backend lists the nodes, and the pre-auth key is the only key. It "
+    "is a secret: --print-config shows it.";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_URL_HELP[] =
     "Base URL of the Headscale server that the 'tailnet' backend joins.";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_AUTH_KEY_HELP[] =

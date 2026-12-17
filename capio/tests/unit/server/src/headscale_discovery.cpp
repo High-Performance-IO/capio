@@ -1,3 +1,4 @@
+#ifdef CAPIO_HAS_TAILNET
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -12,6 +13,7 @@
 
 #include "connect_recording_backend.hpp"
 #include "remote/discovery.hpp"
+#include "remote/tailnet_status.hpp"
 
 extern Backend *backend;
 
@@ -77,10 +79,9 @@ TEST(HeadscaleDiscoveryTest, peerTokenKeepsProtocolAndPort) {
     EXPECT_EQ(headscale_peer_token("tailnet:alpha:", "beta"), "");
 }
 
-TEST(HeadscaleDiscoveryTest, needsUrlAndApiKey) {
+TEST(HeadscaleDiscoveryTest, anApiKeyNeedsTheUrl) {
     EXPECT_THROW(HeadscaleDiscoveryInterface("", "key", "tag:capio"), std::runtime_error);
-    EXPECT_THROW(HeadscaleDiscoveryInterface("https://hs.example.org", "", "tag:capio"),
-                 std::runtime_error);
+    EXPECT_NO_THROW(HeadscaleDiscoveryInterface("", "", "tag:capio"));
 }
 
 namespace {
@@ -273,3 +274,51 @@ TEST(HeadscaleDiscoveryTest, anUnreachableHeadscaleDoesNotStopTheServer) {
     }
     backend = nullptr;
 }
+
+namespace {
+/// A backend that sees the tailnet from the inside
+class StatusBackend : public ConnectRecordingBackend, public TailnetStatusSource {
+  public:
+    std::string tailnet_status() override {
+        return R"({"Self":{"DNSName":"my-host-1.capio.internal."},"Peer":{
+            "nodekey:a":{"HostName":"other","DNSName":"my-host-2.capio.internal.","Online":true,"Tags":["tag:capio"]},
+            "nodekey:b":{"HostName":"laptop","DNSName":"laptop.capio.internal.","Online":true},
+            "nodekey:c":{"HostName":"my-host-3","DNSName":"","Online":false,"Tags":["tag:capio"]}}})";
+    }
+};
+} // namespace
+
+TEST(HeadscaleDiscoveryTest, parsesTheStatusOfATailnetNode) {
+    const auto peers = parse_tailnet_status(StatusBackend().tailnet_status(), "tag:capio");
+    ASSERT_EQ(peers.size(), 2u);
+    EXPECT_EQ(peers[0].name, "my-host-2");
+    EXPECT_TRUE(peers[0].online);
+    EXPECT_EQ(peers[1].name, "my-host-3");
+    EXPECT_FALSE(peers[1].online);
+    EXPECT_TRUE(parse_tailnet_status(R"({"Self":{},"Peer":null})", "").empty());
+    EXPECT_THROW(parse_tailnet_status("{}", ""), std::runtime_error);
+}
+
+TEST(HeadscaleDiscoveryTest, withoutAnApiKeyTheBackendListsTheNodes) {
+    StatusBackend peers;
+    ASSERT_EQ(backend, nullptr);
+    backend = &peers;
+    {
+        HeadscaleDiscoveryInterface discovery("", "", "tag:capio");
+        discovery.start(OWN_TOKEN, 50);
+        EXPECT_TRUE(wait_for([&] { return peers.connectedTo("tailnet:my-host-2:7601"); }));
+        discovery.stop();
+    }
+    EXPECT_FALSE(peers.connectedTo("tailnet:laptop:7601"));
+    backend = nullptr;
+}
+
+TEST(HeadscaleDiscoveryTest, withoutAnApiKeyAnotherBackendIsAnError) {
+    ConnectRecordingBackend peers;
+    ASSERT_EQ(backend, nullptr);
+    backend = &peers;
+    HeadscaleDiscoveryInterface discovery("", "", "tag:capio");
+    EXPECT_THROW(discovery.start(OWN_TOKEN, 50), std::runtime_error);
+    backend = nullptr;
+}
+#endif // CAPIO_HAS_TAILNET
