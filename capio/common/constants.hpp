@@ -5,9 +5,23 @@
 #include <climits>
 #include <string_view>
 
+#include <fcntl.h>
 #include <sys/types.h>
 
+#if __has_include(<linux/close_range.h>)
+#include <linux/close_range.h>
+#endif
+
 #include "common/dirent.hpp"
+
+// Missing from older kernel headers and C libraries, e.g. those of RHEL 8
+#ifndef CLOSE_RANGE_CLOEXEC
+#define CLOSE_RANGE_CLOEXEC (1U << 2)
+#endif
+// glibc before 2.34 names it RWF_WRITE_LIFE_NOT_SET
+#ifndef RWH_WRITE_LIFE_NOT_SET
+#define RWH_WRITE_LIFE_NOT_SET 0
+#endif
 
 // CAPIO files constants
 constexpr size_t CAPIO_DEFAULT_DIR_INITIAL_SIZE   = 1024L * 1024 * 1024;

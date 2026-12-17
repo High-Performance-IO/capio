@@ -11,6 +11,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
+#include "common/constants.hpp"
 #include "helpers.hpp"
 
 /*
