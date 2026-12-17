@@ -1,5 +1,6 @@
 #include "handlers/capio_descriptor.hpp"
 
+#include "common/kernel_compat.hpp"
 #include "utils/cache.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"

@@ -8,6 +8,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
+#include "common/kernel_compat.hpp"
 #include "helpers.hpp"
 
 TEST(SystemCallTest, TestFchmod) {

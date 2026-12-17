@@ -14,7 +14,6 @@
 
 #include <cerrno>
 #include <fcntl.h>
-#include <linux/close_range.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -28,6 +27,7 @@
 #include <sys/syscall.h>
 
 #include "common/constants.hpp"
+#include "common/kernel_compat.hpp"
 #include "utils/file_descriptor_table.hpp"
 
 namespace {
@@ -466,6 +466,7 @@ TEST(FileDescriptorTableTest, CloseAnnouncesBeforeTheNumberIsAddedAgain) {
     EXPECT_EQ(table.path(3), "/capio/g");
 }
 
+#ifdef SYS_close_range
 TEST(FileDescriptorTableTest, CloseRangeForgetsAndAnnouncesTheDescriptorsInIt) {
     MockSyscalls system_calls;
     system_calls.results[SYS_close_range] = 0;
@@ -510,6 +511,7 @@ TEST(FileDescriptorTableTest, FailedCloseRangeChangesNothing) {
     EXPECT_FALSE(announced);
     EXPECT_TRUE(table.contains(3));
 }
+#endif // SYS_close_range
 
 TEST(FileDescriptorTableTest, FailedCloseForgetsTooAndReturnsTheError) {
     MockSyscalls system_calls;

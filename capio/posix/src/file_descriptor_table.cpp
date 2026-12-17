@@ -4,7 +4,6 @@
 #include <new>
 
 #include <fcntl.h>
-#include <linux/close_range.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -13,6 +12,7 @@
 #include <sys/syscall.h>
 
 #include "common/constants.hpp"
+#include "common/kernel_compat.hpp"
 #include "common/path.hpp"
 
 std::string FileDescriptorTable::snapshotPath(const long tid) {
@@ -185,7 +185,11 @@ long FileDescriptorTable::closeRange(const unsigned first, const unsigned last,
                                      const unsigned flags,
                                      const std::function<void(int fd)> &announce) {
     const std::lock_guard lock(mutex());
+#ifdef SYS_close_range
     const long result = syscall_no_intercept(SYS_close_range, first, last, flags);
+#else
+    const long result = -ENOSYS;
+#endif
     if (result < 0) {
         return result;
     }
