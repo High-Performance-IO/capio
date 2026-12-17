@@ -189,6 +189,32 @@ create a new one before the next run. To revoke it early: `hs preauthkeys expire
 
 Reload the policy after editing it, without a restart: `docker kill -s HUP headscale`.
 
+### The pre-auth key must be tagged
+
+The servers find each other **only if their nodes have the tag** `tag:capio`. Without it they still join, and Headscale
+shows them online, but each one silently ignores the other. A server cannot tag itself: the node gets the tags of the
+pre-auth key it joins with, so a tagged key tags every server automatically. Nothing about the tag goes in the CAPIO
+configuration file.
+
+If your Headscale user is not `capio`, use its name in `tagOwners` (e.g. `"alice@"`) and its ID in the commands above.
+
+### With a web UI
+
+With [Headplane](https://github.com/tale/headplane) the same can be done in the browser (labels may differ between
+versions; if the form has no tag field, use the command above):
+
+1. **Settings → Auth Keys → Create auth key**: choose the user, turn on **Reusable** and **Ephemeral**, and set the ACL
+   tag `tag:capio`. Put this key in `auth_key` (section 3).
+2. **Access Control**, if you have a policy: check that it has the `tagOwners` and `acls` entries above.
+3. **Machines**, once the servers run: each one must show `tag:capio`. To tag a running one by hand, use its **⋯** menu,
+   **Edit ACL tags**. This lasts only as long as the node, so create a tagged key for the next runs.
+
+### Changing the key of a server that already joined
+
+A server keeps its identity in `state_dir` (default `.capio_tailnet`, in the directory it was started from), and may
+reuse it instead of registering with the new key. After replacing an untagged key, stop the server, delete that
+directory and start it again.
+
 ## 2. Build CAPIO
 
 The feature is **off by default**: without the flag nothing of it is compiled, no dependency is looked for, and the
@@ -282,7 +308,7 @@ connected. They disappear a few minutes after their server stops.
 | `Tailnet backend failed: cannot join the tailnet`               | Wrong `control_url`, expired or mistyped `auth_key`, or no outbound access to Headscale.             |
 | `Headscale discovery failed: HTTP 401`                          | Wrong or expired `api_key`. The message is printed once per outage.                              |
 | `Headscale discovery failed: ...` with a TLS or connection error | `url` unreachable from this node, or the certificate is not valid yet (see the Let's Encrypt note above).         |
-| Servers join (`hs nodes list`) but never get `Discovered ...`   | The node does not have the discovery `tag` (the pre-auth key was created without `--tags`), or the server is not `Connected` in Headscale.                   |
+| Servers are online in Headscale but never get `Discovered ...`  | A node does not have the discovery `tag`: see [the pre-auth key must be tagged](#the-pre-auth-key-must-be-tagged). Or the policy hides one from the other, or both have the same name. |
 | `Discovered ...` but no `Successfully connected`                | The policy blocks the port (check `tagOwners`, the tag on the key, and that the port is `capio.backend...tailnet.port`), or the other server is not running its backend. |
 | Works in the lab, not across sites                              | UDP 3478 or 443 closed on the Headscale machine, so there is no STUN and no relay. Check the firewall.            |
 | `Backend tailnet does not exist`                                | CAPIO was built without `-DCAPIO_ENABLE_TAILNET=ON`.                                                              |
