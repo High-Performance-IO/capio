@@ -12,7 +12,6 @@
 #include <sys/syscall.h>
 
 #include "common/constants.hpp"
-#include "common/kernel_compat.hpp"
 #include "common/path.hpp"
 
 std::string FileDescriptorTable::snapshotPath(const long tid) {

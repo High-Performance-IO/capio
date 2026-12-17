@@ -27,7 +27,6 @@
 #include <sys/syscall.h>
 
 #include "common/constants.hpp"
-#include "common/kernel_compat.hpp"
 #include "utils/file_descriptor_table.hpp"
 
 namespace {
