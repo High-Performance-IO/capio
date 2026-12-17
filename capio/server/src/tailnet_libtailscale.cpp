@@ -8,6 +8,9 @@ namespace {
 /// Joins the tailnet in the constructor and leaves it in the destructor
 class LibtailscaleTransport : public TailnetTransport {
     tailscale server;
+    /// Address and password of the LocalAPI of this node, on the loopback interface
+    std::string local_api_address;
+    std::string local_api_password;
 
     std::string last_error() const {
         char message[512] = {0};
@@ -35,6 +38,12 @@ class LibtailscaleTransport : public TailnetTransport {
             tailscale_close(server);
             throw std::runtime_error("cannot join the tailnet: " + error);
         }
+        char address[64] = {0}, proxy_password[33] = {0}, api_password[33] = {0};
+        if (tailscale_loopback(server, address, sizeof(address), proxy_password, api_password) ==
+            0) {
+            local_api_address  = address;
+            local_api_password = api_password;
+        }
     }
 
     ~LibtailscaleTransport() override { tailscale_close(server); }
@@ -56,6 +65,15 @@ class LibtailscaleTransport : public TailnetTransport {
         tailscale_conn connection = -1;
         const std::string address = host + ":" + std::to_string(port);
         return tailscale_dial(server, "tcp", address.c_str(), &connection) == 0 ? connection : -1;
+    }
+
+    std::string status() override {
+        if (local_api_address.empty()) {
+            throw std::runtime_error("the local API of the tailnet node is not available");
+        }
+        // The node is in this process: never through a proxy
+        return tailnet_http_get("http://" + local_api_address + "/localapi/v0/status",
+                                "Sec-Tailscale: localapi", ":" + local_api_password, false);
     }
 };
 } // namespace

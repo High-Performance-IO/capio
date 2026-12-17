@@ -56,7 +56,7 @@ CAPIO servers.
   validates the certificate and cannot skip the check.
 - All `*.sslip.io` names share Let's Encrypt's rate limits with every other sslip.io user. If the certificate request
   fails with a rate-limit error, wait and retry, or use your own domain. This was not tested here.
-- Do not fall back to plain HTTP outside a quick local test: the API key would travel unencrypted, and the embedded DERP
+- Do not fall back to plain HTTP outside a quick local test: the keys would travel unencrypted, and the embedded DERP
   relay (the fallback for nodes behind strict NATs) needs HTTPS.
 - The name is tied to the IP: if the IP changes, the name, `server_url` and every server's configuration change with it.
 
@@ -181,24 +181,13 @@ hs users list                              # note the ID of "capio" (1 on a new 
 # Pre-auth key that the CAPIO servers use to join the network.
 # Reusable (all servers use it), ephemeral (a node leaves the list when its server stops) and tagged.
 hs preauthkeys create --user 1 --reusable --ephemeral --tags tag:capio --expiration 24h
-
-# API key that the discovery uses to read the node list (shown once)
-hs apikeys create --expiration 90d
 ```
 
-Both keys are secrets: you put them in the CAPIO configuration file of each node (see section 3), so protect that file. A pre-auth key is needed only when a server starts, so a short expiration is fine; create a new
-one before the next run. To revoke a key early: `hs preauthkeys expire --id <ID>` and `hs apikeys expire --prefix <PREFIX>`.
+The pre-auth key is the only key that CAPIO needs. It is a secret: you put it in the CAPIO configuration file of each
+node (see section 3), so protect that file. It is needed only when a server starts, so a short expiration is fine;
+create a new one before the next run. To revoke it early: `hs preauthkeys expire --id <ID>`.
 
 Reload the policy after editing it, without a restart: `docker kill -s HUP headscale`.
-
-### Check it from the outside
-
-```bash
-curl -H "Authorization: Bearer <API key>" https://hs.example.org/api/v1/node
-# {"nodes":[]}     (no servers yet)
-```
-
-The answer is `401 Unauthorized` with a wrong key. Anyone can reach this URL, so treat the API key accordingly.
 
 ## 2. Build CAPIO
 
@@ -214,9 +203,8 @@ cmake --build build
 |----------------------------------|---------|-----------------------------------------------------------------------------------------------|
 | `CAPIO_ENABLE_TAILNET`           | `OFF`   | The `tailnet` backend and the `headscale` discovery. Needs libcurl (`libcurl4-openssl-dev`). |
 | `CAPIO_TAILNET_LIBTAILSCALE`     | `ON`    | With the flag above: the real network transport. `OFF` builds only the code and the tests.    |
-| `CAPIO_LIBTAILSCALE_GIT_TAG`     | `main`  | Tag or commit of libtailscale to build; pin it for reproducible builds.                       |
 
-libtailscale (`tailscale.h` and `libtailscale`) is used if installed. Otherwise it is downloaded and built, which needs
+libtailscale (`tailscale.h` and `libtailscale`) is used if installed. Otherwise a pinned commit is downloaded and built, which needs
 the **Go** toolchain (upstream asks for a very recent version, 1.27 at the time of writing) and takes a few minutes.
 
 ## 3. Run the servers
@@ -233,18 +221,30 @@ capio:
           auth_key: "hskey-auth-..."      # the pre-auth key
   discovery:
     selected: headscale
-    config:
-      - headscale:
-          url: https://hs.example.org
-          api_key: "hskey-api-..."        # the API key
 ```
 
 ```bash
 capio_server capio.yaml
 ```
 
-The two keys are secrets, and `capio_server --print-config` shows them. They can also come from the environment
-(`CAPIO_TAILNET_AUTHKEY`, `CAPIO_HEADSCALE_API_KEY`); when both are set, the file wins.
+The key is a secret, and `capio_server --print-config` shows it. It can also come from the environment
+(`CAPIO_TAILNET_AUTHKEY`); when both are set, the file wins.
+
+A server finds the others by asking its own tailnet node which peers it sees, so the discovery needs no other key.
+
+#### Optional: read the node list from the REST API
+
+With an API key (`hs apikeys create --expiration 90d`) the discovery reads the node list from Headscale instead. An API
+key can administer the whole Headscale, so prefer to do without it:
+
+```yaml
+  discovery:
+    selected: headscale
+    config:
+      - headscale:
+          url: https://hs.example.org
+          api_key: "hskey-api-..."        # or CAPIO_HEADSCALE_API_KEY
+```
 
 The names:
 
@@ -280,7 +280,7 @@ connected. They disappear a few minutes after their server stops.
 | Symptom                                                         | Cause and fix                                                                                                     |
 |-----------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
 | `Tailnet backend failed: cannot join the tailnet`               | Wrong `control_url`, expired or mistyped `auth_key`, or no outbound access to Headscale.             |
-| `Headscale discovery failed: Headscale answered HTTP 401`       | Wrong or expired `api_key`. The message is printed once per outage.                              |
+| `Headscale discovery failed: HTTP 401`                          | Wrong or expired `api_key`. The message is printed once per outage.                              |
 | `Headscale discovery failed: ...` with a TLS or connection error | `url` unreachable from this node, or the certificate is not valid yet (see the Let's Encrypt note above).         |
 | Servers join (`hs nodes list`) but never get `Discovered ...`   | The node does not have the discovery `tag` (the pre-auth key was created without `--tags`), or the server is not `Connected` in Headscale.                   |
 | `Discovered ...` but no `Successfully connected`                | The policy blocks the port (check `tagOwners`, the tag on the key, and that the port is `capio.backend...tailnet.port`), or the other server is not running its backend. |
@@ -298,15 +298,15 @@ keys and no embedded DERP:
 docker network create hsnet
 docker run -d --name hs --network hsnet -v "$PWD/config:/etc/headscale:ro" -v "$PWD/lib:/var/lib/headscale" \
   --tmpfs /var/run/headscale docker.io/headscale/headscale:v0.29.8 serve
-# create the user and the keys as above (docker exec hs headscale ...), then start two containers with
+# create the user and the pre-auth key as above (docker exec hs headscale ...), then start two containers with
 # `--network hsnet --hostname n1` and `--hostname n2` that run capio_server with the commands of section 3.
 ```
 
 ## Security notes
 
 - Use **ephemeral, tagged, short-lived** pre-auth keys and the ACL above, so that only CAPIO nodes reach each other.
-- The REST API of Headscale is served on the same public port as the nodes: protect the API key, and expire it when you
-  no longer need it. It is read-only for CAPIO (the discovery only lists nodes).
-- `auth_key` and `api_key` are in the configuration file (or the environment): keep the file readable only by the user
-  running the server, and never commit it. `--print-config` prints them.
+- The REST API of Headscale is served on the same public port as the nodes, and an API key gives full administration of
+  it: the servers do not need one.
+- `auth_key` (and `api_key`, if used) is in the configuration file or the environment: keep the file readable only by
+  the user running the server.
 - The state directory (`state_dir`) contains the private key of the node: keep it private to the user running the server.
