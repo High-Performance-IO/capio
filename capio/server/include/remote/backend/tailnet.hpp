@@ -7,12 +7,14 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
+#include "remote/tailnet_status.hpp"
 
 /**
  * @brief Source of the stream connections of the tailnet backend.
@@ -35,6 +37,9 @@ class TailnetTransport {
     /// @param host Name of the peer in the tailnet
     /// @return A connection to @p host on @p port, or -1
     virtual int dial(const std::string &host, unsigned int port) = 0;
+
+    /// @return The status of the node, see TailnetStatusSource
+    virtual std::string status() { throw std::runtime_error("this transport has no status"); }
 };
 
 /**
@@ -48,7 +53,7 @@ class TailnetTransport {
  * Frames have the layout of the MTCL backend (see tailnet_backend.cpp), plus a hello frame that
  * each side sends first to tell the CAPIO node name of its end.
  */
-class TailnetBackend : public Backend {
+class TailnetBackend : public Backend, public TailnetStatusSource {
     /// @brief A connection to a peer, with the state of the frame being read and the frames to write
     struct Connection {
         int fd = -1;
@@ -116,6 +121,8 @@ class TailnetBackend : public Backend {
     void handshake_servers() override;
 
     const std::set<std::string> get_nodes() override;
+
+    std::string tailnet_status() override { return transport->status(); }
 
     void send_request(const char *message, int message_len, const std::string &target) override;
 

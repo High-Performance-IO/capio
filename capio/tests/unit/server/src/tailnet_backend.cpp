@@ -1,3 +1,4 @@
+#ifdef CAPIO_HAS_TAILNET
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -496,3 +497,4 @@ TEST(TailnetHostnameTest, theNameDefaultsToTheHostNameAsADnsLabel) {
     EXPECT_EQ(tailnet_hostname_from("..."), "capio");
     EXPECT_EQ(tailnet_hostname_from("___"), "capio");
 }
+#endif // CAPIO_HAS_TAILNET

@@ -32,6 +32,15 @@ std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json,
                                                  const std::string &tag);
 
 /**
+ * @brief Decode the status of a tailnet node: its peers, with the same filter of
+ * parse_headscale_nodes(). The name is the first label of the `DNSName` of the peer, or its
+ * `HostName` when there is none.
+ *
+ * @throws std::runtime_error If @p json is not a status.
+ */
+std::vector<HeadscalePeer> parse_tailnet_status(const std::string &json, const std::string &tag);
+
+/**
  * @brief Build the token that the tailnet backend accepts in connect_to().
  * @param own_token Token advertised by this server: "tailnet:<host>:<port>".
  * @param peer_name Headscale name of the peer.
@@ -41,11 +50,12 @@ std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json,
 std::string headscale_peer_token(const std::string &own_token, const std::string &peer_name);
 
 /**
- * @brief Discovers CAPIO servers by asking a Headscale control server which nodes it knows.
+ * @brief Discovers CAPIO servers among the nodes of a Headscale tailnet.
  *
  * Nothing is advertised: joining the tailnet is what announces a server. The list of nodes is
- * read at every interval through the REST gateway of Headscale, and each node that is online,
- * is not this one and has the configured tag is handed to Backend::connect_to().
+ * read at every interval, and each node that is online, is not this one and has the configured tag
+ * is handed to Backend::connect_to(). The list comes from the tailnet node of the backend
+ * (TailnetStatusSource), or, when an API key is given, from the REST gateway of Headscale.
  */
 class HeadscaleDiscoveryInterface : public DiscoveryInterface {
     std::string url;
@@ -55,17 +65,20 @@ class HeadscaleDiscoveryInterface : public DiscoveryInterface {
 
   public:
     /**
-     * @param headscale_url Base URL of Headscale, e.g. https://headscale.example.org
-     * @param headscale_api_key API key of Headscale (never logged)
+     * @param headscale_url Base URL of Headscale, used only with an API key
+     * @param headscale_api_key API key of Headscale (never logged); empty: ask the backend
      * @param node_tag Only the nodes with this tag are CAPIO servers (empty: all)
-     * @throws std::runtime_error If the URL or the API key are empty.
+     * @throws std::runtime_error If there is an API key and no URL.
      */
     HeadscaleDiscoveryInterface(std::string headscale_url, std::string headscale_api_key,
                                 std::string node_tag);
 
     ~HeadscaleDiscoveryInterface() override;
 
-    /// @param adv_delay Delay in milliseconds between two reads of the node list
+    /**
+     * @param adv_delay Delay in milliseconds between two reads of the node list
+     * @throws std::runtime_error If there is no API key and the backend is not a tailnet one.
+     */
     void start(const std::string &token, unsigned int adv_delay) override;
 
     void stop() override;
