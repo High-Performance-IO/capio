@@ -13,7 +13,7 @@ concurrency:
 permissions:
   contents: read
 # The stages run one after the other, and a failure stops the ones that follow:
-#   1. unit-tests, docker-check, multinode-tests
+#   1. unit-tests, macos-unit-tests, docker-check, multinode-tests
 #   2. coverage
 #   3. format-check, codespell-check
 #   4. doxygen, sanitizers, memory-allocator-benchmark
@@ -177,10 +177,6 @@ jobs:
           kill $SERVER
           wait $SERVER || true
 
-          # A coverage build skips the teardown of the server, which leaves its shared memory, the
-          # canary among it: the next server of the same workflow would refuse to start.
-          rm -f /dev/shm/CAPIO* /dev/shm/sem.CAPIO*
-
           capio_server -o capiocl.config_path="$CONFIG_PATH" &
           SERVER=$!
           sleep 5
@@ -248,6 +244,26 @@ jobs:
           path: ./coverage.xml
           retention-days: 1
           if-no-files-found: error
+
+  # Experimental: only the server and its unit tests exist on macOS (no POSIX library)
+  macos-unit-tests:
+    name: "Build and test the server on macOS"
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: "Install packages"
+        run: brew install ninja cmake
+      - name: "Build"
+        run: |
+          cmake -DCMAKE_BUILD_TYPE=Release -DCAPIO_BUILD_TESTS=ON -G Ninja -B ../build -S "$GITHUB_WORKSPACE"
+          cmake --build ../build -j "$(sysctl -n hw.ncpu)"
+      - name: "Run server unit tests"
+        timeout-minutes: 12
+        env:
+          CAPIO_LOG_LEVEL: -1
+        run: ../build/capio/tests/unit/server/capio_server_unit_tests --gtest_print_time=1
 
   docker-check:
     name: "Check Docker image"
@@ -380,7 +396,7 @@ jobs:
   # ----------------------------------------------------------------------------
   coverage:
     name: "Upload coverage to Codecov"
-    needs: [ unit-tests, docker-check, multinode-tests ]
+    needs: [ unit-tests, macos-unit-tests, docker-check, multinode-tests ]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
