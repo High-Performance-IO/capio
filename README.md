@@ -10,9 +10,11 @@ Python, and Bash.
 
 Supported architectures:
 
-- ![x86_64](https://img.shields.io/badge/x86__64_/_amd64-supported-50C878.svg)
-- ![ARM64](https://img.shields.io/badge/ARM64_/_aarch64-supported-50C878.svg)
-- ![RISC-V](https://img.shields.io/badge/RISC--V_(riscv64)-in_progress-orange.svg)
+- ![x86_64](https://img.shields.io/badge/Linux_x86__64_/_amd64-supported-50C878.svg)
+- ![ARM64](https://img.shields.io/badge/Linux_ARM64_/_aarch64-supported-50C878.svg)
+- ![RISC-V](https://img.shields.io/badge/Linux_RISC--V_(riscv64)-in_progress-orange.svg)
+
+- ![macOS](https://img.shields.io/badge/macOS_(Apple_silicon)-Experimental_(only_through_PyCAPIO)-purple.svg)
 
 ## How it works
 
@@ -109,3 +111,6 @@ Former members:
 - [![CAPIO methodology](https://img.shields.io/badge/CAPIO%20Methodology%20(Use%20this%20to%20cite%20CAPIO)-10.1016/j.future.2025.108159-%23cc5500?logo=doi&logoColor=white&labelColor=2b2b2b)](http://dx.doi.org/10.1016/j.future.2025.108159)
 - [![CAPIO middleware](https://img.shields.io/badge/HiPC%202023%20Paper-10.1109/HiPC58850.2023.00031-%23cc5500?logo=doi&logoColor=white&labelColor=2b2b2b)](http://dx.doi.org/10.1109/HiPC58850.2023.00031)
 - [![CAPIO-CL](https://img.shields.io/badge/CAPIO--CL-10.1007/s10766--025--00789--0-%23cc5500?logo=doi&logoColor=white&labelColor=2b2b2b)](https://doi.org/10.1007/s10766-025-00789-0)
+
+> [!WARNING]
+> macOS support is experimental: only `capio_server` is built (no POSIX library), and it is not meant for production.

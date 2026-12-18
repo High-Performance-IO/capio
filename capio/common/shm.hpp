@@ -60,7 +60,10 @@ inline void *create_shm(const std::string &shm_name, const long int size) {
                       S_IRUSR | S_IWUSR); // to be closed
     SHM_CREATE_CHECK(fd == -1, shm_name.c_str());
 
-    if (ftruncate(fd, size) == -1) {
+    // Grow only when needed: resizing a segment other processes map could shrink it under them,
+    // and macOS sizes a shared memory object only once
+    struct stat sb{};
+    if (fstat(fd, &sb) == -1 || (sb.st_size < size && ftruncate(fd, size) == -1)) {
         ERR_EXIT("ftruncate create_shm %s", shm_name.c_str());
     }
     void *p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
