@@ -258,11 +258,11 @@ off64_t computeAllocableMemQuota(const off64_t requested_size) {
         LOG("Unable to query free memory, using requested size");
         return requested_size;
     }
-    uint64_t mem_available = (static_cast<uint64_t>(vm.free_count) + vm.inactive_count +
-                              vm.speculative_count) *
-                             static_cast<uint64_t>(getpagesize());
+    uint64_t mem_available =
+        (static_cast<uint64_t>(vm.free_count) + vm.inactive_count + vm.speculative_count) *
+        static_cast<uint64_t>(getpagesize());
     LOG("Host available memory is: %llu", static_cast<unsigned long long>(mem_available));
-#else // CAPIO_MEMORY_CHECKS_FULL (default)
+#else                    // CAPIO_MEMORY_CHECKS_FULL (default)
     static const int meminfo_fd = ::open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
 
     char buf[8192]; // memory.stat is the largest read: ~1.5 KB on v2, ~1 KB on v1

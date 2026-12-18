@@ -47,7 +47,8 @@ CapioShmCanary::CapioShmCanary(const std::string &capio_workflow_name)
                 CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Replacing stale canary %s of pid %d",
                                  _canary_name.c_str(), static_cast<int>(owner));
                 shm_unlink(_canary_name.data());
-                _shm_id = shm_open(_canary_name.data(), O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
+                _shm_id =
+                    shm_open(_canary_name.data(), O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
             }
         }
     }
@@ -58,10 +59,10 @@ CapioShmCanary::CapioShmCanary(const std::string &capio_workflow_name)
         ERR_EXIT("ERR: shm canary flag already exists");
     }
     const pid_t self = getpid();
-    void *const map = ftruncate(_shm_id, sizeof(self)) == -1
-                          ? MAP_FAILED
-                          : mmap(nullptr, sizeof(self), PROT_READ | PROT_WRITE, MAP_SHARED,
-                                 _shm_id, 0);
+    void *const map =
+        ftruncate(_shm_id, sizeof(self)) == -1
+            ? MAP_FAILED
+            : mmap(nullptr, sizeof(self), PROT_READ | PROT_WRITE, MAP_SHARED, _shm_id, 0);
     if (map == MAP_FAILED) {
         ERR_EXIT("ERR: cannot write the shm canary");
     }
