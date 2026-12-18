@@ -14,7 +14,7 @@ Supported architectures:
 - ![ARM64](https://img.shields.io/badge/Linux_ARM64_/_aarch64-supported-50C878.svg)
 - ![RISC-V](https://img.shields.io/badge/Linux_RISC--V_(riscv64)-in_progress-orange.svg)
 
-- ![macOS](https://img.shields.io/badge/macOS_(Apple_silicon)-Experimental_(only_trough_PyCAPIO)-purple.svg)
+- ![macOS](https://img.shields.io/badge/macOS_(Apple_silicon)-Experimental_(only_through_PyCAPIO)-purple.svg)
 
 ## How it works
 
