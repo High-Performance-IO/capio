@@ -9,6 +9,9 @@
 #include <string_view>
 #include <sys/mman.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
@@ -247,6 +250,18 @@ off64_t computeAllocableMemQuota(const off64_t requested_size) {
             static_cast<unsigned long long>(cg_available));
         mem_available = std::min(mem_available, cg_available);
     }
+#elif defined(__APPLE__) // no /proc/meminfo: free, inactive and speculative pages are available
+    vm_statistics64_data_t vm{};
+    mach_msg_type_number_t vm_count = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm),
+                          &vm_count) != KERN_SUCCESS) {
+        LOG("Unable to query free memory, using requested size");
+        return requested_size;
+    }
+    uint64_t mem_available = (static_cast<uint64_t>(vm.free_count) + vm.inactive_count +
+                              vm.speculative_count) *
+                             static_cast<uint64_t>(getpagesize());
+    LOG("Host available memory is: %llu", static_cast<unsigned long long>(mem_available));
 #else // CAPIO_MEMORY_CHECKS_FULL (default)
     static const int meminfo_fd = ::open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
 

@@ -74,6 +74,22 @@ inline sem_t *capio_sem_open(const char *name, int flags, mode_t mode, unsigned 
 }
 inline int capio_sem_unlink(const char *name) { return sem_unlink(capio_ipc_name(name).c_str()); }
 
+// macOS has no sem_getvalue (it fails with ENOSYS): count by taking the tokens and giving them back
+// shortcut: another thread taking a token meanwhile makes the count too low, which is fine for the
+// tests and polling loops that use it, not for exact accounting
+inline int capio_sem_getvalue(sem_t *sem, int *value) {
+    int count = 0;
+    while (sem_trywait(sem) == 0) {
+        ++count;
+    }
+    for (int i = 0; i < count; ++i) {
+        sem_post(sem);
+    }
+    *value = count;
+    return 0;
+}
+
+#define sem_getvalue capio_sem_getvalue
 #define shm_open capio_shm_open
 #define shm_unlink capio_shm_unlink
 #define sem_open capio_sem_open

@@ -64,6 +64,9 @@ TEST(SemaphoreTest, ANamedSemaphoreCountsAndIsRemovedWithItsObject) {
 }
 
 TEST(SemaphoreTest, InvalidSemaphoresAreRefused) {
+#ifdef __APPLE__
+    GTEST_SKIP() << "macOS takes slashes in names and has its own limits on semaphore values";
+#endif
     EXPECT_THROW(NamedSemaphore("/no/slashes/inside", 0), std::runtime_error);
     EXPECT_THROW(Semaphore(static_cast<unsigned>(SEM_VALUE_MAX) + 1), std::runtime_error);
 
@@ -162,8 +165,10 @@ TEST(SharedMemoryTest, ACreatedSegmentIsFoundByName) {
 }
 
 TEST(SharedMemoryTest, SegmentsThatCannotBeMadeOrMappedAreRefused) {
+#ifndef __APPLE__ // macOS takes slashes in names
     EXPECT_THROW(create_shm("/no/slashes/inside", 8), std::runtime_error);
     EXPECT_THROW(get_shm_if_exist("/no/slashes/inside"), std::runtime_error);
+#endif
 
     const std::string negative = unique_name("shm");
     EXPECT_THROW(create_shm(negative, -1), std::runtime_error); // ftruncate
