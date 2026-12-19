@@ -32,8 +32,8 @@ warning.
 - `capio.discovery.config.mcast.address`, `.port`: Multicast discovery address and port (default `224.0.0.2`,
   `22334`).
 - `capio.discovery.config.fs.token_directory`: Token directory for `fs` discovery (default `.capio_tokens/`).
-- `capio.discovery.config.headscale.tag`, `.url`, `.api_key`: Tag of the CAPIO servers (default `tag:capio`) for
-  `headscale` discovery; optionally, Headscale server and API key to read the node list from its REST API.
+- `capio.discovery.config.headscale.tag`, `.url`, `.api_key`: Tag of the CAPIO servers (default `tag:` and the
+  workflow name, in lower case, e.g. `tag:capio` for `CAPIO`) for `headscale` discovery; optionally, Headscale server and API key to read the node list from its REST API.
 - `capio.location.query_timeout_ms`: How long a file lookup waits for the other servers to answer (default 5000).
 - `capio.location.requery_interval_ms`: How often a server waiting for a file to be created asks again (default 500).
 - `capio.polling.max_interval_ms`: Longest pause between two checks of a server waiting for a file, its data or its
@@ -78,8 +78,10 @@ libtailscale). Without it, the keys and names of this section do not exist.
 - `capio.backend.config.tailnet.control_url`, `.auth_key`, `.hostname`, `.port`, `.state_dir`: URL of Headscale, the
   pre-auth key to join it, name of this server in the tailnet (default: the host name of the machine, as for the other
   backends), port on which every server listens (default 7601), and where the node keeps its state.
-- `capio.discovery.config.headscale.tag`: tag of the nodes that are CAPIO servers (default `tag:capio`). The pre-auth
-  key is the only key needed: each server asks its own tailnet node for its peers.
+- `capio.discovery.config.headscale.tag`: tag of the nodes that are CAPIO servers (default `tag:` and the name of the
+  workflow, in lower case). Each server asks Headscale for it when it joins. No key is needed for the discovery: each
+  server asks its own tailnet node for its peers.
+- `auth_key` is optional too: without it, the server prints a URL to open to add the node (see [Tailnet](tailnet.md)).
 - `capio.discovery.config.headscale.url`, `.api_key`: optional, to read the node list from the REST API of Headscale
   instead.
 - `auth_key` and `api_key` are secrets: they can also be given as `CAPIO_TAILNET_AUTHKEY` and

@@ -200,8 +200,9 @@ constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP[] =
     "Base URL of the Headscale server, e.g. https://headscale.example.org ('headscale' "
     "discovery).";
 constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_TAG_HELP[] =
-    "Only the Headscale nodes with this tag are CAPIO servers ('headscale' discovery). Empty: "
-    "every node. The tag is the one of the pre-auth key that the servers join with.";
+    "Tag of the CAPIO servers in Headscale: the discovery connects only to the nodes with it, and "
+    "each server asks Headscale for it when it joins the tailnet ('tailnet' backend; the policy "
+    "must list it in tagOwners). Empty: 'tag:' and the name of the workflow (CAPIO_WORKFLOW_NAME).";
 constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_API_KEY_HELP[] =
     "Optional API key of Headscale, to read its node list from it ('headscale' discovery, needs "
     "url). Empty: the 'tailnet' backend lists the nodes, and the pre-auth key is the only key. It "
@@ -210,7 +211,7 @@ constexpr char CAPIO_SERVER_CONFIG_TAILNET_URL_HELP[] =
     "Base URL of the Headscale server that the 'tailnet' backend joins.";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_AUTH_KEY_HELP[] =
     "Pre-auth key to join the Headscale server ('tailnet' backend). It is a secret: "
-    "--print-config shows it.";
+    "--print-config shows it. Empty: the server prints a URL to open to add the node.";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_HOSTNAME_HELP[] =
     "Name of this server in the tailnet ('tailnet' backend). Empty: the host name of this machine "
     "(its first label, as a valid DNS name), like the node name of the other backends. It must be "
@@ -218,7 +219,8 @@ constexpr char CAPIO_SERVER_CONFIG_TAILNET_HOSTNAME_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_PORT_HELP[] =
     "Port on which every server listens inside the tailnet ('tailnet' backend).";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_STATE_DIR_HELP[] =
-    "Directory where the node of the 'tailnet' backend keeps its state.";
+    "Directory where the node of the 'tailnet' backend keeps its identity: with it, a server that "
+    "logged in by URL does not need to enroll again at the next start.";
 #endif
 constexpr char CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP[] =
     "Directory, shared by all nodes, where the servers leave their token files ('fs' "

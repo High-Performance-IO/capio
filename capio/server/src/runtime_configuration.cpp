@@ -11,6 +11,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <climits>
 #include <cstdlib>
@@ -98,7 +99,7 @@ const std::vector<Option> &options() {
 #ifdef CAPIO_HAS_TAILNET
         {"capio.discovery.config.headscale.url", std::string{},
          CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP},
-        {"capio.discovery.config.headscale.tag", std::string{"tag:capio"},
+        {"capio.discovery.config.headscale.tag", std::string{},
          CAPIO_SERVER_CONFIG_HEADSCALE_TAG_HELP},
         {"capio.discovery.config.headscale.api_key", std::string{},
          CAPIO_SERVER_CONFIG_HEADSCALE_API_KEY_HELP, "CAPIO_HEADSCALE_API_KEY"},
@@ -573,8 +574,16 @@ const std::string &RuntimeConfiguration::getHeadscaleUrl() const {
     return value<std::string>("capio.discovery.config.headscale.url");
 }
 
-const std::string &RuntimeConfiguration::getHeadscaleTag() const {
-    return value<std::string>("capio.discovery.config.headscale.tag");
+std::string RuntimeConfiguration::getHeadscaleTag() const {
+    const auto &configured = value<std::string>("capio.discovery.config.headscale.tag");
+    if (!configured.empty()) {
+        return configured;
+    }
+    std::string tag = "tag:";
+    for (const unsigned char c : value<std::string>("capiocl.workflow_name")) {
+        tag += std::isalnum(c) ? static_cast<char>(std::tolower(c)) : '-';
+    }
+    return tag;
 }
 
 const std::string &RuntimeConfiguration::getHeadscaleApiKey() const {

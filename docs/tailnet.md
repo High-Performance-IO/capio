@@ -189,12 +189,18 @@ create a new one before the next run. To revoke it early: `hs preauthkeys expire
 
 Reload the policy after editing it, without a restart: `docker kill -s HUP headscale`.
 
-### The pre-auth key must be tagged
+### The nodes must be tagged
 
-The servers find each other **only if their nodes have the tag** `tag:capio`. Without it they still join, and Headscale
-shows them online, but each one silently ignores the other. A server cannot tag itself: the node gets the tags of the
-pre-auth key it joins with, so a tagged key tags every server automatically. Nothing about the tag goes in the CAPIO
-configuration file.
+The servers find each other **only if their nodes have the tag** `capio.discovery.config.headscale.tag`, which defaults
+to `tag:` and the name of the workflow (`CAPIO_WORKFLOW_NAME`, in lower case: `tag:capio` for `CAPIO`). Without it they
+still join, and Headscale shows them online, but each one silently ignores the other.
+
+There are two ways to give the tag:
+
+- A tagged pre-auth key (`--tags`): every node that joins with it has the tag.
+- Nothing on the key: after joining, each server asks Headscale for the tag itself. Headscale gives it only if the
+  policy lets the user of the node have it, so put the tag in `tagOwners` for that user (the user that created the
+  key, or the one that logged in with the URL). If it does not, the server prints `This node did not get the tag ...`.
 
 If your Headscale user is not `capio`, use its name in `tagOwners` (e.g. `"alice@"`) and its ID in the commands above.
 
@@ -278,10 +284,15 @@ The names:
   label, lower case, as a valid DNS name: `Node_1.cluster.org` becomes `node-1`). Set
   `capio.backend.config.tailnet.hostname` to choose another one. Names must be **unique**: Headscale renames a duplicate
   (`node1-1`), and the servers would no longer find each other by name.
-- The discovery connects to the nodes that have the tag `capio.discovery.config.headscale.tag` (default `tag:capio`),
-  which is the tag of the pre-auth key: the names do not matter.
+- The discovery connects to the nodes that have the tag `capio.discovery.config.headscale.tag` (default `tag:` and the
+  workflow name, in lower case): the names do not matter.
 - All servers listen on the same port (`capio.backend.config.tailnet.port`, default 7601).
-- `capio.backend.config.tailnet.state_dir` (default `.capio_tailnet`) holds the node identity. Use a different directory
+- `capio.backend.config.tailnet.auth_key` is optional. Without it (and without `CAPIO_TAILNET_AUTHKEY`) the server prints
+  a URL and waits until you open it and add the node in Headscale: with OIDC configured in Headscale the URL asks you to
+  log in, and without it the page shows the `headscale nodes register` command to run. Such a node is not ephemeral: it
+  stays in Headscale (`hs nodes delete` removes it) when the server stops, and the next starts join without asking again.
+- `capio.backend.config.tailnet.state_dir` (default `.capio_tailnet`) holds the node identity, so that the node enrolls
+  only once. It is relative to the directory where the server starts: use an absolute path to start it from anywhere. Use a different directory
   for each server if several run in one place.
 
 ### What you should see
