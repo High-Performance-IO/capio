@@ -13,7 +13,6 @@
 
 #include "connect_recording_backend.hpp"
 #include "remote/discovery.hpp"
-#include "remote/tailnet_status.hpp"
 
 extern Backend *backend;
 

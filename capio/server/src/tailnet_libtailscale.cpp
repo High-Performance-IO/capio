@@ -10,8 +10,8 @@
 
 #include <tailscale.h>
 
-#include "remote/tailnet_status.hpp"
 #include "utils/common.hpp"
+#include "utils/http_client.hpp"
 
 namespace {
 /**
@@ -191,8 +191,8 @@ std::string TailnetBackend::LibtailscaleTransport::status() {
         throw std::runtime_error("the local API of the tailnet node is not available");
     }
     // The node is in this process: never through a proxy
-    return tailnet_http_get("http://" + local_api_address + "/localapi/v0/status",
-                            "Sec-Tailscale: localapi", ":" + local_api_password, false);
+    return HttpClient::get("http://" + local_api_address + "/localapi/v0/status",
+                           "Sec-Tailscale: localapi", ":" + local_api_password, false);
 }
 
 std::unique_ptr<TailnetBackend::Transport>
