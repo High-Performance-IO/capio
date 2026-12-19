@@ -56,6 +56,7 @@ class CapioRead {
      */
     static CPResult_t readvFs(int fd, const struct iovec *iov, int iovcnt);
 
+  public:
     /**
      * The bytes of the buffers of a vectored call.
      *
@@ -65,7 +66,6 @@ class CapioRead {
      */
     static off64_t iovLength(const struct iovec *iov, int iovcnt);
 
-  public:
     /**
      * read, at the file offset.
      *

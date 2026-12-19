@@ -20,6 +20,7 @@
 #include "handlers/capio_read.hpp"
 #include "handlers/capio_seek.hpp"
 #include "handlers/capio_stat.hpp"
+#include "handlers/capio_uring.hpp"
 #include "handlers/capio_write.hpp"
 
 #include "utils/thread_context.hpp"
@@ -285,6 +286,43 @@ class CapioSyscallAdapter {
      */
     static CPResult_t ioctl(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioProcess::ioctl(static_cast<int>(arg0), static_cast<unsigned long>(arg1), arg2);
+    }
+
+    /**
+     * io_uring_setup(entries, params).
+     *
+     * @return the result of the call, or CAPIO_TO_KERNEL
+     */
+    static CPResult_t ioUringSetup(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                   long arg5) {
+        return CapioUring::ioUringSetup(static_cast<unsigned>(arg0),
+                                        reinterpret_cast<io_uring_params *>(arg1));
+    }
+
+    /**
+     * io_uring_enter(fd, to_submit, min_complete, flags, arg, argsz).
+     *
+     * @return the result of the call, or CAPIO_TO_KERNEL
+     */
+    static CPResult_t ioUringEnter(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                   long arg5) {
+        const UringWaitArg wait{static_cast<unsigned>(arg3) & IORING_ENTER_EXT_ARG,
+                                reinterpret_cast<const void *>(arg4), static_cast<size_t>(arg5)};
+        return CapioUring::ioUringEnter(static_cast<int>(arg0), static_cast<unsigned>(arg1),
+                                        static_cast<unsigned>(arg2), static_cast<unsigned>(arg3),
+                                        wait);
+    }
+
+    /**
+     * io_uring_register(fd, opcode, arg, nr_args).
+     *
+     * @return the result of the call, or CAPIO_TO_KERNEL
+     */
+    static CPResult_t ioUringRegister(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                      long arg5) {
+        return CapioUring::ioUringRegister(static_cast<int>(arg0), static_cast<unsigned>(arg1),
+                                           reinterpret_cast<void *>(arg2),
+                                           static_cast<unsigned>(arg3));
     }
 
     /**
@@ -724,6 +762,15 @@ class CapioSyscallAdapter {
 #endif
 #ifdef SYS_ioctl
         table[SYS_ioctl] = ioctl;
+#endif
+#ifdef SYS_io_uring_setup
+        table[SYS_io_uring_setup] = ioUringSetup;
+#endif
+#ifdef SYS_io_uring_enter
+        table[SYS_io_uring_enter] = ioUringEnter;
+#endif
+#ifdef SYS_io_uring_register
+        table[SYS_io_uring_register] = ioUringRegister;
 #endif
 #ifdef SYS_lgetxattr
         table[SYS_lgetxattr] = lgetxattr;
