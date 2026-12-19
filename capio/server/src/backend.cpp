@@ -24,3 +24,5 @@ Backend::Backend(const unsigned int node_name_max_length)
 }
 
 const std::set<std::string> Backend::get_nodes() { return {node_name}; }
+
+std::string Backend::status() { return {}; }

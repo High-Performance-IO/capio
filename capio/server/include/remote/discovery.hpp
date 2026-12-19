@@ -1,7 +1,9 @@
 #ifndef CAPIO_DISCOVERY_HPP
 #define CAPIO_DISCOVERY_HPP
 
+#include "calf/StdOutLogger.h"
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -91,6 +93,16 @@ inline DiscoveryService *select_discovery_service() {
     if (config.getDiscoveryType() == CAPIO_MCAST_PROTO_FLAG) {
         return new DiscoveryService(std::make_unique<MulticastDiscoveryInterface>(
             config.getMulticastDiscoveryAddress(), config.getMulticastDiscoveryPort()));
+#ifdef CAPIO_HAS_TAILNET
+    } else if (config.getDiscoveryType() == CAPIO_HEADSCALE_PROTO_FLAG) {
+        try {
+            return new DiscoveryService(std::make_unique<HeadscaleDiscoveryInterface>(
+                config.getHeadscaleUrl(), config.getHeadscaleApiKey(), config.getHeadscaleTag()));
+        } catch (const std::exception &error) {
+            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Headscale discovery failed: %s", error.what());
+            exit(EXIT_FAILURE);
+        }
+#endif
     } else {
         return new DiscoveryService(
             std::make_unique<FSDiscoveryInterface>(config.getFsDiscoveryTokenDirectory()));
