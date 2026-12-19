@@ -178,6 +178,16 @@ if (CALF_FOUND AND COMMAND calf_enable_log)
     set(CAPIO_USE_EXTERNAL_CALF TRUE)
     message(STATUS "Using pre-installed CALF")
 else ()
+    # Protobuf backs the CALF logger, which is only active in Debug builds. In Release it is
+    # neither used nor needed, so it is not looked for, fetched or compiled. CALF declares the
+    # option first when it is fetched: the default must be set here. -DCALF_PROTOBUF=ON|OFF
+    # overrides it.
+    set(_CAPIO_CALF_PROTOBUF_DEFAULT ON)
+    if (CMAKE_BUILD_TYPE STREQUAL "Release")
+        set(_CAPIO_CALF_PROTOBUF_DEFAULT OFF)
+    endif ()
+    option(CALF_PROTOBUF "Build the Google Protobuf C++ logging component. Fallback to JSON logging when turned OFF" ${_CAPIO_CALF_PROTOBUF_DEFAULT})
+    unset(_CAPIO_CALF_PROTOBUF_DEFAULT)
     FetchContent_MakeAvailable(calf)
 endif ()
 
