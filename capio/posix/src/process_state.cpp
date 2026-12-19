@@ -43,6 +43,9 @@ const char *ProcessState::appName() {
 void ProcessState::announceInheritedDescriptorsFs() {
     START_LOG(ThreadContext::currentTid(), "call()");
     for (const int fd : fd_table->fds()) {
+        if (fd_table->object(fd) != nullptr) {
+            continue; // not a file: no path for the server
+        }
         client_requests->createFs(fd_table->path(fd), fd, CAPIO_FS_NOT_PRODUCED);
     }
 }

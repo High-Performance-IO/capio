@@ -1,5 +1,6 @@
 #include "utils/file_descriptor_table.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <new>
 
@@ -75,12 +76,16 @@ FileDescriptorTable::FileDescriptorTable(const long tid) {
 
 void FileDescriptorTable::createSnapshot(const long tid) const {
     const std::shared_lock lock(mutex());
-    const auto path = snapshotPath(tid);
-    if (_descriptors.empty()) {
+    const auto path  = snapshotPath(tid);
+    // The files only: an object is closed by the exec (it is close-on-exec), or is not for CAPIO
+    const auto files = static_cast<size_t>(
+        std::count_if(_descriptors.begin(), _descriptors.end(),
+                      [](const auto &entry) { return entry.second.object == nullptr; }));
+    if (files == 0) {
         removeSnapshot(path); // one left by an exec that failed
         return;
     }
-    const auto length = snapshotLength(_descriptors.size());
+    const auto length = snapshotLength(files);
     const long file =
         syscall_no_intercept(SYS_openat, AT_FDCWD, path.c_str(),
                              O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, S_IRUSR | S_IWUSR);
@@ -98,10 +103,13 @@ void FileDescriptorTable::createSnapshot(const long tid) const {
     }
     auto *header  = static_cast<SnapshotHeader *>(memory);
     auto *entries = reinterpret_cast<SnapshotEntry *>(header + 1);
-    header->count = _descriptors.size();
+    header->count = files;
     size_t i      = 0;
     std::unordered_map<const off64_t *, int> first_with_offset;
     for (const auto &[fd, descriptor] : _descriptors) {
+        if (descriptor.object != nullptr) {
+            continue;
+        }
         SnapshotEntry &entry = entries[i];
         entry.fd             = fd;
         entry.copy_of = first_with_offset.try_emplace(descriptor.offset.get(), static_cast<int>(i))
@@ -139,7 +147,13 @@ void FileDescriptorTable::protectAcrossFork() {
     // unlock it: the lock knows its owner by thread id, which the child has a new one of. So the
     // child gets a new lock, in the place of the old one.
     pthread_atfork([] { mutex().lock(); }, [] { mutex().unlock(); },
-                   [] { new (&mutex()) std::shared_mutex(); });
+                   [] {
+                       new (&mutex()) std::shared_mutex();
+                       // The threads that held the locks of the objects are gone
+                       if (fd_table != nullptr) {
+                           fd_table->afterFork();
+                       }
+                   });
 }
 
 void FileDescriptorTable::addPath(const std::string &path) {
@@ -153,7 +167,29 @@ void FileDescriptorTable::add(const int fd, const std::string &path, const off64
     _remove(fd);
     _paths[path].insert(fd);
     _descriptors.insert_or_assign(
-        fd, Descriptor{path, std::make_shared<off64_t>(offset), size, flags, cloexec});
+        fd, Descriptor{path, std::make_shared<off64_t>(offset), size, flags, cloexec, nullptr});
+}
+
+void FileDescriptorTable::addObject(const int fd, std::shared_ptr<DescriptorObject> object,
+                                    const bool cloexec) {
+    const std::lock_guard lock(mutex());
+    _remove(fd);
+    _descriptors.insert_or_assign(
+        fd, Descriptor{"", std::make_shared<off64_t>(0), 0, O_RDWR, cloexec, std::move(object)});
+}
+
+std::shared_ptr<DescriptorObject> FileDescriptorTable::object(const int fd) const {
+    const std::shared_lock lock(mutex());
+    const auto found = _descriptors.find(fd);
+    return found == _descriptors.end() ? nullptr : found->second.object;
+}
+
+void FileDescriptorTable::afterFork() {
+    for (const auto &[fd, descriptor] : _descriptors) {
+        if (descriptor.object != nullptr) {
+            descriptor.object->afterFork();
+        }
+    }
 }
 
 void FileDescriptorTable::dup(const int old_fd, const int new_fd, const bool cloexec) {
@@ -161,7 +197,9 @@ void FileDescriptorTable::dup(const int old_fd, const int new_fd, const bool clo
     Descriptor copy = _descriptors.at(old_fd);
     copy.cloexec    = cloexec;
     _remove(new_fd);
-    _paths[copy.path].insert(new_fd);
+    if (copy.object == nullptr) {
+        _paths[copy.path].insert(new_fd);
+    }
     _descriptors.insert_or_assign(new_fd, std::move(copy));
 }
 

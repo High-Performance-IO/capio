@@ -13,6 +13,8 @@
 
 #include <sys/types.h>
 
+#include "utils/descriptor_object.hpp"
+
 /**
  * @brief The CAPIO files of a process: which descriptors are open on which paths, with their
  * offset, size, flags and close-on-exec. Implemented in src/file_descriptor_table.cpp.
@@ -28,6 +30,11 @@
  * it: a thread that gets the number adds it, then tells the server, after the close of what had
  * the number before.
  *
+ * A descriptor can also stand for a DescriptorObject (e.g. an io_uring ring), not a file: it has no
+ * path, no data and no entry of the server, which ignores a descriptor it does not know. It is in
+ * the table so that close, close_range, dup, fork and exec treat it as the descriptor it is, and
+ * contains is true for it. Whoever needs to tell the two apart asks object.
+ *
  * The getters of one descriptor (path, offset, ...) throw std::out_of_range if it is not in the
  * table: check with contains first, or use findPath.
  *
@@ -42,6 +49,7 @@ class FileDescriptorTable final {
         off64_t size;
         int flags;
         bool cloexec;
+        std::shared_ptr<DescriptorObject> object; ///< what it stands for if not a file: no path
     };
 
     std::unordered_map<int, Descriptor> _descriptors;
@@ -138,8 +146,19 @@ class FileDescriptorTable final {
     void add(int fd, const std::string &path, off64_t offset, off64_t size, int flags,
              bool cloexec);
 
-    /// @brief Make @p new_fd a copy of @p old_fd, sharing its offset, in place of what @p new_fd
-    /// was
+    /// @brief Add the descriptor @p fd of @p object, in place of what @p fd was. Opened with
+    /// O_RDWR, as @p cloexec says
+    void addObject(int fd, std::shared_ptr<DescriptorObject> object, bool cloexec = true);
+
+    /// @brief The object of @p fd, or nullptr if @p fd is a file, or not in the table
+    [[nodiscard]] std::shared_ptr<DescriptorObject> object(int fd) const;
+
+    /// @brief In the child of a fork, tell the objects (see DescriptorObject::afterFork). The lock
+    /// of the table is free there: the child has one thread.
+    void afterFork();
+
+    /// @brief Make @p new_fd a copy of @p old_fd, sharing its offset (a file) or its object, in
+    /// place of what @p new_fd was
     void dup(int old_fd, int new_fd, bool cloexec);
 
     /// @brief Forget the descriptor @p fd, if it is in the table
@@ -176,11 +195,12 @@ class FileDescriptorTable final {
     /// directory and the descriptors open on all of them
     void renamePath(const std::string &old_path, const std::string &new_path);
 
+    /// @brief Whether @p fd is in the table: a CAPIO file, or an object (see object)
     [[nodiscard]] bool contains(int fd) const;
 
     [[nodiscard]] bool containsPath(const std::string &path) const;
 
-    /// @brief All the descriptors in the table
+    /// @brief All the descriptors in the table, the objects too
     [[nodiscard]] std::vector<int> fds() const;
 
     /// @return a copy: another thread may close @p fd meanwhile
