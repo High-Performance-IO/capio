@@ -101,12 +101,11 @@ inline Backend *select_backend(int argc, char *argv[]) {
                                                  ? tailnet_hostname_from(host.data())
                                                  : configuration.getTailnetHostname();
         try {
-            return new TailnetBackend(
-                make_libtailscale_transport(configuration.getTailnetControlUrl(),
-                                            configuration.getTailnetAuthKey(), tailnet_hostname,
-                                            configuration.getTailnetStateDir(),
-                                            configuration.getHeadscaleTag()),
-                tailnet_hostname, configuration.getTailnetPort());
+            return new TailnetBackend(std::make_unique<LibtailscaleTransport>(
+                                          configuration.getTailnetControlUrl(),
+                                          configuration.getTailnetAuthKey(), tailnet_hostname,
+                                          configuration.getTailnetStateDir()),
+                                      tailnet_hostname, configuration.getTailnetPort());
         } catch (const std::exception &error) {
             CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Tailnet backend failed: %s", error.what());
             exit(EXIT_FAILURE);

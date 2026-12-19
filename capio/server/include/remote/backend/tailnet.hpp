@@ -122,19 +122,4 @@ class TailnetBackend : public Backend {
  */
 std::string tailnet_hostname_from(const std::string &host_name);
 
-#ifdef CAPIO_HAS_LIBTAILSCALE
-/**
- * @brief Join a Headscale tailnet with libtailscale, without root and without a TUN device.
- * @param auth_key Pre-auth key (never logged). Empty: the node logs in by a URL, which is printed.
- * @param tag Tag that the node asks Headscale for once it has joined (empty: none). Headscale gives
- * it only if the policy lets the user of the node have it (`tagOwners`).
- * @throws std::runtime_error If the node cannot join the tailnet.
- */
-std::unique_ptr<TailnetTransport> make_libtailscale_transport(const std::string &control_url,
-                                                              const std::string &auth_key,
-                                                              const std::string &hostname,
-                                                              const std::string &state_dir,
-                                                              const std::string &tag);
-#endif
-
 #endif // CAPIO_SERVER_REMOTE_BACKEND_TAILNET_HPP

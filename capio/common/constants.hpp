@@ -194,8 +194,8 @@ constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP[] =
     "discovery).";
 constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_TAG_HELP[] =
     "Tag of the CAPIO servers in Headscale: the discovery connects only to the nodes with it, and "
-    "each server asks Headscale for it when it joins the tailnet ('tailnet' backend; the policy "
-    "must list it in tagOwners). Empty: 'tag:' and the name of the workflow (CAPIO_WORKFLOW_NAME).";
+    "the nodes get it from their pre-auth key, or by hand in Headscale. Empty: 'tag:' and the name "
+    "of the workflow (CAPIO_WORKFLOW_NAME).";
 constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_API_KEY_HELP[] =
     "Optional API key of Headscale, to read its node list from it ('headscale' discovery, needs "
     "url). Empty: the 'tailnet' backend lists the nodes, and the pre-auth key is the only key. It "

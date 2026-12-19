@@ -122,25 +122,6 @@ std::vector<HeadscalePeer> parse_tailnet_status(const std::string &json, const s
     return peers;
 }
 
-bool tailnet_status_has_tag(const std::string &json, const std::string &tag) {
-    YAML::Node root;
-    try {
-        root = YAML::Load(json);
-    } catch (const YAML::Exception &error) {
-        throw std::runtime_error(std::string{"tailnet status is not valid JSON: "} + error.what());
-    }
-    if (!root.IsMap() || !root["Self"].IsDefined()) {
-        throw std::runtime_error("not a tailnet status");
-    }
-    const YAML::Node tags = root["Self"]["Tags"];
-    if (!tags.IsDefined() || !tags.IsSequence()) {
-        return false;
-    }
-    return std::any_of(tags.begin(), tags.end(), [&](const YAML::Node &item) {
-        return item.IsScalar() && item.Scalar() == tag;
-    });
-}
-
 std::string headscale_peer_token(const std::string &own_token, const std::string &peer_name) {
     const auto first = own_token.find(':');
     const auto last  = own_token.rfind(':');

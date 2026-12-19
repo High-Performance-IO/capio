@@ -40,14 +40,6 @@ std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json, const 
 std::vector<HeadscalePeer> parse_tailnet_status(const std::string &json, const std::string &tag);
 
 /**
- * @brief Whether this node, in a tailnet status, has a tag (in `Self`).
- * @param json The status, as for parse_tailnet_status().
- * @param tag Tag to look for, e.g. "tag:capio".
- * @throws std::runtime_error If @p json is not a status.
- */
-bool tailnet_status_has_tag(const std::string &json, const std::string &tag);
-
-/**
  * @brief Build the token that the tailnet backend accepts in connect_to().
  * @param own_token Token advertised by this server: "tailnet:<host>:<port>".
  * @param peer_name Headscale name of the peer.
