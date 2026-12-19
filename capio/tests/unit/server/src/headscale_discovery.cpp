@@ -87,8 +87,9 @@ TEST(HeadscaleDiscoveryTest, anApiKeyNeedsTheUrl) {
 namespace {
 // Answer of a real Headscale v0.29.8: two nodes tagged tag:capio (with ordinary host names) and a
 // personal laptop
-const char *const REAL_HEADSCALE_ANSWER = R"JSON({"nodes":[{"id":"2","ipAddresses":["100.64.0.2","fd7a:115c:a1e0::2"],"name":"laptop","user":{"id":"1","name":"capio","createdAt":"2026-12-11T20:58:52.375541008Z","displayName":"","email":"","providerId":"","provider":"","profilePicUrl":""},"givenName":"laptop","online":true,"tags":[]},{"id":"1","ipAddresses":["100.64.0.1","fd7a:115c:a1e0::1"],"name":"my-host-1","user":{"id":"2147455555","name":"tagged-devices","createdAt":"0001-01-01T00:00:00Z","displayName":"Tagged Devices","email":"","providerId":"","provider":"","profilePicUrl":""},"givenName":"my-host-1","online":true,"tags":["tag:capio"]},{"id":"3","ipAddresses":["100.64.0.3","fd7a:115c:a1e0::3"],"name":"my-host-2","user":{"id":"2147455555","name":"tagged-devices","createdAt":"0001-01-01T00:00:00Z","displayName":"Tagged Devices","email":"","providerId":"","provider":"","profilePicUrl":""},"givenName":"my-host-2","online":true,"tags":["tag:capio"]}]})JSON";
-}
+const char *const REAL_HEADSCALE_ANSWER =
+    R"JSON({"nodes":[{"id":"2","ipAddresses":["100.64.0.2","fd7a:115c:a1e0::2"],"name":"laptop","user":{"id":"1","name":"capio","createdAt":"2026-12-11T20:58:52.375541008Z","displayName":"","email":"","providerId":"","provider":"","profilePicUrl":""},"givenName":"laptop","online":true,"tags":[]},{"id":"1","ipAddresses":["100.64.0.1","fd7a:115c:a1e0::1"],"name":"my-host-1","user":{"id":"2147455555","name":"tagged-devices","createdAt":"0001-01-01T00:00:00Z","displayName":"Tagged Devices","email":"","providerId":"","provider":"","profilePicUrl":""},"givenName":"my-host-1","online":true,"tags":["tag:capio"]},{"id":"3","ipAddresses":["100.64.0.3","fd7a:115c:a1e0::3"],"name":"my-host-2","user":{"id":"2147455555","name":"tagged-devices","createdAt":"0001-01-01T00:00:00Z","displayName":"Tagged Devices","email":"","providerId":"","provider":"","profilePicUrl":""},"givenName":"my-host-2","online":true,"tags":["tag:capio"]}]})JSON";
+} // namespace
 
 TEST(HeadscaleDiscoveryTest, parsesTheAnswerOfARealHeadscale) {
     const auto peers = parse_headscale_nodes(REAL_HEADSCALE_ANSWER, "tag:capio");
@@ -134,7 +135,7 @@ class FakeHeadscale {
                 if (client < 0) {
                     continue;
                 }
-                char buffer[4096] = {0};
+                char buffer[4096]  = {0};
                 const ssize_t size = recv(client, buffer, sizeof(buffer) - 1, 0);
                 const std::string request(buffer, size > 0 ? static_cast<size_t>(size) : 0);
                 ++requests;
@@ -143,8 +144,9 @@ class FakeHeadscale {
                     request.find("Authorization: Bearer " + valid_key + "\r\n") !=
                         std::string::npos) {
                     const std::lock_guard guard(lock);
-                    answer = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
-                             std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                    answer =
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                        std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
                 } else {
                     ++unauthorized;
                     answer = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\n"
@@ -198,7 +200,8 @@ TEST(HeadscaleDiscoveryTest, connectsToTheOnlineCapioPeersOnly) {
         const std::string output = testing::internal::GetCapturedStdout();
 
         EXPECT_TRUE(found);
-        EXPECT_FALSE(peers.connectedTo("tailnet:my-host-1:7601")) << "a server must not dial itself";
+        EXPECT_FALSE(peers.connectedTo("tailnet:my-host-1:7601"))
+            << "a server must not dial itself";
         EXPECT_FALSE(peers.connectedTo("tailnet:laptop:7601"));
         // Yellow line, once, when the server is discovered
         const std::string yellow = "\033[1;33m";
@@ -324,7 +327,8 @@ TEST(HeadscaleDiscoveryTest, withoutAnApiKeyAnotherBackendIsAnError) {
 #endif // CAPIO_HAS_TAILNET
 
 TEST(HeadscaleDiscoveryTest, theTagOfThisNodeIsReadFromTheStatus) {
-    EXPECT_TRUE(tailnet_status_has_tag(R"({"Self":{"Tags":["tag:a","tag:wf"]},"Peer":null})", "tag:wf"));
+    EXPECT_TRUE(
+        tailnet_status_has_tag(R"({"Self":{"Tags":["tag:a","tag:wf"]},"Peer":null})", "tag:wf"));
     EXPECT_FALSE(tailnet_status_has_tag(R"({"Self":{"Tags":["tag:a"]}})", "tag:wf"));
     // A node without tags has none in its status, or null
     EXPECT_FALSE(tailnet_status_has_tag(R"({"Self":{"Tags":null}})", "tag:wf"));

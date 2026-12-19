@@ -8,8 +8,8 @@
 #include <deque>
 #include <map>
 #include <mutex>
-#include <string>
 #include <poll.h>
+#include <string>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
@@ -466,8 +466,7 @@ TEST(TailnetBackendProtocolTest, theServerRefusesToStartWithoutAListener) {
         int accept(int) override { return -1; }
         int dial(const std::string &, unsigned int) override { return -1; }
     };
-    EXPECT_THROW(TailnetBackend(std::make_unique<NoListen>(), "capio-a", 7601),
-                 std::runtime_error);
+    EXPECT_THROW(TailnetBackend(std::make_unique<NoListen>(), "capio-a", 7601), std::runtime_error);
 }
 
 TEST(TailnetBackendProtocolTest, aFailedDialIsReportedAndRetriedAtTheNextDiscovery) {

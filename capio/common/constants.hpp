@@ -40,11 +40,11 @@ constexpr long CAPIO_LOCATION_REQUERY_INTERVAL_DEFAULT_MS = 500;
 constexpr long CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS         = 100;
 
 // CAPIO available discovery service
-constexpr char CAPIO_MCAST_PROTO_FLAG[]           = "mcast";
-constexpr char CAPIO_FS_PROTO_FLAG[]              = "fs";
+constexpr char CAPIO_MCAST_PROTO_FLAG[] = "mcast";
+constexpr char CAPIO_FS_PROTO_FLAG[]    = "fs";
 #ifdef CAPIO_HAS_TAILNET
-constexpr char CAPIO_HEADSCALE_PROTO_FLAG[]       = "headscale";
-constexpr int CAPIO_TAILNET_DEFAULT_PORT          = 7601;
+constexpr char CAPIO_HEADSCALE_PROTO_FLAG[] = "headscale";
+constexpr int CAPIO_TAILNET_DEFAULT_PORT    = 7601;
 #endif
 constexpr char CAPIO_FS_DEFAULT_TOKEN_DIRECTORY[] = ".capio_tokens/";
 
