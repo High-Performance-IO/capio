@@ -324,7 +324,6 @@ TEST(HeadscaleDiscoveryTest, withoutAnApiKeyAnotherBackendIsAnError) {
     EXPECT_THROW(discovery.start(OWN_TOKEN, 50), std::runtime_error);
     backend = nullptr;
 }
-#endif // CAPIO_HAS_TAILNET
 
 TEST(HeadscaleDiscoveryTest, theTagOfThisNodeIsReadFromTheStatus) {
     EXPECT_TRUE(
@@ -336,3 +335,5 @@ TEST(HeadscaleDiscoveryTest, theTagOfThisNodeIsReadFromTheStatus) {
     EXPECT_THROW(tailnet_status_has_tag("{}", "tag:wf"), std::runtime_error);
     EXPECT_THROW(tailnet_status_has_tag("{not json", "tag:wf"), std::runtime_error);
 }
+
+#endif // CAPIO_HAS_TAILNET
