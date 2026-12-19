@@ -10,11 +10,13 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include <linux/io_uring.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 
-#if defined(SYS_io_uring_setup)
+#include "common/constants.hpp"
+
+#if defined(CAPIO_HAS_IO_URING) && defined(SYS_io_uring_setup)
+#include <linux/io_uring.h>
 
 #include "handlers/capio_uring.hpp"
 #include "utils/common.hpp"

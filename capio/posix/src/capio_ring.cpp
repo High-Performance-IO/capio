@@ -1,5 +1,6 @@
 #include "utils/capio_ring.hpp"
 
+#ifdef CAPIO_HAS_IO_URING
 #include <algorithm>
 #include <cerrno>
 
@@ -297,3 +298,5 @@ long CapioRing::wait(const unsigned minComplete, const UringWaitArg &waitArg,
     }
     return 0;
 }
+
+#endif // CAPIO_HAS_IO_URING

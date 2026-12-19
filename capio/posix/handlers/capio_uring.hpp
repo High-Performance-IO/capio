@@ -1,6 +1,9 @@
 #ifndef CAPIO_POSIX_HANDLERS_CAPIO_URING_HPP
 #define CAPIO_POSIX_HANDLERS_CAPIO_URING_HPP
 
+#include "common/constants.hpp"
+
+#ifdef CAPIO_HAS_IO_URING
 #include <cstdint>
 #include <memory>
 
@@ -247,5 +250,7 @@ class CapioUring {
      */
     static CPResult_t ioUringRegister(int ringFd, unsigned opcode, void *arg, unsigned count);
 };
+
+#endif // CAPIO_HAS_IO_URING
 
 #endif // CAPIO_POSIX_HANDLERS_CAPIO_URING_HPP

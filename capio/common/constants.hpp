@@ -12,6 +12,11 @@
 #include <linux/close_range.h>
 #endif
 
+// io_uring is in the kernel headers since Linux 5.1: without them, CAPIO does not serve it
+#if __has_include(<linux/io_uring.h>)
+#define CAPIO_HAS_IO_URING 1
+#endif
+
 #include "common/dirent.hpp"
 
 // Missing from older kernel headers and C libraries, e.g. those of RHEL 8

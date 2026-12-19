@@ -288,6 +288,7 @@ class CapioSyscallAdapter {
         return CapioProcess::ioctl(static_cast<int>(arg0), static_cast<unsigned long>(arg1), arg2);
     }
 
+#ifdef CAPIO_HAS_IO_URING
     /**
      * io_uring_setup(entries, params).
      *
@@ -324,6 +325,7 @@ class CapioSyscallAdapter {
                                            reinterpret_cast<void *>(arg2),
                                            static_cast<unsigned>(arg3));
     }
+#endif // CAPIO_HAS_IO_URING
 
     /**
      * sync_file_range and sync_file_range2, which both take the descriptor first.
@@ -763,13 +765,13 @@ class CapioSyscallAdapter {
 #ifdef SYS_ioctl
         table[SYS_ioctl] = ioctl;
 #endif
-#ifdef SYS_io_uring_setup
+#if defined(CAPIO_HAS_IO_URING) && defined(SYS_io_uring_setup)
         table[SYS_io_uring_setup] = ioUringSetup;
 #endif
-#ifdef SYS_io_uring_enter
+#if defined(CAPIO_HAS_IO_URING) && defined(SYS_io_uring_enter)
         table[SYS_io_uring_enter] = ioUringEnter;
 #endif
-#ifdef SYS_io_uring_register
+#if defined(CAPIO_HAS_IO_URING) && defined(SYS_io_uring_register)
         table[SYS_io_uring_register] = ioUringRegister;
 #endif
 #ifdef SYS_lgetxattr

@@ -12,7 +12,6 @@
 
 #include <fcntl.h>
 #include <linux/close_range.h>
-#include <linux/io_uring.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -20,6 +19,12 @@
 #include <unistd.h>
 
 #include "helpers.hpp"
+
+#include "common/constants.hpp"
+
+#ifdef CAPIO_HAS_IO_URING
+
+#include <linux/io_uring.h>
 
 namespace {
 
@@ -550,3 +555,5 @@ TEST(SystemCallTest, TestIoUringARingReplacedByDup2FreesItsNumber) {
     EXPECT_EQ(close(fd), 0);
     EXPECT_EQ(unlink(PATHNAME), 0);
 }
+
+#endif // CAPIO_HAS_IO_URING

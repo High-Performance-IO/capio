@@ -1,5 +1,6 @@
 #include "handlers/capio_uring.hpp"
 
+#ifdef CAPIO_HAS_IO_URING
 #include <algorithm>
 #include <filesystem>
 #include <mutex>
@@ -463,3 +464,5 @@ CPResult_t CapioUring::ioUringRegister(const int ringFd, const unsigned opcode, 
     }
     return r;
 }
+
+#endif // CAPIO_HAS_IO_URING

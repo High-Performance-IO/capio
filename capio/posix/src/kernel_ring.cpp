@@ -1,5 +1,6 @@
 #include "utils/kernel_ring.hpp"
 
+#ifdef CAPIO_HAS_IO_URING
 #include <algorithm>
 #include <cerrno>
 
@@ -58,3 +59,5 @@ void KernelRing::destroy() {
     }
     *this = KernelRing{};
 }
+
+#endif // CAPIO_HAS_IO_URING

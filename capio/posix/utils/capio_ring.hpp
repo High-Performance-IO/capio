@@ -1,6 +1,9 @@
 #ifndef CAPIO_POSIX_UTILS_CAPIO_RING_HPP
 #define CAPIO_POSIX_UTILS_CAPIO_RING_HPP
 
+#include "common/constants.hpp"
+
+#ifdef CAPIO_HAS_IO_URING
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -204,5 +207,7 @@ class CapioRing : public DescriptorObject {
     long wait(unsigned minComplete, const UringWaitArg &waitArg,
               std::unique_lock<std::mutex> &ringLock);
 };
+
+#endif // CAPIO_HAS_IO_URING
 
 #endif // CAPIO_POSIX_UTILS_CAPIO_RING_HPP
