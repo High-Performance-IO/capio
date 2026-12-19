@@ -57,24 +57,24 @@ constexpr const long long CAPIO_REPLY_EXCLUDED = -0x7ff000000000CA12LL;
 
 /*REQUESTS FOR SERVER TO SERVER COMMUNICATION*/
 
-constexpr const int CAPIO_SERVER_REQUEST_READ                  = 0;
-constexpr const int CAPIO_SERVER_REQUEST_READ_REPLY            = 1;
-constexpr const int CAPIO_SERVER_REQUEST_STAT                  = 2;
-constexpr const int CAPIO_SERVER_REQUEST_STAT_REPLY            = 3;
-constexpr const int CAPIO_SERVER_REQUEST_COPY_FILE_RANGE       = 4;
-constexpr const int CAPIO_SERVER_REQUEST_COPY_FILE_RANGE_REPLY = 5;
-constexpr const int CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE     = 6;
-constexpr const int CAPIO_SERVER_REQUEST_LOCATION_FORGET       = 7;
-constexpr const int CAPIO_SERVER_REQUEST_LOCATION_QUERY        = 8;
-constexpr const int CAPIO_SERVER_REQUEST_LOCATION_ANSWER       = 9;
-constexpr const int CAPIO_SERVER_REQUEST_UNLINK                = 10;
-constexpr const int CAPIO_SERVER_REQUEST_UNLINK_REPLY          = 11;
-constexpr const int CAPIO_SERVER_REQUEST_RENAME                = 12;
-constexpr const int CAPIO_SERVER_REQUEST_RENAME_REPLY          = 13;
-constexpr const int CAPIO_SERVER_REQUEST_WRITE                 = 14;
-constexpr const int CAPIO_SERVER_REQUEST_CLOSE                 = 15;
-constexpr const int CAPIO_SERVER_REQUEST_CREATE                = 16;
-constexpr const int CAPIO_SERVER_REQUEST_SETATTR               = 17;
+constexpr const int CAPIO_SERVER_REQUEST_READ                   = 0;
+constexpr const int CAPIO_SERVER_REQUEST_READ_REPLY             = 1;
+constexpr const int CAPIO_SERVER_REQUEST_STAT                   = 2;
+constexpr const int CAPIO_SERVER_REQUEST_STAT_REPLY             = 3;
+constexpr const int CAPIO_SERVER_REQUEST_COPY_FILE_RANGE        = 4;
+constexpr const int CAPIO_SERVER_REQUEST_COPY_FILE_RANGE_REPLY  = 5;
+constexpr const int CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE      = 6;
+constexpr const int CAPIO_SERVER_REQUEST_LOCATION_FORGET        = 7;
+constexpr const int CAPIO_SERVER_REQUEST_LOCATION_QUERY         = 8;
+constexpr const int CAPIO_SERVER_REQUEST_LOCATION_ANSWER        = 9;
+constexpr const int CAPIO_SERVER_REQUEST_UNLINK                 = 10;
+constexpr const int CAPIO_SERVER_REQUEST_UNLINK_REPLY           = 11;
+constexpr const int CAPIO_SERVER_REQUEST_RENAME                 = 12;
+constexpr const int CAPIO_SERVER_REQUEST_RENAME_REPLY           = 13;
+constexpr const int CAPIO_SERVER_REQUEST_WRITE                  = 14;
+constexpr const int CAPIO_SERVER_REQUEST_CLOSE                  = 15;
+constexpr const int CAPIO_SERVER_REQUEST_CREATE                 = 16;
+constexpr const int CAPIO_SERVER_REQUEST_SETATTR                = 17;
 constexpr const int CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD    = 18;
 constexpr const int CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE = 19;
 

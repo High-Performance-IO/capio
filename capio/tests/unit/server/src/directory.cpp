@@ -93,6 +93,13 @@ const std::string NODE_B = "node-b";
 class PeersBackend : public RecordingBackend {
   public:
     const std::set<std::string> get_nodes() override { return {node_name, NODE_A, NODE_B}; }
+
+    /// @brief The request with @p code about @p path, as the servers send it
+    static std::string request(const int code, const std::string &path) {
+        char header[8];
+        snprintf(header, sizeof(header), "%04d ", code);
+        return header + path;
+    }
 };
 } // namespace
 
@@ -129,12 +136,6 @@ class RootDirectoryTest : public testing::Test {
         client_manager->removeClient(TID);
     }
 
-    static std::string request(const int code, const std::string &path) {
-        char header[8];
-        snprintf(header, sizeof(header), "%04d ", code);
-        return header + path;
-    }
-
     /// @brief The targets of the requests sent so far, with the request they were sent
     std::multimap<std::string, std::string> sent() {
         std::multimap<std::string, std::string> result;
@@ -156,7 +157,7 @@ TEST_F(RootDirectoryTest, aFileInTheRootIsAddedToTheListingOfEveryOtherServer) {
     EXPECT_EQ(listed(), before + 1);
     const auto requests = sent();
     ASSERT_EQ(requests.size(), 2u);
-    const auto add = request(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD, file);
+    const auto add = PeersBackend::request(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD, file);
     EXPECT_EQ(requests.count(NODE_A), 1u);
     EXPECT_EQ(requests.find(NODE_A)->second, add);
     EXPECT_EQ(requests.count(NODE_B), 1u);
@@ -174,7 +175,7 @@ TEST_F(RootDirectoryTest, aRemovedFileLeavesTheListingOfEveryOtherServer) {
 
     EXPECT_EQ(listed(), listed_with_file - 1);
     ASSERT_EQ(recording.count(), sent_before + 2);
-    const auto remove = request(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, file);
+    const auto remove = PeersBackend::request(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, file);
     EXPECT_EQ(recording.message(sent_before)->first, remove);
     EXPECT_EQ(recording.message(sent_before + 1)->first, remove);
 }
@@ -182,14 +183,14 @@ TEST_F(RootDirectoryTest, aRemovedFileLeavesTheListingOfEveryOtherServer) {
 TEST_F(RootDirectoryTest, anEntryThatAnotherServerSendsIsNotSentOnToTheOthers) {
     const size_t before = listed();
 
-    remote_directory_entry_add_handler(
-        RemoteRequest(request(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD, file), NODE_A));
+    remote_directory_entry_add_handler(RemoteRequest(
+        PeersBackend::request(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD, file), NODE_A));
     EXPECT_EQ(listed(), before + 1);
     // The sender told every server: sending it on would make the servers repeat it forever
     EXPECT_EQ(recording.count(), 0u);
 
-    remote_directory_entry_remove_handler(
-        RemoteRequest(request(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, file), NODE_A));
+    remote_directory_entry_remove_handler(RemoteRequest(
+        PeersBackend::request(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, file), NODE_A));
     EXPECT_EQ(listed(), before);
     EXPECT_EQ(recording.count(), 0u);
 }
@@ -207,6 +208,61 @@ TEST_F(RootDirectoryTest, aDirectoryThisServerHoldsIsNotSentToTheOthers) {
     storage_manager->removeLocalDirectoryEntry(dir);
     storage_manager->remove(dir);
     home_node_service->forget(dir, backend->get_node_name());
+}
+
+/*
+ * A directory whose home is another server: what this server sends it, and what it ignores.
+ */
+class DirectoryOfAnotherServerTest : public testing::Test {
+  protected:
+    static constexpr pid_t TID = 6163;
+    PeersBackend recording;
+    ScopedTestBackend scoped{&recording};
+    std::string dir;
+
+    void SetUp() override {
+        static int run = 0;
+        dir            = "/another_server_dir_" + std::to_string(run++);
+        client_manager->registerClient(TID, "writer");
+    }
+
+    void TearDown() override {
+        if (storage_manager->tryGet(dir)) {
+            storage_manager->remove(dir);
+        }
+        home_node_service->forget(dir, NODE_A);
+        client_manager->removeClient(TID);
+    }
+};
+
+TEST_F(DirectoryOfAnotherServerTest, aRemovedFileIsRemovedFromTheListingOfTheHome) {
+    home_node_service->learn(dir, NODE_A);
+    storage_manager->updateDirectory(TID, dir + "/file"); // leaves the stand-in
+    const size_t sent_before = recording.count();
+
+    storage_manager->removeFromDirectory(dir + "/file");
+
+    ASSERT_EQ(recording.count(), sent_before + 1);
+    const auto message = recording.message(sent_before);
+    EXPECT_EQ(message->second, NODE_A);
+    EXPECT_EQ(message->first,
+              PeersBackend::request(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, dir + "/file"));
+    EXPECT_EQ(storage_manager->get(dir).getCurrentDirectoryFileCount(), 0u);
+}
+
+TEST_F(DirectoryOfAnotherServerTest, anEntryForADirectoryThisServerDoesNotHoldIsIgnored) {
+    EXPECT_NO_THROW(storage_manager->addRemoteDirectoryEntry(dir + "/file"));
+
+    EXPECT_FALSE(storage_manager->tryGet(dir)) << "the entry made a directory";
+    EXPECT_EQ(recording.count(), 0u);
+}
+
+TEST_F(DirectoryOfAnotherServerTest,
+       anEntryRemovedFromADirectoryThisServerDoesNotHoldChangesNothing) {
+    EXPECT_NO_THROW(storage_manager->removeLocalDirectoryEntry(dir + "/file"));
+
+    EXPECT_FALSE(storage_manager->tryGet(dir));
+    EXPECT_EQ(recording.count(), 0u);
 }
 
 #endif // CAPIO_SERVER_DIRECTORY_TEST_HPP
