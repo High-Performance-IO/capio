@@ -110,29 +110,23 @@ long CapioDescriptor::fcntlLock(int fd, int cmd, struct flock *lock) {
 }
 
 CPResult_t CapioDescriptor::dup(const int fd) {
-
     START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
-    if (fd_table->contains(fd)) {
-        int res;
-        MEMORY_MODE({
-            res = open("/dev/null", O_WRONLY);
-            if (res == -1) {
-                return -errno;
-            }
-        })
-        FS_MODE({
-            res = static_cast<int>(syscall_no_intercept(SYS_dup, fd));
-            if (res < 0) {
-                return res;
-            }
-        })
-        fd_table->dup(fd, res, false);
-        client_requests->dup(fd, res);
-
-        return res;
+    if (!fd_table->contains(fd)) {
+        return CAPIO_TO_KERNEL;
     }
-    return CAPIO_TO_KERNEL;
+    // The kernel copies the descriptor when a file of the kernel is behind it: always in the FS
+    // variant, and for a ring in both. In the memory variant nothing is behind a CAPIO descriptor,
+    // and the copy is a placeholder that only holds the number
+    bool kernel_copy = fd_table->object(fd) != nullptr;
+    FS_MODE({ kernel_copy = true; })
+    const long res = kernel_copy ? syscall_no_intercept(SYS_dup, fd) : open("/dev/null", O_WRONLY);
+    if (res < 0) {
+        return kernel_copy ? res : -errno;
+    }
+    fd_table->dup(fd, static_cast<int>(res), false);
+    client_requests->dup(fd, static_cast<int>(res));
+    return res;
 }
 
 CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {

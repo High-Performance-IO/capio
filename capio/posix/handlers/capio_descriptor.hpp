@@ -82,6 +82,8 @@ class CapioDescriptor {
     /**
      * dup of a CAPIO descriptor: the copy is a descriptor of /dev/null in the memory variant, and
      * of the kernel's dup in the FS one. It shares the offset of @p fd, and the server is told.
+     * The descriptor of an io_uring ring is copied by the kernel in both variants, and the copy
+     * shares the ring.
      *
      * @param fd the descriptor to copy
      * @return the number of the copy, a negated errno, or CAPIO_TO_KERNEL if @p fd is not a CAPIO
