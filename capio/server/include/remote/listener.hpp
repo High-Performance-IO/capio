@@ -94,11 +94,9 @@ inline void select_backend(int argc, char *argv[]) {
 #ifdef CAPIO_HAS_LIBTAILSCALE
         LOG("backend selected: tailnet");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with tailnet backend");
-        if (configuration.getTailnetControlUrl().empty() ||
-            configuration.getTailnetAuthKey().empty()) {
+        if (configuration.getTailnetControlUrl().empty()) {
             CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
-                             "The tailnet backend needs capio.backend.config.tailnet.control_url "
-                             "and capio.backend.config.tailnet.auth_key (or CAPIO_TAILNET_AUTHKEY)");
+                             "The tailnet backend needs capio.backend.config.tailnet.control_url");
             exit(EXIT_FAILURE);
         }
         // Like the node name of the other backends, the name defaults to the host name
@@ -111,7 +109,8 @@ inline void select_backend(int argc, char *argv[]) {
             return new TailnetBackend(
                 make_libtailscale_transport(configuration.getTailnetControlUrl(),
                                             configuration.getTailnetAuthKey(),
-                                            tailnet_hostname, configuration.getTailnetStateDir()),
+                                            tailnet_hostname, configuration.getTailnetStateDir(),
+                                            configuration.getHeadscaleTag()),
                 tailnet_hostname, configuration.getTailnetPort());
         } catch (const std::exception &error) {
             CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Tailnet backend failed: %s", error.what());

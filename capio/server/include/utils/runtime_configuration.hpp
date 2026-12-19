@@ -70,7 +70,12 @@ class RuntimeConfiguration final {
     [[nodiscard]] const std::string &getFsDiscoveryTokenDirectory() const;
 #ifdef CAPIO_HAS_TAILNET
     [[nodiscard]] const std::string &getHeadscaleUrl() const;
-    [[nodiscard]] const std::string &getHeadscaleTag() const;
+    /**
+     * @brief The tag of the CAPIO servers in Headscale.
+     * @return The configured tag, or "tag:" and the name of the workflow (in lower case, with every
+     * character that is not a letter or a digit replaced by '-') when none is configured.
+     */
+    [[nodiscard]] std::string getHeadscaleTag() const;
     [[nodiscard]] const std::string &getHeadscaleApiKey() const;
 #endif
 

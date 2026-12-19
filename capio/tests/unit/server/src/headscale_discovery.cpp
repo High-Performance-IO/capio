@@ -322,3 +322,13 @@ TEST(HeadscaleDiscoveryTest, withoutAnApiKeyAnotherBackendIsAnError) {
     backend = nullptr;
 }
 #endif // CAPIO_HAS_TAILNET
+
+TEST(HeadscaleDiscoveryTest, theTagOfThisNodeIsReadFromTheStatus) {
+    EXPECT_TRUE(tailnet_status_has_tag(R"({"Self":{"Tags":["tag:a","tag:wf"]},"Peer":null})", "tag:wf"));
+    EXPECT_FALSE(tailnet_status_has_tag(R"({"Self":{"Tags":["tag:a"]}})", "tag:wf"));
+    // A node without tags has none in its status, or null
+    EXPECT_FALSE(tailnet_status_has_tag(R"({"Self":{"Tags":null}})", "tag:wf"));
+    EXPECT_FALSE(tailnet_status_has_tag(R"({"Self":{}})", "tag:wf"));
+    EXPECT_THROW(tailnet_status_has_tag("{}", "tag:wf"), std::runtime_error);
+    EXPECT_THROW(tailnet_status_has_tag("{not json", "tag:wf"), std::runtime_error);
+}
