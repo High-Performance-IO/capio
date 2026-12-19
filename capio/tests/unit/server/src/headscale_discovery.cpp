@@ -280,9 +280,9 @@ TEST(HeadscaleDiscoveryTest, anUnreachableHeadscaleDoesNotStopTheServer) {
 
 namespace {
 /// A backend that sees the tailnet from the inside
-class StatusBackend : public ConnectRecordingBackend, public TailnetStatusSource {
+class StatusBackend : public ConnectRecordingBackend {
   public:
-    std::string tailnet_status() override {
+    std::string status() override {
         return R"({"Self":{"DNSName":"my-host-1.capio.internal."},"Peer":{
             "nodekey:a":{"HostName":"other","DNSName":"my-host-2.capio.internal.","Online":true,"Tags":["tag:capio"]},
             "nodekey:b":{"HostName":"laptop","DNSName":"laptop.capio.internal.","Online":true},
@@ -292,7 +292,7 @@ class StatusBackend : public ConnectRecordingBackend, public TailnetStatusSource
 } // namespace
 
 TEST(HeadscaleDiscoveryTest, parsesTheStatusOfATailnetNode) {
-    const auto peers = parse_tailnet_status(StatusBackend().tailnet_status(), "tag:capio");
+    const auto peers = parse_tailnet_status(StatusBackend().status(), "tag:capio");
     ASSERT_EQ(peers.size(), 2u);
     EXPECT_EQ(peers[0].name, "my-host-2");
     EXPECT_TRUE(peers[0].online);

@@ -38,7 +38,7 @@ class TailnetTransport {
     /// @return A connection to @p host on @p port, or -1
     virtual int dial(const std::string &host, unsigned int port) = 0;
 
-    /// @return The status of the node, see TailnetStatusSource
+    /// @return The status of the node, see Backend::status()
     virtual std::string status() { throw std::runtime_error("this transport has no status"); }
 };
 
@@ -53,7 +53,7 @@ class TailnetTransport {
  * Frames have the layout of the MTCL backend (see tailnet_backend.cpp), plus a hello frame that
  * each side sends first to tell the CAPIO node name of its end.
  */
-class TailnetBackend : public Backend, public TailnetStatusSource {
+class TailnetBackend : public Backend {
     /// @brief A connection to a peer, with the state of the frame being read and the frames to
     /// write
     struct Connection {
@@ -123,7 +123,7 @@ class TailnetBackend : public Backend, public TailnetStatusSource {
 
     const std::set<std::string> get_nodes() override;
 
-    std::string tailnet_status() override { return transport->status(); }
+    std::string status() override { return transport->status(); }
 
     void send_request(const char *message, int message_len, const std::string &target) override;
 
