@@ -102,6 +102,13 @@ inline DiscoveryService *select_discovery_service() {
             CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Headscale discovery failed: %s", error.what());
             exit(EXIT_FAILURE);
         }
+#else
+    } else if (config.getDiscoveryType() == CAPIO_HEADSCALE_PROTO_FLAG) {
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
+                         "Headscale discovery requested, but it is not compiled in (build with "
+                         "-DCAPIO_ENABLE_TAILNET=ON): using the 'fs' discovery");
+        return new DiscoveryService(
+            std::make_unique<FSDiscoveryInterface>(config.getFsDiscoveryTokenDirectory()));
 #endif
     } else {
         return new DiscoveryService(
