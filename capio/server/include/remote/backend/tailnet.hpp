@@ -14,7 +14,6 @@
 
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
-#include "remote/tailnet_status.hpp"
 
 /**
  * @brief CAPIO remote backend over a private virtual network (Headscale + userspace WireGuard).
