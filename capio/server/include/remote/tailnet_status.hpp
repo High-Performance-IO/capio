@@ -5,23 +5,6 @@
 #include <vector>
 
 /**
- * @brief Something that knows the tailnet from the inside: the nodes that this one can see.
- *
- * Implemented by the tailnet backend, and used by the discovery when it has no API key of
- * Headscale: the pre-auth key that joined the tailnet is then the only key needed.
- */
-class TailnetStatusSource {
-  public:
-    virtual ~TailnetStatusSource() = default;
-
-    /**
-     * @return The status of this node, as `GET /localapi/v0/status` of Tailscale answers it
-     * @throws std::runtime_error If it cannot be read.
-     */
-    virtual std::string tailnet_status() = 0;
-};
-
-/**
  * @brief GET @p url with libcurl.
  *
  * @param header One more header of the request

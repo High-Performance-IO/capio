@@ -264,13 +264,13 @@ void HeadscaleDiscoveryInterface::start(const std::string &token, unsigned int a
     advertisement_token = token;
     std::function<std::vector<HeadscalePeer>()> list_nodes;
     if (api_key.empty()) {
-        auto *source = dynamic_cast<TailnetStatusSource *>(backend);
-        if (source == nullptr) {
+        // A backend with no status (every one but the tailnet one) cannot list the nodes
+        if (backend->status().empty()) {
             throw std::runtime_error("Headscale discovery without an api_key needs the tailnet "
                                      "backend");
         }
-        list_nodes = [source, tag = tag] {
-            return parse_tailnet_status(source->tailnet_status(), tag);
+        list_nodes = [node = backend, tag = tag] {
+            return parse_tailnet_status(node->status(), tag);
         };
     } else {
         list_nodes = [url = url, key = api_key, tag = tag] {

@@ -62,7 +62,7 @@ std::string headscale_peer_token(const std::string &own_token, const std::string
  * Nothing is advertised: joining the tailnet is what announces a server. The list of nodes is
  * read at every interval, and each node that is online, is not this one and has the configured tag
  * is handed to Backend::connect_to(). The list comes from the tailnet node of the backend
- * (TailnetStatusSource), or, when an API key is given, from the REST gateway of Headscale.
+ * (Backend::status()), or, when an API key is given, from the REST gateway of Headscale.
  */
 class HeadscaleDiscoveryInterface : public DiscoveryInterface {
     std::string url;

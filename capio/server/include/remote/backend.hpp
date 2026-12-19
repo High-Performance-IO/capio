@@ -51,6 +51,17 @@ class Backend {
     virtual const std::set<std::string> get_nodes();
 
     /**
+     * The state of the network that this backend runs on, as the network describes it. Only a
+     * backend over a virtual network has one (the tailnet backend: the status of its node, in
+     * the JSON of `GET /localapi/v0/status` of Tailscale, which the Headscale discovery reads to
+     * find the other servers).
+     *
+     * @return The status, or an empty string if the backend has none (the default).
+     * @throws std::runtime_error If the backend has a status and cannot read it.
+     */
+    virtual std::string status();
+
+    /**
      * Handshake the server applications
      */
     virtual void handshake_servers() = 0;

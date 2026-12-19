@@ -17,4 +17,5 @@ TEST(NoneBackendTest, OperationsAreSafeNoOps) {
     EXPECT_NO_THROW(backend.send_file("request", 7, data, 4, "node-a"));
     EXPECT_NO_THROW(backend.recv_file(data, 4, "node-a"));
     EXPECT_NO_THROW(backend.connect_to("node-a"));
+    EXPECT_TRUE(backend.status().empty()) << "a backend over no virtual network has no status";
 }
