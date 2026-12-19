@@ -387,6 +387,16 @@ void send_directory_entry(const int code, const std::filesystem::path &file_path
     const std::string message = header + file_path.native();
     backend->send_request(message.c_str(), static_cast<int>(message.size() + 1), home);
 }
+
+/// Send the entry of @p file_path to every server but this one. It is for the directory that
+/// every server holds, the root: none of them is its home.
+void send_directory_entry_to_all(const int code, const std::filesystem::path &file_path) {
+    for (const auto &node : backend->get_nodes()) {
+        if (node != backend->get_node_name()) {
+            send_directory_entry(code, file_path, node);
+        }
+    }
+}
 } // namespace
 
 void StorageManager::removeFromDirectory(const std::filesystem::path &file_path) {
@@ -397,7 +407,15 @@ void StorageManager::removeFromDirectory(const std::filesystem::path &file_path)
         send_directory_entry(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, file_path, *home);
         return;
     }
-    if (const auto c_dir = tryGet(dir)) {
+    if (dir == "/") {
+        send_directory_entry_to_all(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, file_path);
+    }
+    removeLocalDirectoryEntry(file_path);
+}
+
+void StorageManager::removeLocalDirectoryEntry(const std::filesystem::path &file_path) {
+    START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
+    if (const auto c_dir = tryGet(get_parent_dir_path(file_path))) {
         const std::lock_guard lock(_mutex_directories);
         c_dir->get().removeDirectoryEntry(file_path.filename());
     }
@@ -421,9 +439,11 @@ void StorageManager::updateDirectory(const pid_t tid, const std::filesystem::pat
     // A directory made through another server, its home: this server keeps a stand-in for it, an
     // entry that never becomes its home and holds no entries, and the new entry goes to the home.
     // getdents of the stand-in reads the home's listing, so every server lists the one directory.
+    // The root is the exception: every server holds it, none is its home, and lookup() would take
+    // the answer of another server for its home.
     const auto local = tryGet(dir);
     const auto known = home_node_service->getHome(dir);
-    if (known ? *known != backend->get_node_name() : !local) {
+    if (dir != "/" && (known ? *known != backend->get_node_name() : !local)) {
         // lookup() may ask the other servers, for a directory this server has never heard of
         if (const auto home = known ? known : home_node_service->lookup(dir);
             home && *home != backend->get_node_name()) {
@@ -446,6 +466,10 @@ void StorageManager::updateDirectory(const pid_t tid, const std::filesystem::pat
     if (CapioFile &c_file = get(dir.c_str()); c_file.isFirstWrite()) {
         c_file.registerFirstWrite();
         home_node_service->setHome(dir);
+    }
+    // Each server lists its own root: tell the others that it has the file
+    if (dir == "/") {
+        send_directory_entry_to_all(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD, file_path);
     }
     addDirectoryEntry(tid, file_path, dir, REGULAR_ENTRY);
 }

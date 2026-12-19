@@ -352,7 +352,8 @@ class StorageManager {
      * directory's content reflects the new entry. Calling it again for the same file adds nothing.
      * When another server is the home of the parent directory, this server keeps a stand-in for
      * it, which never becomes its home and holds no entries, and asks the home to add the entry:
-     * listings, served by the home, stay one.
+     * listings, served by the home, stay one. The root is held by every server, so an entry in it
+     * goes to all of them.
      *
      * @param tid The thread ID.
      * @param file_path The path of the file/directory whose entry is being added to the parent.
@@ -365,6 +366,16 @@ class StorageManager {
      * server.
      */
     void removeFromDirectory(const std::filesystem::path &file_path);
+
+    /**
+     * @brief Removes the entry of @p file_path from the listing of its parent directory held by
+     * this server, if it holds one, and tells nobody. This is what a server does when another one
+     * says that the file is gone (CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, or a location
+     * forget), unlike removeFromDirectory(), which tells the others.
+     *
+     * @param file_path The path of the file/directory whose entry is being removed.
+     */
+    void removeLocalDirectoryEntry(const std::filesystem::path &file_path);
 
     /**
      * @brief Adds to its parent directory, of which this server is the home, the entry of a file
