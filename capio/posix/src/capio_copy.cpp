@@ -31,7 +31,7 @@ CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset) {
     CPCopyFileRangeEnd_t end;
     end.fd       = fd;
     end.offset   = offset;
-    end.is_capio = fd_table->contains(fd);
+    end.is_capio = fd_table->isFile(fd);
 
     if (end.is_capio) {
         // the file size must count the data still in the write cache
@@ -234,7 +234,7 @@ CPResult_t CapioCopy::inKernelCopy(int fd_in, const loff_t *off_in, size_t count
     })
 
     MEMORY_MODE({
-        if (fd_table->contains(fd_in) || fd_table->contains(fd_out)) {
+        if (fd_table->isFile(fd_in) || fd_table->isFile(fd_out)) {
             return -EINVAL;
         }
         return CAPIO_TO_KERNEL;
@@ -255,7 +255,7 @@ CPResult_t CapioCopy::copyFileRange(int fd_in, loff_t *off_in, int fd_out, loff_
         return CAPIO_TO_KERNEL;
     })
 
-    if (!fd_table->contains(fd_in) && !fd_table->contains(fd_out)) {
+    if (!fd_table->isFile(fd_in) && !fd_table->isFile(fd_out)) {
         LOG("neither fd_in nor fd_out is a capio fd. skipping");
         return CAPIO_TO_KERNEL;
     }

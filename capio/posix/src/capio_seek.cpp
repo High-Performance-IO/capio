@@ -17,7 +17,7 @@
 CPResult_t CapioSeek::lseek(int fd, off64_t offset, int whence) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, offset=%ld, whence=%d)", fd, offset, whence);
 
-    if (!fd_table->contains(fd)) {
+    if (!fd_table->isFile(fd)) {
         return CAPIO_TO_KERNEL;
     }
 
