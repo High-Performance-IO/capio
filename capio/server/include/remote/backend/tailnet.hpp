@@ -14,33 +14,8 @@
 
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
+#include "remote/backend/tailnet_transport.hpp"
 #include "remote/tailnet_status.hpp"
-
-/**
- * @brief Source of the stream connections of the tailnet backend.
- *
- * Every connection is a file descriptor on which read(2), write(2) and poll(2) work, as the ones
- * of libtailscale are. The backend sets them non-blocking. Implementations are the one of
- * libtailscale (a userspace WireGuard node that enrolls in Headscale) and the fake ones of the
- * tests.
- */
-class TailnetTransport {
-  public:
-    virtual ~TailnetTransport() = default;
-
-    /// @return A listener that is readable when a connection can be accepted
-    virtual int listen(unsigned int port) = 0;
-
-    /// @return The connection accepted on @p listener, or -1
-    virtual int accept(int listener) = 0;
-
-    /// @param host Name of the peer in the tailnet
-    /// @return A connection to @p host on @p port, or -1
-    virtual int dial(const std::string &host, unsigned int port) = 0;
-
-    /// @return The status of the node, see Backend::status()
-    virtual std::string status() { throw std::runtime_error("this transport has no status"); }
-};
 
 /**
  * @brief CAPIO remote backend over a private virtual network (Headscale + userspace WireGuard).
