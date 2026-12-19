@@ -31,7 +31,17 @@ class FakeTailnet {
     std::map<std::string, Node> nodes;
 };
 
-class FakeTransport : public TailnetTransport {
+/// The backend gives its transport to its subclasses only: this one is for the tests
+class TestableTailnetBackend : public TailnetBackend {
+  public:
+    using Transport = TailnetBackend::Transport;
+
+    TestableTailnetBackend(std::unique_ptr<Transport> transport, std::string hostname,
+                           const unsigned int port)
+        : TailnetBackend(std::move(transport), std::move(hostname), port) {}
+};
+
+class FakeTransport : public TestableTailnetBackend::Transport {
     FakeTailnet &network;
     const std::string host;
 
@@ -81,10 +91,10 @@ class FakeTransport : public TailnetTransport {
 };
 
 /// Both servers of a test run on this node: give them different names
-class NamedTailnetBackend : public TailnetBackend {
+class NamedTailnetBackend : public TestableTailnetBackend {
   public:
     NamedTailnetBackend(FakeTailnet &network, const std::string &name)
-        : TailnetBackend(std::make_unique<FakeTransport>(network, name), name, 7601) {
+        : TestableTailnetBackend(std::make_unique<FakeTransport>(network, name), name, 7601) {
         node_name = name;
     }
 };
@@ -461,12 +471,13 @@ TEST(TailnetBackendProtocolTest, recvFileWithoutAPendingFileThrows) {
 }
 
 TEST(TailnetBackendProtocolTest, theServerRefusesToStartWithoutAListener) {
-    struct NoListen : TailnetTransport {
+    struct NoListen : TestableTailnetBackend::Transport {
         int listen(unsigned int) override { return -1; }
         int accept(int) override { return -1; }
         int dial(const std::string &, unsigned int) override { return -1; }
     };
-    EXPECT_THROW(TailnetBackend(std::make_unique<NoListen>(), "capio-a", 7601), std::runtime_error);
+    EXPECT_THROW(TestableTailnetBackend(std::make_unique<NoListen>(), "capio-a", 7601),
+                 std::runtime_error);
 }
 
 TEST(TailnetBackendProtocolTest, aFailedDialIsReportedAndRetriedAtTheNextDiscovery) {
