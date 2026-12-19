@@ -108,8 +108,8 @@ inline void select_backend(int argc, char *argv[]) {
         try {
             return new TailnetBackend(
                 make_libtailscale_transport(configuration.getTailnetControlUrl(),
-                                            configuration.getTailnetAuthKey(),
-                                            tailnet_hostname, configuration.getTailnetStateDir(),
+                                            configuration.getTailnetAuthKey(), tailnet_hostname,
+                                            configuration.getTailnetStateDir(),
                                             configuration.getHeadscaleTag()),
                 tailnet_hostname, configuration.getTailnetPort());
         } catch (const std::exception &error) {

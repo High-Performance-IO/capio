@@ -54,7 +54,8 @@ class TailnetTransport {
  * each side sends first to tell the CAPIO node name of its end.
  */
 class TailnetBackend : public Backend, public TailnetStatusSource {
-    /// @brief A connection to a peer, with the state of the frame being read and the frames to write
+    /// @brief A connection to a peer, with the state of the frame being read and the frames to
+    /// write
     struct Connection {
         int fd = -1;
         /// Name of the peer in the tailnet, when this side dialed it

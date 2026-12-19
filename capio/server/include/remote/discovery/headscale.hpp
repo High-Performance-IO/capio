@@ -28,8 +28,7 @@ struct HeadscalePeer {
  * @param tag Tag of the nodes of interest, e.g. "tag:capio"; empty accepts every node.
  * @throws std::runtime_error If @p json is not an answer of the node list.
  */
-std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json,
-                                                 const std::string &tag);
+std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json, const std::string &tag);
 
 /**
  * @brief Decode the status of a tailnet node: its peers, with the same filter of

@@ -25,8 +25,7 @@ std::string scalar_field(const YAML::Node &node, const char *key) {
 }
 } // namespace
 
-std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json,
-                                                 const std::string &tag) {
+std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json, const std::string &tag) {
     // JSON is a subset of YAML, so the parser that CAPIO already has reads the answer.
     YAML::Node root;
     try {
@@ -137,8 +136,9 @@ bool tailnet_status_has_tag(const std::string &json, const std::string &tag) {
     if (!tags.IsDefined() || !tags.IsSequence()) {
         return false;
     }
-    return std::any_of(tags.begin(), tags.end(),
-                       [&](const YAML::Node &item) { return item.IsScalar() && item.Scalar() == tag; });
+    return std::any_of(tags.begin(), tags.end(), [&](const YAML::Node &item) {
+        return item.IsScalar() && item.Scalar() == tag;
+    });
 }
 
 std::string headscale_peer_token(const std::string &own_token, const std::string &peer_name) {
@@ -200,8 +200,8 @@ void headscale_discovery_service(const std::atomic_bool *terminate,
                                  const std::string &own_token, const unsigned int delay_ms) {
     START_LOG(gettid(), "call()");
     // Own name in Headscale: the host of the token this server advertises
-    const std::string own_name = own_token.substr(own_token.find(':') + 1,
-                                                  own_token.rfind(':') - own_token.find(':') - 1);
+    const std::string own_name =
+        own_token.substr(own_token.find(':') + 1, own_token.rfind(':') - own_token.find(':') - 1);
     bool failing = false;
     // The servers announced so far, so that each one is announced once per time it comes online
     std::set<std::string> announced;
@@ -274,9 +274,9 @@ void HeadscaleDiscoveryInterface::start(const std::string &token, unsigned int a
         };
     } else {
         list_nodes = [url = url, key = api_key, tag = tag] {
-            return parse_headscale_nodes(tailnet_http_get(url + "/api/v1/node",
-                                                          "Authorization: Bearer " + key, "", true),
-                                         tag);
+            return parse_headscale_nodes(
+                tailnet_http_get(url + "/api/v1/node", "Authorization: Bearer " + key, "", true),
+                tag);
         };
     }
     poll_thread = new std::thread(headscale_discovery_service, &terminate, std::move(list_nodes),
