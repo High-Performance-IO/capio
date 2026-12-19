@@ -125,8 +125,9 @@ class LibtailscaleTransport : public TailnetTransport {
         curl_easy_setopt(curl, CURLOPT_USERPWD, credential.c_str());
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
         curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
-                         +[](char *, size_t size, size_t count, void *) { return size * count; });
+        curl_easy_setopt(
+            curl, CURLOPT_WRITEFUNCTION,
+            +[](char *, size_t size, size_t count, void *) { return size * count; });
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
         const CURLcode result = curl_easy_perform(curl);
@@ -230,6 +231,5 @@ std::unique_ptr<TailnetTransport> make_libtailscale_transport(const std::string 
                                                               const std::string &hostname,
                                                               const std::string &state_dir,
                                                               const std::string &tag) {
-    return std::make_unique<LibtailscaleTransport>(control_url, auth_key, hostname, state_dir,
-                                                   tag);
+    return std::make_unique<LibtailscaleTransport>(control_url, auth_key, hostname, state_dir, tag);
 }

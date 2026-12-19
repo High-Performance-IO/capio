@@ -136,7 +136,7 @@ TailnetBackend::~TailnetBackend() {
 }
 
 void TailnetBackend::wake() {
-    const uint64_t one = 1;
+    const uint64_t one            = 1;
     [[maybe_unused]] const auto r = write(wake_fd, &one, sizeof(one));
 }
 
@@ -146,7 +146,8 @@ void TailnetBackend::add_connection(const int fd, std::string dialed_host) {
     connection->fd          = fd;
     connection->dialed_host = std::move(dialed_host);
     connection->rx.resize(HEADER_SIZE);
-    connection->tx.push_back(make_frame(TYPE_HELLO, node_name.data(), node_name.size(), nullptr, 0));
+    connection->tx.push_back(
+        make_frame(TYPE_HELLO, node_name.data(), node_name.size(), nullptr, 0));
     connections.push_back(std::move(connection));
     wake();
 }
@@ -169,10 +170,9 @@ TailnetBackend::Connection *TailnetBackend::find_peer(const std::string &peer) {
 
 bool TailnetBackend::write_to(Connection &connection) {
     while (!connection.tx.empty()) {
-        const auto &frame = connection.tx.front();
-        const ssize_t written =
-            write_no_signal(connection.fd, frame.data() + connection.tx_offset,
-                            frame.size() - connection.tx_offset);
+        const auto &frame     = connection.tx.front();
+        const ssize_t written = write_no_signal(connection.fd, frame.data() + connection.tx_offset,
+                                                frame.size() - connection.tx_offset);
         if (written < 0) {
             if (errno == EINTR) {
                 continue;
@@ -190,9 +190,8 @@ bool TailnetBackend::write_to(Connection &connection) {
 
 bool TailnetBackend::read_from(Connection &connection) {
     while (true) {
-        const ssize_t received =
-            read(connection.fd, connection.rx.data() + connection.rx_have,
-                 connection.rx.size() - connection.rx_have);
+        const ssize_t received = read(connection.fd, connection.rx.data() + connection.rx_have,
+                                      connection.rx.size() - connection.rx_have);
         if (received < 0) {
             if (errno == EINTR) {
                 continue;
@@ -217,8 +216,8 @@ bool TailnetBackend::decode_frames(Connection &connection) {
             const unsigned char type    = rx[0];
             const uint64_t request_size = read_u64(rx.data() + 1);
             const uint64_t file_size    = read_u64(rx.data() + 9);
-            const size_t max_request    = type == TYPE_HELLO ? HOST_NAME_MAX
-                                                             : CAPIO_SERVER_REQUEST_MAX_SIZE;
+            const size_t max_request =
+                type == TYPE_HELLO ? HOST_NAME_MAX : CAPIO_SERVER_REQUEST_MAX_SIZE;
             if (type != TYPE_REQUEST && type != TYPE_REQUEST_WITH_FILE && type != TYPE_HELLO) {
                 LOG("Rejecting tailnet frame: invalid message type %u", type);
                 return false;
@@ -302,7 +301,7 @@ RemoteRequest TailnetBackend::read_next_request() {
 
         const std::lock_guard guard(lock);
         if (descriptors[1].revents & POLLIN) {
-            uint64_t counter = 0;
+            uint64_t counter              = 0;
             [[maybe_unused]] const auto r = read(wake_fd, &counter, sizeof(counter));
         }
         if (descriptors[0].revents & POLLIN) {
@@ -315,9 +314,8 @@ RemoteRequest TailnetBackend::read_next_request() {
                 continue;
             }
             // Look the connection up again: it may have been removed since the poll
-            const auto found = std::find_if(connections.begin(), connections.end(), [&](auto &c) {
-                return c->fd == descriptors[i].fd;
-            });
+            const auto found = std::find_if(connections.begin(), connections.end(),
+                                            [&](auto &c) { return c->fd == descriptors[i].fd; });
             if (found == connections.end()) {
                 continue;
             }
@@ -367,8 +365,7 @@ void TailnetBackend::send_frame(const unsigned char type, const char *message,
     }
     connection->tx.push_back(std::move(frame));
     if (!write_to(*connection)) {
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Tailnet connection to %s failed",
-                         target.c_str());
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Tailnet connection to %s failed", target.c_str());
         remove_connection(connection);
     } else if (!connection->tx.empty()) {
         wake(); // the listening thread writes the rest when the peer accepts more
@@ -421,7 +418,7 @@ void TailnetBackend::connect_to(const std::string &target_token) {
     if (first == std::string::npos || first == last || last + 1 == target_token.size()) {
         return;
     }
-    const std::string host = target_token.substr(first + 1, last - first - 1);
+    const std::string host    = target_token.substr(first + 1, last - first - 1);
     unsigned long target_port = 0;
     try {
         target_port = std::stoul(target_token.substr(last + 1));
