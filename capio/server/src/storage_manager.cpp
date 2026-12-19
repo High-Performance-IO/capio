@@ -390,7 +390,7 @@ void send_directory_entry(const int code, const std::filesystem::path &file_path
 
 /// Send the entry of @p file_path to every server but this one. It is for the directory that
 /// every server holds, the root: none of them is its home.
-void send_directory_entry_to_all(const int code, const std::filesystem::path &file_path) {
+void broadcast_directory_entry(const int code, const std::filesystem::path &file_path) {
     for (const auto &node : backend->get_nodes()) {
         if (node != backend->get_node_name()) {
             send_directory_entry(code, file_path, node);
@@ -408,7 +408,7 @@ void StorageManager::removeFromDirectory(const std::filesystem::path &file_path)
         return;
     }
     if (dir == "/") {
-        send_directory_entry_to_all(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, file_path);
+        broadcast_directory_entry(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, file_path);
     }
     removeLocalDirectoryEntry(file_path);
 }
@@ -469,7 +469,7 @@ void StorageManager::updateDirectory(const pid_t tid, const std::filesystem::pat
     }
     // Each server lists its own root: tell the others that it has the file
     if (dir == "/") {
-        send_directory_entry_to_all(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD, file_path);
+        broadcast_directory_entry(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD, file_path);
     }
     addDirectoryEntry(tid, file_path, dir, REGULAR_ENTRY);
 }
