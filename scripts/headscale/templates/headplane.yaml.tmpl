@@ -1,0 +1,26 @@
+server:
+  host: "0.0.0.0"
+  port: 3000
+  base_url: "https://{{HOST}}"
+  cookie_secret: "{{COOKIE_SECRET}}"
+  cookie_secure: true
+  data_path: "/var/lib/headplane"
+headscale:
+  url: "http://headscale:8080"
+  # Headplane acts on Headscale with this key: create a new one before it expires
+  api_key: "{{HEADSCALE_API_KEY}}"
+  config_path: "/etc/headscale/config.yaml"
+integration:
+  docker:
+    enabled: true
+    container_label: "me.tale.headplane.target=headscale"
+    socket: "unix:///var/run/docker.sock"
+{{#if AUTHELIA}}
+oidc:
+  issuer: "https://{{AUTH_HOST}}"
+  client_id: "headplane"
+  client_secret: "{{HEADPLANE_CLIENT_SECRET}}"
+  token_endpoint_auth_method: "client_secret_basic"
+  use_pkce: true
+  disable_api_key_login: true
+{{/if}}

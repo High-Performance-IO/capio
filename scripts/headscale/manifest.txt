@@ -1,0 +1,11 @@
+# template                              destination                    only if      mode
+# "only if" is a variable: the file is written when it is not empty. "-": always.
+# A destination "-" is the text that the script prints at the end.
+compose.yaml.tmpl                       compose.yaml                   -            644
+Caddyfile.tmpl                          Caddyfile                      -            644
+headscale.yaml.tmpl                     config/config.yaml             -            600
+policy.hujson.tmpl                      config/policy.hujson           -            644
+headplane.yaml.tmpl                     config/headplane.yaml          HEADPLANE    600
+authelia-configuration.yml.tmpl         authelia/configuration.yml     AUTHELIA     600
+authelia-users.yml.tmpl                 authelia/users_database.yml    AUTHELIA     600
+summary.txt.tmpl                        -                              -            -
