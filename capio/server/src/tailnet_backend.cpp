@@ -101,8 +101,24 @@ std::string tailnet_hostname_from(const std::string &host_name) {
     return label;
 }
 
-TailnetBackend::TailnetBackend(std::unique_ptr<TailnetTransport> transport_,
-                               std::string tailnet_hostname_, const unsigned int port_)
+TailnetBackend::TailnetBackend(const std::string &control_url, const std::string &auth_key,
+                               const std::string &tailnet_hostname_, const std::string &state_dir,
+                               const unsigned int port_)
+    : TailnetBackend(joinTailnet(control_url, auth_key, tailnet_hostname_, state_dir),
+                     tailnet_hostname_, port_) {}
+
+#ifndef CAPIO_HAS_LIBTAILSCALE
+std::unique_ptr<TailnetBackend::Transport> TailnetBackend::joinTailnet(const std::string &,
+                                                                       const std::string &,
+                                                                       const std::string &,
+                                                                       const std::string &) {
+    throw std::runtime_error("libtailscale support is not compiled in (build with "
+                             "-DCAPIO_TAILNET_LIBTAILSCALE=ON)");
+}
+#endif
+
+TailnetBackend::TailnetBackend(std::unique_ptr<Transport> transport_, std::string tailnet_hostname_,
+                               const unsigned int port_)
     : Backend(HOST_NAME_MAX), transport(std::move(transport_)), port(port_),
       tailnet_hostname(std::move(tailnet_hostname_)),
       advertisement_token("tailnet:" + tailnet_hostname + ":" + std::to_string(port_)) {

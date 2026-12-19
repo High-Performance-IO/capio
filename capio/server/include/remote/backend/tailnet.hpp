@@ -14,7 +14,6 @@
 
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
-#include "remote/backend/tailnet_transport.hpp"
 #include "remote/tailnet_status.hpp"
 
 /**
@@ -29,6 +28,69 @@
  * each side sends first to tell the CAPIO node name of its end.
  */
 class TailnetBackend : public Backend {
+  protected:
+    /**
+     * @brief The part of the backend that touches the network: where its connections come from.
+     *
+     * @section what What it does
+     * It opens the stream connections that the backend sends its frames on: it listens for the
+     * peers that dial this server, accepts them, and dials the peers that this server finds in the
+     * tailnet. It knows nothing of CAPIO. Frames, the hello that tells the node names, the polling
+     * thread, the queue of each peer and the rules that keep large simultaneous transfers from
+     * deadlocking are all in TailnetBackend, which only needs connections that it can read(2),
+     * write(2) and poll(2).
+     *
+     * @section why Why it is a class of its own
+     * - **The network is only reached here.** The implementation of the server, made with
+     *   libtailscale (tailnet_libtailscale.cpp), starts a userspace WireGuard node, enrolls it in
+     *   Headscale (by pre-auth key, or by a URL that the user opens), and returns the sockets of
+     *   that node. Nothing else in the backend depends on libtailscale, which is why the backend,
+     *   and its tests, build without it (CAPIO_TAILNET_LIBTAILSCALE=OFF).
+     * - **The backend can be tested alone.** The unit tests give it, through a subclass of the
+     *   backend (the class is protected: it is only for the backend and its subclasses), a
+     *   transport whose connections are socket pairs inside the process, so that frames,
+     *   malformed input, peers that leave and come back, and two servers that send each other
+     *   large files at once run without Headscale, a network or Go.
+     *
+     * @section contract Contract
+     * - Every connection is a file descriptor on which read(2), write(2), poll(2) and close(2)
+     *   work. The backend makes it non-blocking and closes it, and the listener, when it stops: the
+     *   transport does not keep a descriptor that it handed out.
+     * - listen() is called once, by the constructor of the backend. accept() is called by the
+     *   thread that polls, while dial() and status() are called by the discovery service: an
+     *   implementation must allow them at the same time.
+     * - A failure of listen(), accept() or dial() is a negative return value, not an exception: the
+     *   backend retries a failed dial at the next discovery. status() throws
+     *   std::runtime_error.
+     */
+    class Transport {
+      public:
+        virtual ~Transport() = default;
+
+        /// @param port Port that every server of the tailnet listens on
+        /// @return A listener that is readable when a connection can be accepted, or -1
+        virtual int listen(unsigned int port) = 0;
+
+        /// @return The connection accepted on @p listener, or -1
+        virtual int accept(int listener) = 0;
+
+        /// @param host Name of the peer in the tailnet
+        /// @return A connection to @p host on @p port, or -1
+        virtual int dial(const std::string &host, unsigned int port) = 0;
+
+        /**
+         * @return The status of the node of this server, as `GET /localapi/v0/status` of
+         * Tailscale answers it, see Backend::status()
+         * @throws std::runtime_error If it cannot be read, or the transport has no status (the
+         * default: only a transport that joins a real tailnet has one).
+         */
+        virtual std::string status() { throw std::runtime_error("this transport has no status"); }
+    };
+
+  private:
+    /// The Transport of the server, made with libtailscale (defined in tailnet_libtailscale.cpp)
+    class LibtailscaleTransport;
+
     /// @brief A connection to a peer, with the state of the frame being read and the frames to
     /// write
     struct Connection {
@@ -50,7 +112,7 @@ class TailnetBackend : public Backend {
         std::vector<unsigned char> file;
     };
 
-    std::unique_ptr<TailnetTransport> transport;
+    std::unique_ptr<Transport> transport;
     const unsigned int port;
     const std::string tailnet_hostname;
     const std::string advertisement_token;
@@ -76,14 +138,46 @@ class TailnetBackend : public Backend {
     bool write_to(Connection &connection);
     bool decode_frames(Connection &connection);
 
-  public:
     /**
+     * @brief Join a Headscale tailnet with libtailscale, without root and without a TUN device.
+     * @return The transport of the node, which leaves the tailnet when it is destroyed
+     * @throws std::runtime_error If the node cannot join, or libtailscale is not compiled in.
+     * @see the constructor for the parameters
+     */
+    static std::unique_ptr<Transport> joinTailnet(const std::string &control_url,
+                                                  const std::string &auth_key,
+                                                  const std::string &hostname,
+                                                  const std::string &state_dir);
+
+  protected:
+    /**
+     * @brief A backend over the connections of @p transport: for the tests, which give it one
+     * that does not need a network.
      * @param transport Source of the connections
      * @param tailnet_hostname Name of this server in the tailnet, which peers dial
      * @param port Port on which every server listens
      * @throws std::runtime_error If the listener cannot be created.
      */
-    TailnetBackend(std::unique_ptr<TailnetTransport> transport, std::string tailnet_hostname,
+    TailnetBackend(std::unique_ptr<Transport> transport, std::string tailnet_hostname,
+                   unsigned int port);
+
+  public:
+    /**
+     * @brief A backend over a node that joins a Headscale tailnet with libtailscale.
+     * @param control_url URL of Headscale
+     * @param auth_key Pre-auth key (never logged). Empty: the node logs in by a URL, which is
+     * printed, and it is not ephemeral: it keeps its identity in @p state_dir, so that the next
+     * start does not enroll again. The node has no tag of its own: the one that the discovery
+     * looks for comes from the pre-auth key, or is given by hand in Headscale (which reads the
+     * tags that a node asks for only when it registers).
+     * @param tailnet_hostname Name of this server in the tailnet, which peers dial
+     * @param state_dir Directory where the node keeps its identity
+     * @param port Port on which every server listens
+     * @throws std::runtime_error If the node cannot join the tailnet, or libtailscale is not
+     * compiled in (CAPIO_TAILNET_LIBTAILSCALE).
+     */
+    TailnetBackend(const std::string &control_url, const std::string &auth_key,
+                   const std::string &tailnet_hostname, const std::string &state_dir,
                    unsigned int port);
 
     ~TailnetBackend() override;

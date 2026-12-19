@@ -91,7 +91,6 @@ inline void select_backend(int argc, char *argv[]) {
 
 #ifdef CAPIO_HAS_TAILNET
     if (backend_name == "tailnet") {
-#ifdef CAPIO_HAS_LIBTAILSCALE
         LOG("backend selected: tailnet");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with tailnet backend");
         if (configuration.getTailnetControlUrl().empty()) {
@@ -106,21 +105,14 @@ inline void select_backend(int argc, char *argv[]) {
                                                  ? tailnet_hostname_from(host.data())
                                                  : configuration.getTailnetHostname();
         try {
-            return new TailnetBackend(std::make_unique<LibtailscaleTransport>(
-                                          configuration.getTailnetControlUrl(),
-                                          configuration.getTailnetAuthKey(), tailnet_hostname,
-                                          configuration.getTailnetStateDir()),
-                                      tailnet_hostname, configuration.getTailnetPort());
+            return new TailnetBackend(configuration.getTailnetControlUrl(),
+                                      configuration.getTailnetAuthKey(), tailnet_hostname,
+                                      configuration.getTailnetStateDir(),
+                                      configuration.getTailnetPort());
         } catch (const std::exception &error) {
             CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Tailnet backend failed: %s", error.what());
             exit(EXIT_FAILURE);
         }
-#else
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
-                         "Tailnet backend requested, but libtailscale support is not compiled in "
-                         "(build with -DCAPIO_TAILNET_LIBTAILSCALE=ON)");
-        exit(EXIT_FAILURE);
-#endif
     }
 #endif
 
