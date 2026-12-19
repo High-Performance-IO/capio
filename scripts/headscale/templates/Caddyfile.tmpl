@@ -1,0 +1,19 @@
+{{HOST}} {
+{{#if HEADPLANE}}
+	handle /admin* {
+		reverse_proxy headplane:3000
+	}
+	handle {
+		reverse_proxy headscale:8080
+	}
+{{/if}}
+{{#unless HEADPLANE}}
+	reverse_proxy headscale:8080
+{{/unless}}
+}
+{{#if AUTHELIA}}
+
+{{AUTH_HOST}} {
+	reverse_proxy authelia:9091
+}
+{{/if}}

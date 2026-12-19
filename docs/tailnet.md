@@ -60,6 +60,39 @@ CAPIO servers.
   relay (the fallback for nodes behind strict NATs) needs HTTPS.
 - The name is tied to the IP: if the IP changes, the name, `server_url` and every server's configuration change with it.
 
+### The quick way: a script
+
+`scripts/setup_headscale.sh` does this whole section for you, by asking questions: Caddy for HTTPS, Headscale, and
+optionally Authelia (log in with a user name and a password) and Headplane (web UI). Run it on the machine with the
+public IP. It needs Docker with the compose plugin, bash, openssl and awk.
+
+```bash
+# From a clone of the repository
+scripts/setup_headscale.sh             # asks, writes the files in ~/capio-headscale, and starts the containers
+scripts/setup_headscale.sh --no-start  # only writes the files
+
+# Without a clone: the script downloads the files it needs, from the same ref, to a temporary folder
+curl -fsSL https://raw.githubusercontent.com/High-Performance-IO/capio/<ref>/scripts/setup_headscale.sh \
+  | CAPIO_HS_REF=<ref> sh
+```
+
+`<ref>` is a branch, a tag or a commit: use a tag or a commit to run exactly what you read. The script reads your
+answers from the terminal, so it works in a pipe.
+
+It asks for the public IP and DNS name (sslip.io if you have no domain), the names of the CAPIO workflows (each gets the
+tag `tag:<name>` in `tagOwners`), the access policy, and, with Authelia, the administrator's user name and password. At
+the end it prints the CAPIO configuration and the commands to tag a node or to create a tagged pre-auth key.
+
+- Every question has an environment variable (`CAPIO_HS_*`, see `--help`), and `--yes` takes the defaults, to run it
+  without asking (the password then needs `CAPIO_HS_ADMIN_PASSWORD`).
+- Nothing about the files is in the script: `scripts/headscale/templates/` has a template for each file (with
+  `{{NAME}}`, `{{#if NAME}}`, `{{#unless NAME}}` and `{{#each NAME}}`, see `scripts/headscale/render.awk`),
+  `scripts/headscale/manifest.txt` says where each one goes, and `scripts/headscale/defaults.env` has the default
+  values, such as the versions of the images (they can also be set in the environment, e.g. `HEADSCALE_IMAGE`).
+- If the directory already has a setup, the old files are moved to `backup-<date>/` first.
+
+If you use it, you can skip the rest of this section, which does the same by hand.
+
 ### Files
 
 ```bash

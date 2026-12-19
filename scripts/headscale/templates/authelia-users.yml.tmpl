@@ -1,0 +1,8 @@
+# Add the users here (the key is the login name), then: docker compose restart authelia
+users:
+  {{ADMIN_USER}}:
+    disabled: false
+    displayname: '{{ADMIN_NAME}}'
+    password: '{{ADMIN_HASH}}'
+    email: '{{ADMIN_EMAIL}}'
+    groups: []
