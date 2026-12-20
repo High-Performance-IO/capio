@@ -85,7 +85,7 @@ class ProcessState {
      *
      * It closes a copy of @p fd, which flushes like a close of @p fd itself. If no descriptor is
      * free for the copy, it syncs the data instead, which is slower but flushes too. Nothing to
-     * flush for a read-only descriptor.
+     * flush for a read-only descriptor, or for an object that is not a file.
      *
      * @param fd a descriptor of the table
      * @return the error of the flush, 0 if none

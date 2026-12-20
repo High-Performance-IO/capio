@@ -14,8 +14,129 @@
 #include <sys/types.h>
 
 /**
+ * What a descriptor of the FileDescriptorTable stands for: a CAPIO file (FileObject), or something
+ * else that CAPIO serves (e.g. an io_uring ring). The table keeps the object with the descriptor,
+ * so that close, close_range, dup, fork and exec treat every descriptor alike, and whoever needs
+ * what only one kind has asks the table (see FileDescriptorTable::isFile) or casts the object.
+ *
+ * Each descriptor has an object of its own, also a copy made by dup: its number, its status flags
+ * and whether it closes on exec are properties of the descriptor, and are kept here. What the
+ * copies share (the offset of a file, the state of a ring) is up to the class: see duplicate.
+ *
+ * The table holds the objects as DescriptorObject, and gets back to the kind with
+ * std::dynamic_pointer_cast (to FileObject, in the table's source file). This is on purpose:
+ * - the base class stays free of what only one kind has (a path, an offset, a ring), and a new kind
+ *   needs no change here;
+ * - the cast is checked at run time, so an object of another kind gives nullptr, which is how
+ *   isFile and findPath tell it, and never a wrong file;
+ * - it needs run-time type information and a virtual base (the destructor is), and costs one type
+ *   comparison per call, which is nothing next to the lock the table takes.
+ * Whoever outside the table needs a kind asks object and casts it the same way, e.g. the ring PR
+ * for its ring; a file is always asked through the table (path, offset, size, isFile).
+ */
+class DescriptorObject {
+  private:
+    int _fd = -1;
+    int _flags;
+    bool _cloexec;
+
+  public:
+    /**
+     * @param flags the status flags and the access mode, as F_GETFL returns them
+     * @param cloexec whether the descriptor closes on exec
+     */
+    DescriptorObject(const int flags, const bool cloexec) : _flags(flags), _cloexec(cloexec) {}
+
+    virtual ~DescriptorObject() = default;
+
+    /**
+     * Called in the child of a fork, where the threads that held the locks of the object are gone:
+     * the object makes its locks new. It does nothing by default.
+     */
+    virtual void afterFork() {}
+
+    /**
+     * The object of the copy that dup makes of the descriptor: an object of its own, that shares
+     * with this one what the copies of a descriptor share. The table gives the copy its number.
+     *
+     * @return the object of the copy
+     */
+    virtual std::shared_ptr<DescriptorObject> duplicate() = 0;
+
+    /// @return the number of the descriptor, -1 until the table has it
+    [[nodiscard]] int fd() const { return _fd; }
+
+    /// @param fd the number of the descriptor: the table sets it, when it adds the object
+    void setFd(const int fd) { _fd = fd; }
+
+    /// @return the status flags and the access mode
+    [[nodiscard]] int flags() const { return _flags; }
+
+    /// @param flags the new status flags and access mode
+    void setFlags(const int flags) { _flags = flags; }
+
+    /// @return whether the descriptor closes on exec
+    [[nodiscard]] bool cloexec() const { return _cloexec; }
+
+    /// @param cloexec whether the descriptor closes on exec
+    void setCloexec(const bool cloexec) { _cloexec = cloexec; }
+};
+
+/**
+ * A CAPIO file open on a descriptor: its path, offset and size. The copies of a descriptor
+ * (dup) share the offset.
+ *
+ * The object is not synchronised: the FileDescriptorTable that holds it locks around every use.
+ */
+class FileObject final : public DescriptorObject {
+  private:
+    std::string _path;
+    std::shared_ptr<off64_t> _offset; ///< shared by the copies of the descriptor (dup)
+    off64_t _size;
+
+    /**
+     * A copy of @p other, which shares its offset.
+     *
+     * @param other the file to copy
+     */
+    explicit FileObject(const FileObject &other) = default;
+
+  public:
+    /**
+     * @param path the path of the file
+     * @param offset where the next read or write happens
+     * @param size the size of the file when it was opened
+     * @param flags the status flags and the access mode, as F_GETFL returns them
+     * @param cloexec whether the descriptor closes on exec
+     */
+    FileObject(std::string path, off64_t offset, off64_t size, int flags, bool cloexec);
+
+    /// @return a new object for the copy of the descriptor, which shares the offset of this one
+    std::shared_ptr<DescriptorObject> duplicate() override;
+
+    /// @return the path of the file
+    [[nodiscard]] const std::string &path() const { return _path; }
+
+    /// @param path the new path of the file (rename)
+    void setPath(std::string path) { _path = std::move(path); }
+
+    /// @return the offset
+    [[nodiscard]] off64_t offset() const { return *_offset; }
+
+    /// @param offset the new offset, which the copies of the descriptor share
+    void setOffset(const off64_t offset) { *_offset = offset; }
+
+    /// @return where the offset is kept: the same address for the copies that share it
+    [[nodiscard]] const off64_t *offsetAddress() const { return _offset.get(); }
+
+    /// @return the size of the file when it was opened
+    [[nodiscard]] off64_t size() const { return _size; }
+};
+
+/**
  * @brief The CAPIO files of a process: which descriptors are open on which paths, with their
- * offset, size, flags and close-on-exec. Implemented in src/file_descriptor_table.cpp.
+ * offset, size, flags and close-on-exec, and the other objects. Implemented in
+ * src/file_descriptor_table.cpp.
  *
  * The threads of a process share their descriptors, so every method takes the lock of the table,
  * shared to read and exclusive to change it: the callers never lock. The lock is not recursive, so
@@ -28,23 +149,25 @@
  * it: a thread that gets the number adds it, then tells the server, after the close of what had
  * the number before.
  *
- * The getters of one descriptor (path, offset, ...) throw std::out_of_range if it is not in the
- * table: check with contains first, or use findPath.
+ * A descriptor stands for a DescriptorObject: a CAPIO file (FileObject), or something else that
+ * CAPIO serves (e.g. an io_uring ring), which has no path, no data and no entry of the server (the
+ * server ignores a descriptor it does not know). Every descriptor is in the table, so that close,
+ * close_range, dup, fork and exec treat it alike, and contains is true for it. Whoever needs to
+ * tell the two apart asks isFile.
+ *
+ * The getters of one file (path, offset, size) throw std::out_of_range if the descriptor is not in
+ * the table, or is not a file: check with isFile first, or use findPath. What every object has
+ * (flags, close-on-exec) throws only if the descriptor is not in the table.
+ *
+ * The handlers of the calls on files (read, write, lseek, fstat, ...) start with isFile, so that
+ * the others (e.g. a ring) go to the kernel; close, dup, fcntl and the like use contains.
  *
  * execve replaces the memory of the process, table included, but keeps its descriptors. So before
  * an exec the table writes a snapshot of itself to /dev/shm (createSnapshot), and the program
  * after it builds its table from that snapshot (FileDescriptorTable(tid)).
  */
 class FileDescriptorTable final {
-    struct Descriptor {
-        std::string path;
-        std::shared_ptr<off64_t> offset; ///< shared by the copies of a descriptor (dup)
-        off64_t size;
-        int flags;
-        bool cloexec;
-    };
-
-    std::unordered_map<int, Descriptor> _descriptors;
+    std::unordered_map<int, std::shared_ptr<DescriptorObject>> _descriptors;
     std::unordered_map<std::string, std::unordered_set<int>> _paths; ///< path -> its descriptors
     std::vector<int> _closed_by_exec; ///< in the snapshot, but closed by the exec (close-on-exec)
 
@@ -104,6 +227,13 @@ class FileDescriptorTable final {
 
     void _remove(int fd);
 
+    /**
+     * @param fd a descriptor
+     * @return its file, with the lock held by the caller
+     * @throws std::out_of_range if @p fd is not in the table, or is not a file
+     */
+    [[nodiscard]] std::shared_ptr<FileObject> _file(int fd) const;
+
   public:
     FileDescriptorTable() = default;
 
@@ -138,8 +268,22 @@ class FileDescriptorTable final {
     void add(int fd, const std::string &path, off64_t offset, off64_t size, int flags,
              bool cloexec);
 
-    /// @brief Make @p new_fd a copy of @p old_fd, sharing its offset, in place of what @p new_fd
-    /// was
+    /// @brief Add the descriptor @p fd of @p object, which is not a file, in place of what @p fd
+    /// was. The object is given its number, and @p cloexec is whether it closes on exec
+    void addObject(int fd, std::shared_ptr<DescriptorObject> object, bool cloexec = true);
+
+    /// @brief The object of @p fd, or nullptr if @p fd is not in the table
+    [[nodiscard]] std::shared_ptr<DescriptorObject> object(int fd) const;
+
+    /// @brief Whether @p fd is in the table and is a CAPIO file, not another object
+    [[nodiscard]] bool isFile(int fd) const;
+
+    /// @brief In the child of a fork, tell the objects (see DescriptorObject::afterFork). The lock
+    /// of the table is free there: the child has one thread.
+    void afterFork();
+
+    /// @brief Make @p new_fd a copy of @p old_fd, in place of what @p new_fd was: its object says
+    /// what the copy shares (see DescriptorObject::duplicate)
     void dup(int old_fd, int new_fd, bool cloexec);
 
     /// @brief Forget the descriptor @p fd, if it is in the table
@@ -176,17 +320,18 @@ class FileDescriptorTable final {
     /// directory and the descriptors open on all of them
     void renamePath(const std::string &old_path, const std::string &new_path);
 
+    /// @brief Whether @p fd is in the table: a CAPIO file, or another object
     [[nodiscard]] bool contains(int fd) const;
 
     [[nodiscard]] bool containsPath(const std::string &path) const;
 
-    /// @brief All the descriptors in the table
+    /// @brief All the descriptors in the table, those of objects that are not files too
     [[nodiscard]] std::vector<int> fds() const;
 
     /// @return a copy: another thread may close @p fd meanwhile
     [[nodiscard]] std::string path(int fd) const;
 
-    /// @brief The path of @p fd, if it is in the table
+    /// @brief The path of @p fd, if it is in the table and is a file
     [[nodiscard]] std::optional<std::string> findPath(int fd) const;
 
     [[nodiscard]] off64_t offset(int fd) const;

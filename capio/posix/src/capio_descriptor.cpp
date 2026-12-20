@@ -232,7 +232,11 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
     case F_DUPFD_QUERY: {
         const auto other = static_cast<int>(arg);
         if (fd_table->contains(other)) {
-            return fd_table->sharesOffset(fd, other) ? 1 : 0;
+            // Only files have an offset to share
+            return fd_table->isFile(fd) && fd_table->isFile(other) &&
+                           fd_table->sharesOffset(fd, other)
+                       ? 1
+                       : 0;
         }
         return syscall_no_intercept(SYS_fcntl, other, F_GETFD) < 0 ? -EBADF : 0;
     }
@@ -257,7 +261,11 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
         if (hint == nullptr) {
             return -EFAULT;
         }
-        const std::string &path = fd_table->path(fd);
+        const auto found = fd_table->findPath(fd);
+        if (!found) {
+            return CAPIO_TO_KERNEL; // not a file: the hint is the kernel's
+        }
+        const std::string &path = *found;
         if (cmd == F_GET_RW_HINT) {
             const auto it = CapioDescriptor::rwHints().find(path);
             *hint = it == CapioDescriptor::rwHints().end() ? RWH_WRITE_LIFE_NOT_SET : it->second;

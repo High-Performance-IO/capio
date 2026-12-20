@@ -126,7 +126,7 @@ CPResult_t CapioProcess::ioctl([[maybe_unused]] const int fd,
 
     MEMORY_MODE({
         // TODO: support ioctl on CAPIO files properly (e.g. FIONREAD, FICLONE) instead of ENOTTY
-        if (fd_table->contains(fd)) {
+        if (fd_table->isFile(fd)) {
             return -ENOTTY;
         }
         return CAPIO_TO_KERNEL;
@@ -137,7 +137,7 @@ CPResult_t CapioProcess::syncFileRange([[maybe_unused]] const int fd) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
     MEMORY_MODE({
-        if (fd_table->contains(fd)) {
+        if (fd_table->isFile(fd)) {
             throw CapioUnimplementedException("sync_file_range");
         }
     })

@@ -307,7 +307,7 @@ CPResult_t CapioDirectory::readEntries(int fd, linux_dirent64 *buffer, off64_t c
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, dirp=0x%08x, count=%ld, is64bit=%s)", fd,
               buffer, count, is64bit ? "true" : "false");
 
-    if (fd_table->contains(fd)) {
+    if (fd_table->isFile(fd)) {
         LOG("fd=%d, is a capio file descriptor", fd);
         // The FS server lets the kernel list the directory, once it may be listed, unless it
         // returns the entries itself: for a consumer of an on_n_files directory in no_update mode
@@ -431,7 +431,7 @@ CPResult_t CapioDirectory::fchdir(const int fd) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
     MEMORY_MODE({
-        if (fd_table->contains(fd)) {
+        if (fd_table->isFile(fd)) {
             process_state->setCurrentDir(fd_table->path(fd));
             return 0;
         }

@@ -90,7 +90,7 @@ ReadCache::Line *ReadCache::_find(const int fd) {
 }
 
 void ReadCache::_drop(Line &line) const {
-    if (fd_table->contains(line.fd)) {
+    if (fd_table->isFile(line.fd)) {
         client_requests->seek(line.fd, fd_table->offset(line.fd));
     }
     line = Line{};
@@ -153,7 +153,7 @@ off64_t ReadCache::read(int fd, void *buffer, off64_t count, bool is_getdents, b
     // A copy of fd has the same offset on the server: drop its line before reading through fd
     if (_last_fd != fd) {
         for (auto &line : _lines) {
-            if (line.fd != -1 && line.fd != fd && fd_table->contains(line.fd) &&
+            if (line.fd != -1 && line.fd != fd && fd_table->isFile(line.fd) &&
                 fd_table->sharesOffset(fd, line.fd)) {
                 _drop(line);
             }
