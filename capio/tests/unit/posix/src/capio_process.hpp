@@ -10,6 +10,7 @@
 #include <thread>
 
 #include <fcntl.h>
+#include <linux/sched.h>
 #include <semaphore.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -216,5 +217,45 @@ TEST_F(CapioProcessTest, theCallsOnFilesLeaveWhatIsNotAFileToTheKernel) {
     EXPECT_EQ(CapioDescriptor::fcntl(object_fd, F_GETFD, 0), FD_CLOEXEC);
     fd_table->remove(object_fd);
 }
+
+// What makes a process, and what a thread: a thread is made outside of fork(), with no lock held
+TEST(CapioProcessKindTest, AClonedThreadIsNotAProcess) {
+    constexpr long thread_flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD;
+    EXPECT_TRUE(CapioProcess::isThread(SYS_clone, thread_flags));
+    EXPECT_FALSE(CapioProcess::createsProcess(SYS_clone, thread_flags));
+    EXPECT_FALSE(CapioProcess::isThread(SYS_clone, SIGCHLD));
+    EXPECT_TRUE(CapioProcess::createsProcess(SYS_clone, SIGCHLD));
+    EXPECT_FALSE(CapioProcess::isThread(SYS_read, thread_flags));
+    EXPECT_FALSE(CapioProcess::createsProcess(SYS_read, SIGCHLD));
+}
+
+#ifdef SYS_clone3
+TEST(CapioProcessKindTest, Clone3IsAThreadOrAProcessByItsFlags) {
+    struct clone_args thread{};
+    thread.flags = CLONE_VM | CLONE_THREAD;
+    struct clone_args process{};
+    process.flags = SIGCHLD;
+    EXPECT_TRUE(CapioProcess::isThread(SYS_clone3, reinterpret_cast<long>(&thread)));
+    EXPECT_FALSE(CapioProcess::createsProcess(SYS_clone3, reinterpret_cast<long>(&thread)));
+    EXPECT_FALSE(CapioProcess::isThread(SYS_clone3, reinterpret_cast<long>(&process)));
+    EXPECT_TRUE(CapioProcess::createsProcess(SYS_clone3, reinterpret_cast<long>(&process)));
+    // Without arguments the kernel gives EFAULT: nothing is made, and nothing is a thread
+    EXPECT_FALSE(CapioProcess::isThread(SYS_clone3, 0));
+    EXPECT_TRUE(CapioProcess::createsProcess(SYS_clone3, 0));
+}
+#endif
+
+#ifdef SYS_fork
+TEST(CapioProcessKindTest, ForkMakesAProcess) {
+    EXPECT_TRUE(CapioProcess::createsProcess(SYS_fork, 0));
+    EXPECT_FALSE(CapioProcess::isThread(SYS_fork, 0));
+}
+#endif
+
+#ifdef SYS_vfork
+TEST(CapioProcessKindTest, VforkMakesAProcess) {
+    EXPECT_TRUE(CapioProcess::createsProcess(SYS_vfork, 0));
+}
+#endif
 
 #endif // CAPIO_TEST_UNIT_POSIX_CAPIO_PROCESS_HPP

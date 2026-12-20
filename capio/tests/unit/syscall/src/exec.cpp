@@ -2,6 +2,7 @@
 
 #include <csignal>
 #include <filesystem>
+#include <spawn.h>
 #include <string>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -138,4 +139,45 @@ TEST(SystemCallTest, TestAnExitedClientLeavesNoSharedMemory) {
     }
     EXPECT_TRUE(left.empty()) << left.front();
     EXPECT_EQ(unlink("exec_shm"), 0);
+}
+
+/*
+ * fork() holds the malloc lock while the child is created. A program that has started a thread
+ * locks it for real, and the child must not allocate before fork() returns it.
+ */
+TEST(SystemCallTest, TestForkAfterAThreadDoesNotHang) {
+    const int status = run_in_child([] {
+        std::thread([] {}).join();
+        const pid_t child = fork();
+        if (child == 0) {
+            write_file("fork_thread", "B");
+            _exit(0);
+        }
+        int wstatus      = 0;
+        const bool ended = child > 0 && waitpid(child, &wstatus, 0) == child;
+        return ended && WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0 ? 0 : 1;
+    });
+    EXPECT_EQ(status, 0);
+    EXPECT_EQ(read_file("fork_thread"), "B");
+    EXPECT_EQ(unlink("fork_thread"), 0);
+}
+
+/*
+ * The child of posix_spawn runs in the memory of its parent, its thread-local variables included,
+ * until it execs. It must not set itself up as a client there: the parent would lose its queues.
+ */
+TEST(SystemCallTest, TestPosixSpawnDoesNotBreakTheParent) {
+    const int status = run_in_child([] {
+        pid_t child;
+        char program[] = "true";
+        char *args[]   = {program, nullptr};
+        if (posix_spawnp(&child, program, nullptr, nullptr, args, environ) != 0 ||
+            waitpid(child, nullptr, 0) != child) {
+            return 1;
+        }
+        write_file("spawn_parent", "A");
+        return read_file("spawn_parent") == "A" ? 0 : 2;
+    });
+    EXPECT_EQ(status, 0);
+    EXPECT_EQ(unlink("spawn_parent"), 0);
 }

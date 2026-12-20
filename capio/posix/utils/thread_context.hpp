@@ -10,8 +10,16 @@
  * threads started before libcapio), reaches it through thread_context, and reaches the caches and
  * the requests through cache and client_requests, which point into it.
  *
- * NOTE: a vfork child runs on the TLS of its parent, so it uses the object of the parent:
- * syscall_intercept calls no hook for vfork.
+ * A forked child does not make its context as soon as it exists (see deferSetup and settle): right
+ * after the fork, still inside glibc's fork(), the malloc lock and the lock of the descriptor table
+ * (FileDescriptorTable::protectAcrossFork) are held, and making a context allocates. A child of a
+ * process that had threads hung there. It makes it at its first system call that CAPIO handles,
+ * when both are free.
+ *
+ * A child of vfork or posix_spawn runs in the memory of its parent, thread-local variables
+ * included, until it execs. It must not make a context at all: it would replace the one of its
+ * parent, and the flag above would be the parent's too. Its system calls go to the kernel, and the
+ * program it execs becomes a client.
  */
 class ThreadContext {
     /// The id of the thread, kept because gettid is a system call (about 50 ns), and the handlers
@@ -19,6 +27,18 @@ class ThreadContext {
     long _tid;
     Cache _cache;             ///< the caches of the thread
     ClientRequests _requests; ///< the requests of the thread to the server
+
+    static constexpr unsigned char needsSetup  = 1; ///< a forked child, not a client yet
+    static constexpr unsigned char vforkParent = 2; ///< a child may run in the memory of this one
+
+    /// What the hook does for the thread before it handles a call: 0 outside of the creation of a
+    /// process, so that the hook tests one variable for each call
+    static inline thread_local unsigned char _process = 0;
+    /// The thread that made a vfork or posix_spawn child, which has the same variables
+    static inline thread_local long _vforkParentTid   = 0;
+
+    /// @return whether the caller is a child that runs in the memory of its parent until it execs
+    static bool inVforkChild();
 
   public:
     /**
@@ -78,6 +98,35 @@ class ThreadContext {
      * CAPIO server, so waiting for a reply would deadlock.
      */
     static void cloneChild();
+
+    /// @return whether a process is being created: the hook then calls settle
+    static bool isCreatingProcess() { return _process != 0; }
+
+    /**
+     * Called in the child of a fork, before it does anything: it makes its context at its first
+     * system call that CAPIO handles (see settle). A vfork child never does.
+     */
+    static void deferSetup();
+
+    /**
+     * Called before a clone, clone3 or vfork. A child that shares the memory of the caller, and is
+     * not a thread, runs in it until it execs. Not allocating: fork() makes its clone while holding
+     * the malloc lock.
+     *
+     * @param flags the flags of the clone (CLONE_VM for a vfork)
+     */
+    static void noteClone(unsigned long flags);
+
+    /**
+     * Called by the hook before a system call, while a process is being created. At the first call
+     * that CAPIO handles, a forked child makes its context, unless the call creates a process,
+     * which fork() makes holding the locks that the setup needs.
+     *
+     * @param handled whether CAPIO handles the call, or the kernel runs it alone
+     * @param createsProcess whether the call is a fork, vfork, or a clone that is not a thread
+     * @return false if the kernel must run the call alone: a vfork child, until it execs
+     */
+    static bool settle(bool handled, bool createsProcess);
 };
 
 /// @brief The context of the calling thread, nullptr until it makes it

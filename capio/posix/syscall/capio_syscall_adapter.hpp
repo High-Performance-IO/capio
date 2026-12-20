@@ -4,6 +4,7 @@
 #include <array>
 #include <string_view>
 
+#include <linux/sched.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/syscall.h>
@@ -53,6 +54,12 @@ class CapioSyscallAdapter {
     }
 
   public:
+    /**
+     * @param handler an entry of the table
+     * @return whether it is the one of a system call that CAPIO leaves to the kernel
+     */
+    static constexpr bool isNotHandled(const CPHandler_t handler) { return handler == notHandled; }
+
     /// @brief The size of the syscall table: one past the largest system call number of the kernel
     /// headers. CMake reads it from them
     static constexpr long tableSize = CAPIO_SYSCALL_TABLE_SIZE;
@@ -277,6 +284,34 @@ class CapioSyscallAdapter {
      */
     static CPResult_t fork(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioProcess::fork();
+    }
+
+    /**
+     * clone(flags, stack, parent_tid, child_tid, tls).
+     *
+     * @return CAPIO_TO_KERNEL
+     */
+    static CPResult_t clone(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
+        return CapioProcess::clone(static_cast<unsigned long>(arg0));
+    }
+
+    /**
+     * clone3(args, size).
+     *
+     * @return CAPIO_TO_KERNEL
+     */
+    static CPResult_t clone3(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
+        const auto *args = reinterpret_cast<const struct clone_args *>(arg0);
+        return args != nullptr ? CapioProcess::clone(args->flags) : CAPIO_TO_KERNEL;
+    }
+
+    /**
+     * vfork().
+     *
+     * @return CAPIO_TO_KERNEL
+     */
+    static CPResult_t vfork(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
+        return CapioProcess::clone(CLONE_VM);
     }
 
     /**
@@ -736,6 +771,15 @@ class CapioSyscallAdapter {
 #endif
 #ifdef SYS_flistxattr
         table[SYS_flistxattr] = flistxattr;
+#endif
+#ifdef SYS_clone
+        table[SYS_clone] = clone;
+#endif
+#ifdef SYS_clone3
+        table[SYS_clone3] = clone3;
+#endif
+#ifdef SYS_vfork
+        table[SYS_vfork] = vfork;
 #endif
 #ifdef SYS_fork
         table[SYS_fork] = fork;

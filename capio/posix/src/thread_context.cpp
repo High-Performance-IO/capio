@@ -1,6 +1,7 @@
 #include "utils/thread_context.hpp"
 
 #include <libsyscall_intercept_hook_point.h>
+#include <linux/sched.h>
 #include <sys/syscall.h>
 
 #include "calf/SyscallLogger.h"
@@ -50,11 +51,48 @@ void ThreadContext::initialize(const bool wait) {
     syscall_no_intercept_flag = flag_was_set;
 }
 
+bool ThreadContext::inVforkChild() {
+    return (_process & vforkParent) != 0 && syscall_no_intercept(SYS_gettid) != _vforkParentTid;
+}
+
+void ThreadContext::deferSetup() {
+    if (!inVforkChild()) {
+        _process = needsSetup;
+    }
+}
+
+void ThreadContext::noteClone(const unsigned long flags) {
+    if ((flags & CLONE_VM) != 0 && (flags & CLONE_THREAD) == 0) {
+        _vforkParentTid = syscall_no_intercept(SYS_gettid);
+        _process |= vforkParent;
+    }
+}
+
+bool ThreadContext::settle(const bool handled, const bool createsProcess) {
+    if ((_process & vforkParent) != 0) {
+        if (syscall_no_intercept(SYS_gettid) != _vforkParentTid) {
+            return false; // the child, until it execs
+        }
+        _process &= ~vforkParent; // the parent runs again: the child has execed or exited
+    }
+    if ((_process & needsSetup) != 0 && handled && !createsProcess) {
+        _process &= ~needsSetup;
+        initialize();
+        // The memory server copies the descriptors of the parent at the clone
+        FS_MODE({ ProcessState::announceInheritedDescriptorsFs(); })
+    }
+    return true;
+}
+
 void ThreadContext::cloneParent(const long child_tid) {
     // syscall_intercept invokes this hook even when the clone fails (e.g. clone3 returning
     // -ENOSYS under seccomp filters, after which glibc falls back to clone): do not register
     // a nonexistent child with the server.
     if (child_tid <= 0) {
+        return;
+    }
+    // A forked child that is not a client yet has the queues of its parent: it must not use them
+    if ((_process & needsSetup) != 0) {
         return;
     }
     // A child process starts with no read cache and goes on from the offsets the server gives it,
@@ -63,4 +101,10 @@ void ThreadContext::cloneParent(const long child_tid) {
     client_requests->clone(child_tid);
 }
 
-void ThreadContext::cloneChild() { initialize(syscall_no_intercept(SYS_getpid) != resetTid()); }
+void ThreadContext::cloneChild() {
+    if (syscall_no_intercept(SYS_getpid) == syscall_no_intercept(SYS_gettid)) {
+        deferSetup(); // a new process: see the description of the class
+        return;
+    }
+    initialize(true); // a new thread waits for the server to acknowledge it
+}
