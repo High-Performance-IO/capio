@@ -20,6 +20,7 @@
 #include "handlers/capio_read.hpp"
 #include "handlers/capio_seek.hpp"
 #include "handlers/capio_stat.hpp"
+#include "handlers/capio_uring.hpp"
 #include "handlers/capio_write.hpp"
 
 #include "utils/thread_context.hpp"
@@ -286,6 +287,41 @@ class CapioSyscallAdapter {
     static CPResult_t ioctl(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioProcess::ioctl(static_cast<int>(arg0), static_cast<unsigned long>(arg1), arg2);
     }
+
+#ifdef CAPIO_HAS_IO_URING
+    /**
+     * io_uring_setup(entries, params).
+     *
+     * @return the result of the call, or CAPIO_TO_KERNEL
+     */
+    static CPResult_t ioUringSetup(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                   long arg5) {
+        return CapioUring::ioUringSetup(static_cast<unsigned>(arg0),
+                                        reinterpret_cast<io_uring_params *>(arg1));
+    }
+
+    /**
+     * io_uring_enter(fd, to_submit, min_complete, flags, arg, argsz).
+     *
+     * @return the result of the call, or CAPIO_TO_KERNEL
+     */
+    static CPResult_t ioUringEnter(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                   long arg5) {
+        return CapioUring::ioUringEnter(static_cast<int>(arg0), static_cast<unsigned>(arg1),
+                                        static_cast<unsigned>(arg2), static_cast<unsigned>(arg3),
+                                        arg4, arg5);
+    }
+
+    /**
+     * io_uring_register(fd, opcode, arg, nr_args).
+     *
+     * @return the result of the call, or CAPIO_TO_KERNEL
+     */
+    static CPResult_t ioUringRegister(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                      long arg5) {
+        return CapioUring::ioUringRegister(static_cast<int>(arg0), static_cast<unsigned>(arg1));
+    }
+#endif // CAPIO_HAS_IO_URING
 
     /**
      * sync_file_range and sync_file_range2, which both take the descriptor first.
@@ -724,6 +760,11 @@ class CapioSyscallAdapter {
 #endif
 #ifdef SYS_ioctl
         table[SYS_ioctl] = ioctl;
+#endif
+#ifdef CAPIO_HAS_IO_URING
+        table[SYS_io_uring_setup]    = ioUringSetup;
+        table[SYS_io_uring_enter]    = ioUringEnter;
+        table[SYS_io_uring_register] = ioUringRegister;
 #endif
 #ifdef SYS_lgetxattr
         table[SYS_lgetxattr] = lgetxattr;
