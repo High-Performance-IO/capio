@@ -18,6 +18,9 @@ CPResult_t CapioDescriptor::dupOnto(const int fd, const int fd2, const int flags
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, fd2=%d, flags=%X)", fd, fd2, flags);
     const bool fd_is_capio  = fd_table->contains(fd);
     const bool fd2_is_capio = fd_table->contains(fd2);
+    // The server knows the files only: not a ring, which the descriptors of the table also hold
+    const bool fd_is_file   = fd_table->isFile(fd);
+    const bool fd2_is_file  = fd_table->isFile(fd2);
     if (fd == fd2 || (!fd_is_capio && !fd2_is_capio)) {
         return CAPIO_TO_KERNEL; // fd == fd2: the kernel neither copies nor closes
     }
@@ -42,13 +45,15 @@ CPResult_t CapioDescriptor::dupOnto(const int fd, const int fd2, const int flags
     }
     if (fd2_is_capio) {
         fd_table->remove(fd2);
-        if (replaced) {
+        if (replaced && fd2_is_file) {
             client_requests->close(fd2, error);
         }
     }
     if (fd_is_capio) {
         fd_table->dup(fd, fd2, (flags & O_CLOEXEC) == O_CLOEXEC);
-        client_requests->dup(fd, fd2);
+        if (fd_is_file) {
+            client_requests->dup(fd, fd2);
+        }
     }
     return res;
 }
@@ -67,7 +72,9 @@ long CapioDescriptor::fcntlDupFd(int fd, int min_fd, bool is_cloexec) {
         return res;
     }
     fd_table->dup(fd, static_cast<int>(res), is_cloexec);
-    client_requests->dup(fd, static_cast<int>(res));
+    if (fd_table->isFile(fd)) {
+        client_requests->dup(fd, static_cast<int>(res));
+    }
     return res;
 }
 
@@ -114,22 +121,27 @@ CPResult_t CapioDescriptor::dup(const int fd) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
     if (fd_table->contains(fd)) {
-        int res;
-        MEMORY_MODE({
+        // A file has no descriptor of its own in the memory variant: the copy is a placeholder.
+        // Another object (a ring) is a real descriptor, which the kernel copies
+        const bool is_file = fd_table->isFile(fd);
+        bool kernel_copy   = !is_file;
+        FS_MODE({ kernel_copy = true; })
+        long res;
+        if (kernel_copy) {
+            res = syscall_no_intercept(SYS_dup, fd);
+        } else {
             res = open("/dev/null", O_WRONLY);
             if (res == -1) {
                 return -errno;
             }
-        })
-        FS_MODE({
-            res = static_cast<int>(syscall_no_intercept(SYS_dup, fd));
-            if (res < 0) {
-                return res;
-            }
-        })
-        fd_table->dup(fd, res, false);
-        client_requests->dup(fd, res);
-
+        }
+        if (res < 0) {
+            return res;
+        }
+        fd_table->dup(fd, static_cast<int>(res), false);
+        if (is_file) {
+            client_requests->dup(fd, static_cast<int>(res));
+        }
         return res;
     }
     return CAPIO_TO_KERNEL;
