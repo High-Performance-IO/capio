@@ -90,6 +90,17 @@ int Interceptor::hook(long syscall_number, long arg0, long arg1, long arg2, long
         ThreadContext::initialize();
     }
 
+    // Only around the creation of a process: a forked child becomes a client at its first system
+    // call that CAPIO handles, and a vfork or posix_spawn child never does (see ThreadContext)
+    if (ThreadContext::isCreatingProcess()) {
+        const bool handled =
+            static_cast<unsigned long>(syscall_number) < CapioSyscallAdapter::tableSize &&
+            !CapioSyscallAdapter::isNotHandled(syscallTable[syscall_number]);
+        if (!ThreadContext::settle(handled, CapioProcess::createsProcess(syscall_number, arg0))) {
+            return 1;
+        }
+    }
+
     START_LOG(ThreadContext::currentTid(), "call(syscall_number=%ld, syscall_name=%s)",
               syscall_number, sys_num_to_string(syscall_number).c_str());
     DBG(ThreadContext::currentTid(), [&] {
@@ -131,8 +142,6 @@ static __attribute__((constructor)) void init() {
     }
 
     FileDescriptorTable::protectAcrossFork();
-    // After the handlers of the table, so that the child has a free lock
-    FS_MODE({ pthread_atfork(nullptr, nullptr, ProcessState::announceInheritedDescriptorsFs); })
     // with the descriptors of the program before an exec, if any. Never deleted: system calls are
     // made until the process ends
     process_state = new ProcessState(ThreadContext::currentTid());

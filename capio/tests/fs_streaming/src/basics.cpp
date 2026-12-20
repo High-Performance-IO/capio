@@ -1,5 +1,9 @@
 #include "harness.hpp"
 
+#include <spawn.h>
+
+extern char **environ;
+
 /// A name longer than a request
 static std::string longName() { return std::string(240, 'x'); }
 
@@ -46,6 +50,44 @@ TEST(FsStreamingTest, TestThreadDoesNotHang) {
         ASSERT_NE(fd, -1);
         std::thread([fd] { EXPECT_EQ(write(fd, "AAAA", 4), 4); }).join();
         EXPECT_EQ(close(fd), 0);
+    }));
+}
+
+// fork() holds the malloc lock while the child is created: with a thread, the child hung in the
+// setup of its client
+TEST(FsStreamingTest, TestForkAfterAThreadDoesNotHang) {
+    CapioWorkflow workflow;
+    workflow.startServer({{"f"}});
+    EXPECT_APP(workflow.run("prod", [] {
+        const int fd = open("f", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        ASSERT_NE(fd, -1);
+        std::thread([fd] { EXPECT_EQ(write(fd, "A", 1), 1); }).join();
+        const pid_t child = fork();
+        if (child == 0) {
+            _exit(write(fd, "B", 1) == 1 ? 0 : 1);
+        }
+        ASSERT_GT(child, 0);
+        int status = 0;
+        ASSERT_EQ(waitpid(child, &status, 0), child);
+        EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "write in the child";
+        EXPECT_EQ(close(fd), 0);
+    }));
+    EXPECT_EQ(slurp(workflow.work / "f"), "AB");
+}
+
+// The child of posix_spawn runs in the memory of its parent until it execs: it must not replace the
+// queues of the parent
+TEST(FsStreamingTest, TestSpawnDoesNotBreakTheParent) {
+    CapioWorkflow workflow;
+    workflow.startServer({{"f"}});
+    EXPECT_APP(workflow.run("prod", [] {
+        pid_t child;
+        char program[] = "true";
+        char *args[]   = {program, nullptr};
+        ASSERT_EQ(posix_spawnp(&child, program, nullptr, nullptr, args, environ), 0);
+        ASSERT_EQ(waitpid(child, nullptr, 0), child);
+        EXPECT_TRUE(writeFile("f", "A"));
+        EXPECT_EQ(readFile("f"), "A");
     }));
 }
 
