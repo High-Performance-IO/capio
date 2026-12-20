@@ -41,19 +41,23 @@ CPResult_t CapioClose::closeRange(const unsigned first, const unsigned last, con
     if (affected.empty()) { // e.g. before an exec, on descriptors of the program: not CAPIO files
         return CAPIO_TO_KERNEL;
     }
-    MEMORY_MODE({ throw CapioUnimplementedException("close_range"); })
-    FS_MODE({
-        // The kernel drops the errors of these closes: flushed first to get them
-        const bool only_cloexec = (flags & CLOSE_RANGE_CLOEXEC) != 0;
-        std::unordered_map<int, long> errors;
-        if (!only_cloexec) {
+    // The kernel drops the errors of these closes: the FS variant flushes first to get them, the
+    // memory variant sends the caches to the server, as close does
+    const bool only_cloexec = (flags & CLOSE_RANGE_CLOEXEC) != 0;
+    std::unordered_map<int, long> errors;
+    if (!only_cloexec) {
+        MEMORY_MODE({
+            cache->flushWrites();
+            cache->flushReads();
+        })
+        FS_MODE({
             for (const int fd : affected) {
                 errors.emplace(fd, process_state->flushFd(fd));
             }
-        }
-        return fd_table->closeRange(first, last, flags, [&errors](const int fd) {
-            const auto error = errors.find(fd);
-            client_requests->close(fd, error == errors.end() ? 0 : error->second);
-        });
-    })
+        })
+    }
+    return fd_table->closeRange(first, last, flags, [&errors](const int fd) {
+        const auto error = errors.find(fd);
+        client_requests->close(fd, error == errors.end() ? 0 : error->second);
+    });
 }
