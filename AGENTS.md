@@ -16,29 +16,39 @@ when it writes or changes code. The file is a work in progress: it grows as more
   system calls (`SYS_open`, `SYS_fork`, `SYS_unlink`, ...) or newer kernel headers without guards
   (`CAPIO_HAS_IO_URING`, `CLOSE_RANGE_CLOEXEC`).
 - Configure with `-DCAPIO_BUILD_TESTS=ON`. `-DCAPIO_LOG=ON` turns on logging, in Debug builds only.
-  `-DCAPIO_SANITIZERS=address,undefined` enables sanitizers on the server and the unit tests (not on
-  the preloaded client libraries). `docs/development.md` has the commands that run the tests.
-- `capio/posix` collects its sources with `GLOB ... CONFIGURE_DEPENDS`, whereas `capio/server` uses
-  plain `GLOB_RECURSE`: re-run CMake configure after adding a `.cpp` file to `capio/server`.
+  With `-DCAPIO_SANITIZERS=address,undefined`, `capio_enable_sanitizers` instruments `capio_server`,
+  `capio_posix_unit_tests` and `capio_server_unit_tests` directly, not the preloaded client
+  libraries. The syscall and FS-streaming test executables are not themselves instrumented; their
+  requests may go through a sanitized server. `docs/development.md` has the commands that run the
+  tests.
+- `capio/posix` collects its sources with `GLOB ... CONFIGURE_DEPENDS`, whereas `capio/server` and
+  several test directories use plain `GLOB` or `GLOB_RECURSE`. Re-run CMake configure after adding a
+  source file, and generally after adding a test source.
 
 ## Classes
+
+These rules govern new code; they are not a claim that the whole tree already complies. Legacy
+exceptions include free helpers in server `utils/common.hpp`, constructor-injected `HomeNodeService`
+configuration, and grouped classes in posix `utils/cache.hpp`; legacy names and include guards may
+also differ.
 
 - Avoid free functions: everything is a member of a class, and the execution is the interaction of
   those classes. A free function is added only when it cannot be a member, and the pull request
   says why, in a comment above it and in its description. Do not add one for convenience.
   The one that exists in `capio/posix` is the load-time constructor of the library, `init()`: it
   stays a free function, not a member of `Interceptor`.
-- An object that several classes use is reached through a global pointer, declared after its class in
-  the header: `inline thread_local ClientRequests *client_requests;` for one of each thread,
-  `inline FileDescriptorTable *fd_table;` for one of the process. It is not a static member of the
-  class. There is no other global state.
+- Global state is component-specific. New posix code uses `inline` global pointers declared after
+  their class, including `inline thread_local ClientRequests *client_requests;` for one of each
+  thread, `inline FileDescriptorTable *fd_table;` and `process_state` for the process. The server
+  instead declares shared globals as `extern` in `utils/server_state.hpp` and defines them in
+  `capio_server.cpp` and the server unit-test `main`; `capio_cl_engine` is declared separately where
+  needed. Follow the convention of the component, not one tree-wide pattern.
 - A class initialises its own state. Its constructor takes only what its owner alone knows, such as
   the thread id; the class reads its configuration itself.
 - **A class never assigns a global pointer to itself or to its members.** No `cache = this;` in a
-  constructor, no `fd_table = &_fdTable;`, and no destructor that clears the pointer. This has no
-  exception.
-- The assignment is explicit, written by the code that makes the object, where it makes it. It also
-  points the pointers to the members of the object, which the object gives with a getter:
+  constructor, no `fd_table = &_fdTable;`, and no destructor that clears the pointer. The code that
+  makes the object assigns and clears the pointers explicitly, where it makes it, and points them to
+  members through getters:
 
   ```cpp
   thread_context  = new ThreadContext(tid);
@@ -58,16 +68,19 @@ when it writes or changes code. The file is a work in progress: it grows as more
 - A class that handles system calls has one public member for each system call, named after it
   (`CapioOpen::open`, `openAt`, `creat`). The steps they share are private, or protected when the
   unit tests call them: the test fixture then derives from the class.
-- A class has no `#if defined(SYS_*)` guards. Whatever registers the system calls (the adapter) only
-  registers those that can be used. A guard inside a function body is accepted when it chooses code
-  (for instance a `SYS_` constant that some architecture lacks, or a `F_*` command that depends on the
-  kernel headers).
+- New classes have no `#if defined(SYS_*)` guards around syscall handlers. The adapter declares its
+  members on every architecture; `buildSyscallTable()` guards registration separately. CMake generates
+  `CAPIO_SYSCALL_TABLE_SIZE` from the compiler's kernel headers. A guard inside a function body is
+  accepted when it chooses code (for instance a `SYS_` constant that some architecture lacks, or a
+  `F_*` command that depends on the kernel headers).
 - All new code is documented with Doxygen, and so is code that is moved or changed: every class
   says what it is for, and every member (functions, attributes, constants, enumerators) has a
   comment. For a function: what it does, `@param` for each parameter, `@return` and, when it can
-  throw, `@throws`. Use `/** ... */` above the member, or `///<` after an attribute. CI builds the
-  documentation with `WARN_AS_ERROR=FAIL_ON_WARNINGS`, so any warning (a malformed comment, an
-  unresolved reference, a mismatched parameter name) fails the build.
+  throw, `@throws`. Use `/** ... */` above the member, or `///<` after an attribute. CI appends
+  `WARN_AS_ERROR=FAIL_ON_WARNINGS`, so reported warnings (a malformed comment, an unresolved
+  reference, a mismatched parameter name) fail the build; the local `doxy/Doxyfile` uses
+  `WARN_AS_ERROR=NO`. This is not a blanket missing-comment check: `EXTRACT_ALL=YES`,
+  `WARN_NO_PARAMDOC=NO`, and exclusion of `*/tests/*` limit what CI reports.
 
 ## Files
 
@@ -75,15 +88,15 @@ when it writes or changes code. The file is a work in progress: it grows as more
   header of a class that handles system calls is in `handlers/`, that of any other class in
   `utils/`, and the source file is in `src/`, which CMake collects with a glob. The file is named
   after the class in snake case (`CapioClose` is `capio_close.hpp` and `capio_close.cpp`).
-- Headers use `#ifndef CAPIO_..._HPP` include guards, not `#pragma once`.
+- New headers use `#ifndef CAPIO_..._HPP` include guards, not `#pragma once`. Legacy nonconforming
+  names and include guards are exceptions, not a pattern to copy.
 - The adapter, which registers the system calls, is in `syscall/` of the posix component, with the
   build of libsyscall_intercept.
   The header of the `Interceptor` is there too; its code is in `libcapio_posix.cpp`, which only
   the library is built from.
-- A global that several source files include is `inline`.
-- Before every push, the changed files are formatted with `clang-format` (CI checks with version
-  23.1.5) and the `.clang-format` of the repository (`clang-format -i`); CI fails otherwise.
-  Codespell also runs, so check spelling.
+- Before every push, the changed files are formatted with `clang-format` and the `.clang-format` of
+  the repository (`clang-format -i`). CI checks all `.h`, `.c`, `.hpp` and `.cpp` files under `capio`,
+  not just changed files, with version 23.1.5. Codespell also runs, so check spelling.
   A function made only of `MEMORY_MODE` and `FS_MODE` needs `// clang-format off` around it, or the
   two lines are mangled.
 
@@ -110,10 +123,11 @@ when it writes or changes code. The file is a work in progress: it grows as more
   In the memory variant CAPIO backs descriptors with `/dev/null` and streams reads and writes
   through its caches and the server; in the FS variant the kernel opens, reads and writes the real
   files and CAPIO coordinates producers and commits via `*_fs` requests and `CAPIO_FS_*` flags.
-- **No re-entrant libc syscalls inside `capio/posix`.** Never call libc wrappers (`open`, `close`,
-  `read`, `stat`, `realpath`, ...) that invoke intercepted system calls: call
+- **For new code, no re-entrant libc syscalls inside `capio/posix`.** Never call libc wrappers
+  (`open`, `close`, `read`, `stat`, `realpath`, ...) that invoke intercepted system calls: call
   `syscall_no_intercept(SYS_...)` directly (or `capio_syscall` in `capio/common`), and wrap
-  unavoidable libc helpers such as `realpath` with `syscall_no_intercept_flag`.
+  unavoidable libc helpers such as `realpath` with `syscall_no_intercept_flag`. Legacy violations
+  remain debt; do not copy them into new code.
 - **Fork and clone hooks must not allocate:** glibc holds its malloc lock across `fork()`. A forked
   child defers its `ThreadContext` setup until its first handled system call (`ThreadContext::settle`),
   and a `vfork` or `posix_spawn` child runs in its parent's memory and TLS, so its calls go straight
@@ -121,6 +135,9 @@ when it writes or changes code. The file is a work in progress: it grows as more
 - `FileDescriptorTable` stores `DescriptorObject` instances (`FileObject`, `CapioRing`, ...).
   Handlers that apply only to CAPIO files check `fd_table->isFile(fd)`; descriptor-level operations
   (`close`, `close_range`, `dup`, `fcntl`) work on any entry with `contains(fd)` or `object(fd)`.
+  Its methods lock internally, and the lock is non-recursive: do not make a nested table call or a
+  CAPIO-handled syscall while holding it. `protectAcrossFork()` resets the table lock across fork;
+  before exec, `createSnapshot()` writes the descriptor snapshot to `/dev/shm` for the next program.
 
 ## Server
 
@@ -142,10 +159,22 @@ when it writes or changes code. The file is a work in progress: it grows as more
   updating `CAPIO_NR_REQUESTS`) and registered by hand in `ClientRequestManager`
   (`capio/server/src/client_request_manager.cpp`). Server-to-server requests
   (`CAPIO_SERVER_REQUEST_*`, `CAPIO_SERVER_NR_REQUEST`) follow the same pattern.
+- Client requests are fixed-size (`CAPIO_REQ_MAX_SIZE`, normally 256 bytes). Path-bearing requests
+  put the path last so spaces are preserved, and handlers use `%n` to find its start. Long paths use
+  `CAPIO_REQUEST_PATH_PART` chunks, reassembled server-side; FS paths are normalized.
+- Client request handling is serialized, and an invalid code is fatal. Remote handlers use a separate
+  table, and invalid codes are ignored. Blocking home lookups must not run on the remote listener
+  thread.
+- Remote requests are textual, NUL-terminated and path-last. `send_file`/`recv_file` require
+  non-interleavable request/payload framing and payload association with the current request; file
+  transfers respect `max_file_transfer_size()`.
 - Server configuration options live in `RuntimeConfiguration`
   (`capio/server/src/runtime_configuration.cpp`), with their help strings in
-  `capio/common/constants.hpp` so `capio_server --genconf` stays in sync. Precedence from weakest to
-  strongest: built-in default, `CAPIO_*` environment variable, YAML file, `-o key=value`.
+  `capio/common/constants.hpp` so `capio_server --genconf` stays in sync. The option table is the
+  single source for defaults, validation and generated help/docs. Unknown `capio.*` keys are
+  rejected, while unknown `capiocl.*` keys are forwarded. `CAPIO_MTCL_ADVERTISE_HOST` is a direct
+  environment-variable exception. Precedence from weakest to strongest: built-in default, `CAPIO_*`
+  environment variable, YAML file, `-o key=value`.
 - MPI is optional (`CAPIO_HAS_MPI`): server changes must still compile when MPI is not installed.
 
 ## Comments
@@ -155,16 +184,19 @@ when it writes or changes code. The file is a work in progress: it grows as more
 
 ## Tests
 
-- The test suite has five parts:
+- The test suite has six parts:
   - `capio/tests/unit/posix` (`capio_posix_unit_tests`): calls client code directly, memory variant
     only.
   - `capio/tests/unit/server` (`capio_server_unit_tests`): tests server components directly.
   - `capio/tests/unit/syscall` (`capio_syscall_unit_tests`): makes real system calls preloaded under
     both `libcapio_posix.so` and `libcapio_posix_fs.so` (`memory_variant()` in `src/helpers.hpp`
-    tells which one). CI skips memory-only tests in the FS run via `--gtest_filter` (see
-    `.github/workflows/ci-tests.yaml`).
+    tells which one). They need a running server and are invoked manually for both variants; CTest
+    registration covers only the memory preload. CI skips memory-only tests in the FS run via
+    `--gtest_filter` (see `.github/workflows/ci-tests.yaml`).
   - `capio/tests/fs_streaming` (`capio_fs_streaming_tests`): end-to-end FS streaming tests.
   - `capio/tests/integration`: multinode tests with MTCL in Docker Compose.
+  - `capio/tests/benchmark` (`capio_memory_allocator_benchmark`): a standalone allocator benchmark
+    that forces `CAPIO_MEMORY_CHECKS_NONE` for deterministic results.
 - In a syscall test, a path under `CAPIO_DIR` that does not exist makes CAPIO wait for a producer to
   create it, and the test hangs until CI times out. A test of a missing file uses a path that the
   configuration of the tests excludes (`aNonExistingFile`), or one outside `CAPIO_DIR`.
@@ -172,8 +204,10 @@ when it writes or changes code. The file is a work in progress: it grows as more
   shared memory with `rm -f /dev/shm/CAPIO* /dev/shm/sem.CAPIO*` before starting another server for
   the same workflow, or the canary stops it from starting.
 - When running tests locally with `-DCAPIO_SANITIZERS=address,undefined`, set
-  `ASAN_OPTIONS=detect_leaks=0` (per-thread client caches live until process exit) and
-  `OMPI_MCA_memory=^patcher` (Open MPI's memory hooks conflict with ASan).
+  `ASAN_OPTIONS=detect_leaks=0` (per-thread client caches live until process exit),
+  `UBSAN_OPTIONS=print_stacktrace=1`, and `OMPI_MCA_memory=^patcher` (Open MPI's memory hooks conflict
+  with ASan). CI writes reports to `sanitizers/report.<pid>` and fails if any report file exists,
+  including reports from background servers whose exit status is not checked.
 
 ## Refactors, documentation and user-facing changes
 
@@ -224,6 +258,9 @@ when it writes or changes code. The file is a work in progress: it grows as more
   locally before it pushes.
 - CI checks `scripts/code_changed.sh` first: a pull request that only touches documentation,
   comments or workflows skips the build and test jobs and runs only format, codespell and Doxygen.
+  A missing base commit forces `code=true`; added/deleted C/C++ files count as code even if
+  comment-only; `scripts/code_changed.sh` itself is not covered by its `capio/*` pattern.
 - A change adds tests for the lines it touches, so that the Codecov report of the pull request does
-  not show uncovered lines. Moved code counts as touched. A patch coverage under 90% is inspected,
-  and tests are added where they can be.
+  not show uncovered lines. Moved code counts as touched. A patch coverage under 90% is manually
+  inspected, and tests are added where they can be. Codecov project and patch status checks are
+  disabled, so the 90% statement is guidance, not a configured gate.
