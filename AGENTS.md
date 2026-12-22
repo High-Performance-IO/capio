@@ -45,7 +45,14 @@ also differ.
   needed. Follow the convention of the component, not one tree-wide pattern.
 - A class initialises its own state. Its constructor takes only what its owner alone knows, such as
   the thread id; the class reads its configuration itself.
-- **A class never assigns a global pointer to itself or to its members.** No `cache = this;` in a
+- Server startup objects created by `capio_server.cpp` or the selection functions have a static `void
+  make` member. The member keeps constructor arguments and backend or discovery configuration lookups
+  next to the class; the selection code only chooses the class and calls `make`. The factory assigns
+  the corresponding global declared in `utils/server_state.hpp`. Existing constructors remain
+  available for unit tests and dependency injection; singleton accessors and owned dependencies are
+  not turned into factories.
+- **A class never assigns a global pointer to itself or to its members, except for the startup `make`
+  members above.** No `cache = this;` in a
   constructor, no `fd_table = &_fdTable;`, and no destructor that clears the pointer. The code that
   makes the object assigns and clears the pointers explicitly, where it makes it, and points them to
   members through getters:

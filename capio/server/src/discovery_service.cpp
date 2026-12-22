@@ -7,6 +7,17 @@
 #include "utils/common.hpp"
 #include "utils/server_state.hpp"
 
+void DiscoveryService::make(const RuntimeConfiguration &configuration) {
+    if (configuration.getDiscoveryType() == CAPIO_MCAST_PROTO_FLAG) {
+        discovery_service = new DiscoveryService(std::make_unique<MulticastDiscoveryInterface>(
+            configuration.getMulticastDiscoveryAddress(),
+            configuration.getMulticastDiscoveryPort()));
+    } else {
+        discovery_service = new DiscoveryService(
+            std::make_unique<FSDiscoveryInterface>(configuration.getFsDiscoveryTokenDirectory()));
+    }
+}
+
 DiscoveryService::DiscoveryService(std::unique_ptr<DiscoveryInterface> discovery_backend)
     : shm_canary(std::make_unique<CapioShmCanary>(CapioCLEngine::get().getWorkflowName())),
       discovery_interface(std::move(discovery_backend)) {}

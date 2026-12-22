@@ -61,9 +61,10 @@ TEST(SelectBackendTest, TheConfigurationNamesTheBackend) {
                       }
                       configure(arguments);
                       std::array<char *, 2> argv{const_cast<char *>("capio_server"), nullptr};
-                      Backend *selected = select_backend(1, argv.data());
-                      EXPECT_EQ(typeid(*selected).name(), type);
-                      delete selected;
+                      select_backend(1, argv.data());
+                      EXPECT_EQ(typeid(*backend).name(), type);
+                      delete backend;
+                      backend = nullptr;
                   }),
                   0)
             << name;

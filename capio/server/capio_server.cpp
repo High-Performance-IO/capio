@@ -82,16 +82,14 @@ int main(int argc, char **argv) {
 
     capio_cl_engine->print();
 
-    discovery_service = select_discovery_service();
-    backend           = select_backend(argc, argv);
+    select_discovery_service();
+    select_backend(argc, argv);
 
-    home_node_service =
-        new HomeNodeService(RuntimeConfiguration::get().getLocationQueryTimeout(),
-                            RuntimeConfiguration::get().getLocationRequeryInterval());
+    HomeNodeService::make(RuntimeConfiguration::get());
 
-    storage_manager    = new StorageManager();
-    fs_storage_manager = new FsStorageManager();
-    client_manager     = new ClientManager();
+    StorageManager::make();
+    FsStorageManager::make();
+    ClientManager::make();
 
     setup_signal_handlers();
 

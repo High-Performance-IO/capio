@@ -13,10 +13,11 @@ into the interface.
 
 ## Register a new backend inside capio
 
-Finally, to be able to use the newly created backend, the function `select_backend()`, defined inside the file
-`capio/server/include/remote/listener.hpp`, has to be modified. In particular, a new conditional branch should be added before
-the final return statement, comparing the new backend name with the one chosen by the user, returning an instance of the
-new backend if the names matches.
+Finally, to be able to use the newly created backend, add a static `make` member to the backend class. It owns the
+constructor arguments and reads the backend-specific settings from `RuntimeConfiguration`. Then modify the function
+`select_backend()`, defined inside `capio/server/include/remote/listener.hpp`, by adding a conditional branch before the
+final return statement. The branch compares the backend name with the one chosen by the user and calls the new backend's
+`make` member. Keep the constructor available for unit tests that inject test doubles or need explicit settings.
 
 The last thing to do, is to let the user know that your backend actually exists. To do this, change the help of the
 option `capio.backend.selected` (`CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP` in `capio/common/constants.hpp`) to include the
