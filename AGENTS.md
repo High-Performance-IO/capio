@@ -3,6 +3,17 @@
 These are the choices of the maintainers on how code is written in CAPIO. An agent follows them
 when it writes or changes code. The file is a work in progress: it grows as more choices are made.
 
+## Layout and build
+
+- `capio/common` holds what the client and the server share, `capio/posix` the interception library,
+  `capio/server` the server, and `capio/tests` the unit, integration, FS-streaming and benchmark
+  tests.
+- The posix component is built in two variants from the same sources: `capio_posix` (the memory
+  variant, which streams through the server) and `capio_posix_fs` (the FS variant, which works on the
+  files). A change to a handler is checked in both.
+- Configure with `-DCAPIO_BUILD_TESTS=ON`. `-DCAPIO_LOG=ON` turns on logging, in Debug builds only.
+  `docs/development.md` has the commands that run the tests.
+
 ## Classes
 
 - Avoid free functions: everything is a member of a class, and the execution is the interaction of
@@ -64,6 +75,14 @@ when it writes or changes code. The file is a work in progress: it grows as more
   A function made only of `MEMORY_MODE` and `FS_MODE` needs `// clang-format off` around it, or the
   two lines are mangled.
 
+## Logging and errors
+
+- A function that logs starts with `START_LOG`, and logging is compiled out unless `CAPIO_LOG` is on,
+  so a log line costs nothing in a Release build.
+- A system call that CAPIO does not serve on a CAPIO file throws `CapioUnimplementedException`, and
+  does not return a wrong answer. A call that fails returns what the kernel would: `-1` with `errno`,
+  or `-errno` in the adapter.
+
 ## Handlers of the posix component
 
 - Two levels: the classes do the work, and the adapter above them extracts the arguments of a
@@ -94,6 +113,13 @@ when it writes or changes code. The file is a work in progress: it grows as more
   create it, and the test hangs until CI times out. A test of a missing file uses a path that the
   configuration of the tests excludes (`aNonExistingFile`), or one outside `CAPIO_DIR`.
 
+## Refactors, documentation and user-facing changes
+
+- A refactor changes no behaviour: the same requests to the server and the same results. The pull
+  request says so, or lists the differences.
+- A change of behaviour, of an option or of the configuration also updates `docs/` and the README,
+  in the same pull request.
+
 ## Pull request descriptions
 
 - The title is one line with no final period. A change inside one component starts with it
@@ -121,6 +147,9 @@ when it writes or changes code. The file is a work in progress: it grows as more
 - One class, or one subject, for each pull request. A big one is split before it is opened.
 - A follow-up to the work of an open pull request goes in that pull request. An agent asks before it
   opens another one. If a diff grows very large, the agent proposes a split instead of making it.
+- An agent never: commits scratch files (handoff notes, `local-test/`, logs, build directories),
+  commits secrets, force-pushes or rewrites a branch that others use, merges a pull request, or skips
+  CI or the hooks.
 - An agent commits and pushes to the branch of the pull request after each change, without asking.
   It may not be able to sign the commits (GPG needs a terminal): it asks once before it pushes unsigned
   commits on a branch.
