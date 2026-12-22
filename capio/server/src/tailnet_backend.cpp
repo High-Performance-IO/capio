@@ -225,6 +225,7 @@ bool TailnetBackend::read_from(Connection &connection) {
 }
 
 bool TailnetBackend::decode_frames(Connection &connection) {
+    START_LOG(gettid(), "call(peer=%s)", connection.peer.c_str());
     auto &rx = connection.rx;
     while (connection.rx_have == rx.size()) {
         if (rx.size() == HEADER_SIZE) {
