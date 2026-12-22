@@ -85,13 +85,11 @@ int main(int argc, char **argv) {
     discovery_service = select_discovery_service();
     backend           = select_backend(argc, argv);
 
-    home_node_service =
-        new HomeNodeService(RuntimeConfiguration::get().getLocationQueryTimeout(),
-                            RuntimeConfiguration::get().getLocationRequeryInterval());
+    home_node_service = HomeNodeService::make(RuntimeConfiguration::get());
 
-    storage_manager    = new StorageManager();
-    fs_storage_manager = new FsStorageManager();
-    client_manager     = new ClientManager();
+    storage_manager    = StorageManager::make();
+    fs_storage_manager = FsStorageManager::make();
+    client_manager     = ClientManager::make();
 
     setup_signal_handlers();
 

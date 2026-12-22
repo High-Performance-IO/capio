@@ -4,6 +4,14 @@
 
 class NoneBackend final : public Backend {
   public:
+    /**
+     * @brief Create a backend for the server.
+     * @param argc Argument count passed to the backend constructor.
+     * @param argv Argument vector passed to the backend constructor.
+     * @return A newly allocated backend owned by the caller.
+     */
+    static NoneBackend *make(int argc, char **argv);
+
     NoneBackend(int argc, char **argv);
     ~NoneBackend() override = default;
     void handshake_servers() override;

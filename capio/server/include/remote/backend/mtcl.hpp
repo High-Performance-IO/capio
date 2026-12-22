@@ -17,6 +17,7 @@ class HandleUser;
 #include "remote/backend.hpp"
 
 class MTCLConnection;
+class RuntimeConfiguration;
 
 /**
  * CAPIO remote backend using MTCL for dynamic point-to-point communication.
@@ -79,6 +80,13 @@ class MTCLBackend : public Backend {
     void remove_connection(const std::string &hostname);
 
   public:
+    /**
+     * @brief Create an MTCL backend from the server configuration.
+     * @param configuration Resolved server settings.
+     * @return A newly allocated backend owned by the caller.
+     */
+    static MTCLBackend *make(const RuntimeConfiguration &configuration);
+
     explicit MTCLBackend(const std::string &proto, const std::string &port, int sleep_time);
 
     ~MTCLBackend() override;

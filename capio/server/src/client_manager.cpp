@@ -21,6 +21,8 @@ ClientManager::ClientDataBuffers::ClientDataBuffers(const std::string &clientToS
       ServerToClient(serverToClientName, RuntimeConfiguration::get().getCacheLines(),
                      RuntimeConfiguration::get().getCacheLineSize(), wf_name) {}
 
+ClientManager *ClientManager::make() { return new ClientManager(); }
+
 ClientManager::ClientManager()
     : requests{SHM_COMM_CHAN_NAME, CAPIO_REQ_BUFF_CNT, CAPIO_REQ_MAX_SIZE,
                CapioCLEngine::get().getWorkflowName()} {

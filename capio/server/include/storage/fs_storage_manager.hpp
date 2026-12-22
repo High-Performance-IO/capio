@@ -79,6 +79,12 @@ class FsStorageManager {
                      off64_t count, bool committed, std::vector<linux_dirent64> &records);
 
   public:
+    /**
+     * @brief Create a file-system storage manager for the server.
+     * @return A newly allocated manager owned by the caller.
+     */
+    static FsStorageManager *make();
+
     FsStorageManager();
     ~FsStorageManager();
 

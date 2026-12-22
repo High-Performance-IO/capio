@@ -116,6 +116,12 @@ class StorageManager {
 
   public:
     /**
+     * @brief Create a storage manager for the server.
+     * @return A newly allocated manager owned by the caller.
+     */
+    static StorageManager *make();
+
+    /**
      * @brief Constructs a new StorageService instance.
      *
      * Initializes the server and logs its completion.

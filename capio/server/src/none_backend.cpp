@@ -6,6 +6,8 @@
 #include "calf/StlLogger.h"
 #include "utils/capiocl_adapter.hpp"
 
+NoneBackend *NoneBackend::make(int argc, char **argv) { return new NoneBackend(argc, argv); }
+
 NoneBackend::NoneBackend(int argc, char **argv) : Backend(HOST_NAME_MAX) {
     START_LOG(gettid(), "call()");
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_STATUS, "initialization completed.");

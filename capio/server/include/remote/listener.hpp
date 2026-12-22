@@ -61,14 +61,14 @@ inline Backend *select_backend(int argc, char *argv[]) {
         CALF_PRINT_COLOR(
             CALF_CLI_LEVEL_INFO,
             "Starting CAPIO with default backend (none) as no preferred backend was chosen");
-        return new NoneBackend(argc, argv);
+        return NoneBackend::make(argc, argv);
     }
 
     if (backend_name == "mpi") {
 #ifdef CAPIO_HAS_MPI
         LOG("backend selected: mpi");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with MPI backend");
-        return new MPIBackend(argc, argv);
+        return MPIBackend::make(argc, argv);
 #else
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
                          "MPI backend requested, but MPI support is not compiled in");
@@ -79,16 +79,14 @@ inline Backend *select_backend(int argc, char *argv[]) {
     if (backend_name == "mtcl") {
         LOG("backend selected: MTCL");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with MTCL backend");
-        return new MTCLBackend(configuration.getMtclProtocol(),
-                               std::to_string(configuration.getMtclPort()),
-                               configuration.getMtclPollInterval());
+        return MTCLBackend::make(configuration);
     }
 
     if (backend_name == "mpisync") {
 #ifdef CAPIO_HAS_MPI
         LOG("backend selected: mpisync");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with MPI (SYNC) backend");
-        return new MPISYNCBackend(argc, argv);
+        return MPISYNCBackend::make(argc, argv);
 #else
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
                          "MPISYNC backend requested, but MPI support is not compiled in");
@@ -101,7 +99,7 @@ inline Backend *select_backend(int argc, char *argv[]) {
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
                      "Backend %s does not exist. Reverting to the default backend (none)",
                      backend_name.c_str());
-    return new NoneBackend(argc, argv);
+    return NoneBackend::make(argc, argv);
 }
 
 inline void capio_remote_listener() {

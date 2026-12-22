@@ -1,6 +1,7 @@
 #include "remote/backend/mtcl.hpp"
 #include "remote/discovery.hpp"
 #include "utils/common.hpp"
+#include "utils/runtime_configuration.hpp"
 
 #include "utils/server_state.hpp"
 #include <algorithm>
@@ -431,6 +432,12 @@ std::string make_advertisement_token(const std::string &proto, const std::string
         return proto + ":" + hostname + ":" + port;
     }
     return proto + ":" + host + ":" + port + "|" + hostname;
+}
+
+MTCLBackend *MTCLBackend::make(const RuntimeConfiguration &configuration) {
+    return new MTCLBackend(configuration.getMtclProtocol(),
+                           std::to_string(configuration.getMtclPort()),
+                           configuration.getMtclPollInterval());
 }
 
 /**

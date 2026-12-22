@@ -16,6 +16,7 @@
 #include "utils/types.hpp"
 
 class CapioFile;
+class RuntimeConfiguration;
 
 /**
  * @brief Knows which server holds each file: its home node.
@@ -67,6 +68,13 @@ class HomeNodeService {
     bool _waitForServer(const std::string &node) const;
 
   public:
+    /**
+     * @brief Create a home-node service from the server configuration.
+     * @param configuration Resolved server settings.
+     * @return A newly allocated service owned by the caller.
+     */
+    static HomeNodeService *make(const RuntimeConfiguration &configuration);
+
     /// @brief A service that knows no file. The timeouts are the server's
     /// --location-query-timeout and --location-requery-interval.
     HomeNodeService(std::chrono::milliseconds query_timeout,
