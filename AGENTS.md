@@ -79,9 +79,10 @@ when it writes or changes code. The file is a work in progress: it grows as more
 
 - A function that logs starts with `START_LOG`, and logging is compiled out unless `CAPIO_LOG` is on,
   so a log line costs nothing in a Release build.
-- A system call that CAPIO does not serve on a CAPIO file throws `CapioUnimplementedException`, and
-  does not return a wrong answer. A call that fails returns what the kernel would: `-1` with `errno`,
-  or `-errno` in the adapter.
+- A handler returns the result of the call, a negated errno when it fails, or `CAPIO_TO_KERNEL` when
+  the kernel runs the call (a path that is not CAPIO's, a descriptor that is not a file).
+- A call that CAPIO does not serve on a CAPIO file throws `CapioUnimplementedException`, and does not
+  return a wrong answer. The `Interceptor` reports an exception and ends the process.
 
 ## Handlers of the posix component
 
