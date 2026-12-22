@@ -4,11 +4,15 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <poll.h>
+#include <stdexcept>
 #include <string>
 #include <sys/socket.h>
 #include <thread>
@@ -506,5 +510,51 @@ TEST(TailnetHostnameTest, theNameDefaultsToTheHostNameAsADnsLabel) {
     EXPECT_EQ(tailnet_hostname_from(""), "capio");
     EXPECT_EQ(tailnet_hostname_from("..."), "capio");
     EXPECT_EQ(tailnet_hostname_from("___"), "capio");
+}
+
+/*
+ * Servers that share the configured directory, as on machines with the same home, do not share the
+ * identity of their node: with one identity they would be a single node of the tailnet.
+ */
+class TailnetIdentityTest : public testing::Test {
+  protected:
+    std::filesystem::path base;
+
+    void SetUp() override {
+        std::string name = (std::filesystem::temp_directory_path() / "capio-id-XXXXXX").string();
+        ASSERT_NE(mkdtemp(name.data()), nullptr);
+        base = name;
+    }
+
+    void TearDown() override { std::filesystem::remove_all(base); }
+};
+
+TEST_F(TailnetIdentityTest, everyServerHasItsOwnPrivateDirectory) {
+    const TailnetIdentity first(base / "state", "node-0");
+    const TailnetIdentity second(base / "state", "node-1");
+    EXPECT_EQ(first.path(), (base / "state" / "node-0").string());
+    EXPECT_EQ(second.path(), (base / "state" / "node-1").string());
+    EXPECT_EQ(std::filesystem::status(first.path()).permissions(),
+              std::filesystem::perms::owner_all);
+}
+
+TEST_F(TailnetIdentityTest, anIdentityIsUsedByOneServerAtATime) {
+    {
+        const TailnetIdentity running(base, "node-0");
+        EXPECT_THROW(TailnetIdentity(base, "node-0"), std::runtime_error);
+    }
+    // the same server starts again, and finds what it left
+    std::ofstream(base / "node-0" / "tailscaled.state") << "key";
+    const TailnetIdentity again(base, "node-0");
+    EXPECT_TRUE(std::filesystem::exists(again.path() + "/tailscaled.state"));
+}
+
+TEST_F(TailnetIdentityTest, aConfiguredNameDoesNotLeaveTheDirectory) {
+    EXPECT_EQ(TailnetIdentity(base, "../node").path(), (base / "capio").string());
+}
+
+TEST_F(TailnetIdentityTest, aDirectoryThatCannotBeMadeIsAnError) {
+    std::ofstream(base / "file") << "x";
+    EXPECT_THROW(TailnetIdentity(base / "file", "node-0"), std::runtime_error);
 }
 #endif // CAPIO_HAS_TAILNET

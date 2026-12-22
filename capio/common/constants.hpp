@@ -221,8 +221,10 @@ constexpr char CAPIO_SERVER_CONFIG_TAILNET_HOSTNAME_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_PORT_HELP[] =
     "Port on which every server listens inside the tailnet ('tailnet' backend).";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_STATE_DIR_HELP[] =
-    "Directory where the node of the 'tailnet' backend keeps its identity: with it, a server that "
-    "logged in by URL does not need to enroll again at the next start.";
+    "Directory where the servers keep their identities in the tailnet ('tailnet' backend), each in "
+    "a private subdirectory with its name, so that servers on a shared file system do not reuse "
+    "them. With its identity, a server that logged in by URL does not need to enroll again at the "
+    "next start.";
 constexpr char CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP[] =
     "Directory, shared by all nodes, where the servers leave their token files ('fs' "
     "discovery).";

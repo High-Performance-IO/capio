@@ -171,7 +171,8 @@ class TailnetBackend : public Backend {
      * looks for comes from the pre-auth key, or is given by hand in Headscale (which reads the
      * tags that a node asks for only when it registers).
      * @param tailnet_hostname Name of this server in the tailnet, which peers dial
-     * @param state_dir Directory where the node keeps its identity
+     * @param state_dir Directory where the node keeps its identity, in a subdirectory of its own:
+     * see TailnetIdentity
      * @param port Port on which every server listens
      * @throws std::runtime_error If the node cannot join the tailnet, or libtailscale is not
      * compiled in (CAPIO_TAILNET_LIBTAILSCALE).
@@ -215,5 +216,37 @@ class TailnetBackend : public Backend {
  * characters, not starting or ending with '-'. A host name that gives nothing is "capio".
  */
 std::string tailnet_hostname_from(const std::string &host_name);
+
+/**
+ * @brief The private directory where the node of one server keeps its identity.
+ *
+ * Servers often start in the same directory, on machines that share a file system. With the same
+ * identity they are one node for Headscale: they cannot see each other, and each one that starts
+ * takes the place of the one before. So each server has a subdirectory with its name in the
+ * tailnet, and holds a lock on it: another server with the same name does not start, instead of
+ * using the same identity.
+ */
+class TailnetIdentity {
+    std::string directory;
+    int lock_fd = -1;
+
+  public:
+    /**
+     * @brief Create the directory, if it is not there, and lock it.
+     * @param base Directory that the servers may share, as it is configured
+     * @param tailnet_hostname Name of the server in the tailnet, which is unique there
+     * @throws std::runtime_error If the directory cannot be created, or another server uses it.
+     */
+    TailnetIdentity(const std::string &base, const std::string &tailnet_hostname);
+
+    /// Leave the directory to the next server with this name
+    ~TailnetIdentity();
+
+    TailnetIdentity(const TailnetIdentity &)            = delete;
+    TailnetIdentity &operator=(const TailnetIdentity &) = delete;
+
+    /// @return The directory of this server, a subdirectory of the configured one
+    [[nodiscard]] const std::string &path() const { return directory; }
+};
 
 #endif // CAPIO_SERVER_REMOTE_BACKEND_TAILNET_HPP
