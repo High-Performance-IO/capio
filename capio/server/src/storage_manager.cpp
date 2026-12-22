@@ -69,7 +69,7 @@ void StorageManager::addDirectoryEntry(const pid_t tid, const std::filesystem::p
         c_file.setCommitted();
     }
 }
-StorageManager *StorageManager::make() { return new StorageManager(); }
+void StorageManager::make() { storage_manager = new StorageManager(); }
 
 StorageManager::StorageManager() {
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_STATUS, "initialization completed.");

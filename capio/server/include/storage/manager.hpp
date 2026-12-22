@@ -115,11 +115,8 @@ class StorageManager {
     CapioFile &_add(const std::filesystem::path &path, bool is_dir, size_t init_size);
 
   public:
-    /**
-     * @brief Create a storage manager for the server.
-     * @return A newly allocated manager owned by the caller.
-     */
-    static StorageManager *make();
+    /// @brief Create the server storage manager.
+    static void make();
 
     /**
      * @brief Constructs a new StorageService instance.

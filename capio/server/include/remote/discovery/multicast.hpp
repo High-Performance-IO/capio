@@ -1,9 +1,6 @@
 #ifndef CAPIO_DISCOVERY_MULTICAST_HPP
 #define CAPIO_DISCOVERY_MULTICAST_HPP
-#include <memory>
 #include <string>
-
-class RuntimeConfiguration;
 
 /**
  * @brief Discovers CAPIO servers by exchanging connection tokens over UDP multicast.
@@ -23,14 +20,6 @@ class MulticastDiscoveryInterface : public DiscoveryInterface {
     const unsigned int capio_multicast_adv_port;
 
   public:
-    /**
-     * @brief Create a multicast discovery interface from the server configuration.
-     * @param configuration Resolved server settings.
-     * @return An owning pointer to the new interface.
-     */
-    static std::unique_ptr<MulticastDiscoveryInterface>
-    make(const RuntimeConfiguration &configuration);
-
     /**
      * @brief Construct a multicast discovery interface.
      * @param mcast_addr Multicast group address used to exchange tokens.

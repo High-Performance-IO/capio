@@ -69,11 +69,10 @@ class HomeNodeService {
 
   public:
     /**
-     * @brief Create a home-node service from the server configuration.
+     * @brief Create the server home-node service from the server configuration.
      * @param configuration Resolved server settings.
-     * @return A newly allocated service owned by the caller.
      */
-    static HomeNodeService *make(const RuntimeConfiguration &configuration);
+    static void make(const RuntimeConfiguration &configuration);
 
     /// @brief A service that knows no file. The timeouts are the server's
     /// --location-query-timeout and --location-requery-interval.

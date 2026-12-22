@@ -72,11 +72,8 @@ class ClientManager {
     bool _reply(pid_t tid, const void *reply, size_t size);
 
   public:
-    /**
-     * @brief Create a client manager for the server.
-     * @return A newly allocated manager owned by the caller.
-     */
-    static ClientManager *make();
+    /// @brief Create the server client manager.
+    static void make();
 
     ClientManager();
 

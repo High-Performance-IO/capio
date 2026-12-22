@@ -434,10 +434,10 @@ std::string make_advertisement_token(const std::string &proto, const std::string
     return proto + ":" + host + ":" + port + "|" + hostname;
 }
 
-MTCLBackend *MTCLBackend::make(const RuntimeConfiguration &configuration) {
-    return new MTCLBackend(configuration.getMtclProtocol(),
-                           std::to_string(configuration.getMtclPort()),
-                           configuration.getMtclPollInterval());
+void MTCLBackend::make(const RuntimeConfiguration &configuration) {
+    backend = new MTCLBackend(configuration.getMtclProtocol(),
+                              std::to_string(configuration.getMtclPort()),
+                              configuration.getMtclPollInterval());
 }
 
 /**

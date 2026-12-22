@@ -11,6 +11,7 @@
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/runtime_configuration.hpp"
+#include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 
 ClientManager::ClientDataBuffers::ClientDataBuffers(const std::string &clientToServerName,
@@ -21,7 +22,7 @@ ClientManager::ClientDataBuffers::ClientDataBuffers(const std::string &clientToS
       ServerToClient(serverToClientName, RuntimeConfiguration::get().getCacheLines(),
                      RuntimeConfiguration::get().getCacheLineSize(), wf_name) {}
 
-ClientManager *ClientManager::make() { return new ClientManager(); }
+void ClientManager::make() { client_manager = new ClientManager(); }
 
 ClientManager::ClientManager()
     : requests{SHM_COMM_CHAN_NAME, CAPIO_REQ_BUFF_CNT, CAPIO_REQ_MAX_SIZE,

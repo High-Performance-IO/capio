@@ -12,7 +12,6 @@
 #include "server/include/remote/discovery.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
-#include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 
 namespace {
@@ -86,11 +85,6 @@ void fs_discovery_service(const std::atomic_bool *terminate,
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
     }
-}
-
-std::unique_ptr<FSDiscoveryInterface>
-FSDiscoveryInterface::make(const RuntimeConfiguration &configuration) {
-    return std::make_unique<FSDiscoveryInterface>(configuration.getFsDiscoveryTokenDirectory());
 }
 
 FSDiscoveryInterface::FSDiscoveryInterface(const std::string &token_directory) {

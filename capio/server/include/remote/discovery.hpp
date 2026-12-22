@@ -58,9 +58,8 @@ class DiscoveryService {
     /**
      * @brief Create the discovery service selected by the server configuration.
      * @param configuration Resolved server settings.
-     * @return A newly allocated service owned by the caller.
      */
-    static DiscoveryService *make(const RuntimeConfiguration &configuration);
+    static void make(const RuntimeConfiguration &configuration);
 
     /**
      * @param discovery_interface interface that will execute the actual discovery of other running
@@ -93,8 +92,6 @@ class DiscoveryService {
 
 #include "discovery/include.hpp"
 
-inline DiscoveryService *select_discovery_service() {
-    return DiscoveryService::make(RuntimeConfiguration::get());
-}
+inline void select_discovery_service() { DiscoveryService::make(RuntimeConfiguration::get()); }
 
 #endif // CAPIO_DISCOVERY_HPP

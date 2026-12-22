@@ -5,11 +5,12 @@
 
 #include "common/constants.hpp"
 #include "utils/capiocl_adapter.hpp"
+#include "utils/server_state.hpp"
 
 #include <algorithm>
 #include <vector>
 
-MPIBackend *MPIBackend::make(int argc, char **argv) { return new MPIBackend(argc, argv); }
+void MPIBackend::make(int argc, char **argv) { backend = new MPIBackend(argc, argv); }
 
 MPIBackend::MPIBackend(int argc, char **argv) : Backend(MPI_MAX_PROCESSOR_NAME) {
     int node_name_len, provided;
@@ -139,9 +140,7 @@ void MPIBackend::recv_file(char *shm, long int bytes_expected, const std::string
 }
 void MPIBackend::connect_to(const std::string &target) { return; }
 
-MPISYNCBackend *MPISYNCBackend::make(int argc, char **argv) {
-    return new MPISYNCBackend(argc, argv);
-}
+void MPISYNCBackend::make(int argc, char **argv) { backend = new MPISYNCBackend(argc, argv); }
 
 MPISYNCBackend::MPISYNCBackend(int argc, char *argv[]) : MPIBackend(argc, argv) {
     START_LOG(gettid(), "call()");

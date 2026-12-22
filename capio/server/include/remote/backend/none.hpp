@@ -5,12 +5,11 @@
 class NoneBackend final : public Backend {
   public:
     /**
-     * @brief Create a backend for the server.
+     * @brief Create the server backend.
      * @param argc Argument count passed to the backend constructor.
      * @param argv Argument vector passed to the backend constructor.
-     * @return A newly allocated backend owned by the caller.
      */
-    static NoneBackend *make(int argc, char **argv);
+    static void make(int argc, char **argv);
 
     NoneBackend(int argc, char **argv);
     ~NoneBackend() override = default;

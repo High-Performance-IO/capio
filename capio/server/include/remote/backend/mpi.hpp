@@ -29,9 +29,8 @@ class MPIBackend : public Backend {
      * @brief Create an MPI backend for the server.
      * @param argc Argument count passed to MPI_Init_thread().
      * @param argv Argument vector passed to MPI_Init_thread().
-     * @return A newly allocated backend owned by the caller.
      */
-    static MPIBackend *make(int argc, char **argv);
+    static void make(int argc, char **argv);
 
     MPIBackend(int argc, char **argv);
 
@@ -52,9 +51,8 @@ class MPISYNCBackend final : public MPIBackend {
      * @brief Create a synchronous MPI backend for the server.
      * @param argc Argument count passed to MPI_Init_thread().
      * @param argv Argument vector passed to MPI_Init_thread().
-     * @return A newly allocated backend owned by the caller.
      */
-    static MPISYNCBackend *make(int argc, char **argv);
+    static void make(int argc, char **argv);
 
     MPISYNCBackend(int argc, char *argv[]);
     ~MPISYNCBackend() override;

@@ -4,14 +4,11 @@
 
 #include <ctime>
 #include <filesystem>
-#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include <sys/types.h>
-
-class RuntimeConfiguration;
 
 /**
  * @brief The token files of the other servers that the filesystem discovery has read, so that each
@@ -61,13 +58,6 @@ class FSDiscoveryInterface : public DiscoveryInterface {
     std::thread *fs_listener_thread = nullptr;
 
   public:
-    /**
-     * @brief Create a filesystem discovery interface from the server configuration.
-     * @param configuration Resolved server settings.
-     * @return An owning pointer to the new interface.
-     */
-    static std::unique_ptr<FSDiscoveryInterface> make(const RuntimeConfiguration &configuration);
-
     /**
      * @brief Construct a filesystem discovery interface.
      * @param token_directory Directory used to publish and discover token files.

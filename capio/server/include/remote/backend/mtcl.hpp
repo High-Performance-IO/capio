@@ -81,11 +81,10 @@ class MTCLBackend : public Backend {
 
   public:
     /**
-     * @brief Create an MTCL backend from the server configuration.
+     * @brief Create the server backend from the server configuration.
      * @param configuration Resolved server settings.
-     * @return A newly allocated backend owned by the caller.
      */
-    static MTCLBackend *make(const RuntimeConfiguration &configuration);
+    static void make(const RuntimeConfiguration &configuration);
 
     explicit MTCLBackend(const std::string &proto, const std::string &port, int sleep_time);
 

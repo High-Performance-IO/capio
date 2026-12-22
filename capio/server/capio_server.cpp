@@ -82,14 +82,14 @@ int main(int argc, char **argv) {
 
     capio_cl_engine->print();
 
-    discovery_service = select_discovery_service();
-    backend           = select_backend(argc, argv);
+    select_discovery_service();
+    select_backend(argc, argv);
 
-    home_node_service = HomeNodeService::make(RuntimeConfiguration::get());
+    HomeNodeService::make(RuntimeConfiguration::get());
 
-    storage_manager    = StorageManager::make();
-    fs_storage_manager = FsStorageManager::make();
-    client_manager     = ClientManager::make();
+    StorageManager::make();
+    FsStorageManager::make();
+    ClientManager::make();
 
     setup_signal_handlers();
 

@@ -15,6 +15,7 @@
 #include "utils/capiocl_adapter.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/runtime_configuration.hpp"
+#include "utils/server_state.hpp"
 
 namespace {
 
@@ -39,9 +40,9 @@ std::size_t HomeNodeService::_broadcast(const std::string &message) {
     return servers.size();
 }
 
-HomeNodeService *HomeNodeService::make(const RuntimeConfiguration &configuration) {
-    return new HomeNodeService(configuration.getLocationQueryTimeout(),
-                               configuration.getLocationRequeryInterval());
+void HomeNodeService::make(const RuntimeConfiguration &configuration) {
+    home_node_service = new HomeNodeService(configuration.getLocationQueryTimeout(),
+                                            configuration.getLocationRequeryInterval());
 }
 
 HomeNodeService::HomeNodeService(const std::chrono::milliseconds query_timeout,

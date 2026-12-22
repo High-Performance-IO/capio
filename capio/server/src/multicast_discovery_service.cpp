@@ -10,7 +10,6 @@
 #include "server/include/remote/discovery.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
-#include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 
 // constant required by setsockopt()
@@ -96,12 +95,6 @@ void MulticastDiscoveryInterface::stop() {
 }
 
 MulticastDiscoveryInterface::~MulticastDiscoveryInterface() = default;
-
-std::unique_ptr<MulticastDiscoveryInterface>
-MulticastDiscoveryInterface::make(const RuntimeConfiguration &configuration) {
-    return std::make_unique<MulticastDiscoveryInterface>(
-        configuration.getMulticastDiscoveryAddress(), configuration.getMulticastDiscoveryPort());
-}
 
 MulticastDiscoveryInterface::MulticastDiscoveryInterface(const std::string &mcast_addr,
                                                          unsigned int mcast_port)
