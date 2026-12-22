@@ -252,6 +252,19 @@ TEST_F(StreamingReadTest, readOfFileCommittedWithoutDataReturnsEndOfFile) {
     EXPECT_EQ(storage_manager->getFileOffset(CONSUMER_TID, FD), 0);
 }
 
+// A descriptor that the server does not know is an error for the client, not the end of the server
+TEST_F(StreamingReadTest, readOfAnUnknownDescriptorIsAnError) {
+    constexpr int UNKNOWN_FD = FD + 1;
+
+    handle_read(CONSUMER_TID, UNKNOWN_FD, 8);
+    EXPECT_EQ(next_response(std::chrono::seconds(2)), CAPIO_REPLY_BAD_DESCRIPTOR);
+    handle_getdents(CONSUMER_TID, UNKNOWN_FD, 8);
+    EXPECT_EQ(next_response(std::chrono::seconds(2)), CAPIO_REPLY_BAD_DESCRIPTOR);
+
+    // Asking did not add it
+    EXPECT_EQ(storage_manager->getFileDescriptors(CONSUMER_TID), std::vector<int>{FD});
+}
+
 /*
  * The reply to a remote read is handled on the remote listener thread, not on the one that serves
  * the client requests. Once the client has its answer it may close the file descriptor, so the

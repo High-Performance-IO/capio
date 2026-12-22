@@ -81,7 +81,9 @@ off64_t CapioCopy::readEnd(CPCopyFileRangeEnd_t &end, char *buffer, const off64_
     if (end.is_capio) {
         seekEnd(end);
         const off64_t bytes_read = cache->read(end.fd, buffer, count);
-        end.position += bytes_read;
+        if (bytes_read > 0) {
+            end.position += bytes_read;
+        }
         return bytes_read;
     }
     if (end.offset != nullptr) {

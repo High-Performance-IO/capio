@@ -84,7 +84,11 @@ CPResult_t CapioRead::readvMemory(int fd, const struct iovec *iov, int iovcnt) {
         LOG("iov setup completed. starting read request loop");
         for (int i = 0; i < iovcnt; ++i) {
             if (iov[i].iov_len != 0) {
-                tot_bytes += cache->read(fd, iov[i].iov_base, iov[i].iov_len);
+                const off64_t bytes = cache->read(fd, iov[i].iov_base, iov[i].iov_len);
+                if (bytes < 0) {
+                    return tot_bytes > 0 ? tot_bytes : bytes;
+                }
+                tot_bytes += bytes;
             }
         }
         return tot_bytes;

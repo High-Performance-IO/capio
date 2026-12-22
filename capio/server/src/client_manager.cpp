@@ -84,6 +84,14 @@ void ClientManager::removeClient(const pid_t tid) {
     if (const auto it_resp = data_buffers.find(tid); it_resp != data_buffers.end()) {
         data_buffers.erase(it_resp);
     }
+    {
+        // Its parent also announces a child that execed and did not wait: the next client with this
+        // id must not find that
+        const std::lock_guard lock(mutex_thread_allowed_to_continue);
+        thread_allowed_to_continue.erase(
+            std::remove(thread_allowed_to_continue.begin(), thread_allowed_to_continue.end(), tid),
+            thread_allowed_to_continue.end());
+    }
     const std::string &app_name = this->getAppName(tid);
     pids.erase(tid);
     files_created_by_producer.erase(tid);

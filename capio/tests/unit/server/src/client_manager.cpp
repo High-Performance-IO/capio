@@ -2,7 +2,11 @@
 #define CAPIO_CLIENT_MANAGER_HPP
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <memory>
+#include <semaphore.h>
+#include <string>
+#include <thread>
 
 #include <client-manager/client_manager.hpp>
 #include <utils/capiocl_adapter.hpp>
@@ -93,6 +97,37 @@ TEST(ClientManagerTestEnvironment, threadKnowsItsProcess) {
     client_manager->removeClient(1240);
     client_manager->removeClient(1241);
     EXPECT_EQ(client_manager->getPid(1240), 1240);
+}
+
+// A clone request that no handshake waited for goes with the client: a later client with the same
+// id waits for its own
+TEST(ClientManagerTestEnvironment, aCloneRequestIsNotKeptForALaterClientWithTheSameId) {
+    constexpr pid_t TID = 1250;
+    client_manager->registerClient(TID, "app");
+    client_manager->unlockClonedChild(TID);
+    client_manager->removeClient(TID);
+
+    client_manager->registerClient(TID, "app", true);
+    // Attached to the response queue, as the client is. Not deleted: that would unlink it
+    const std::string channel = SHM_COMM_CHAN_NAME_RESP + std::to_string(TID);
+    const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
+    auto *responses =
+        new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t), workflow_name);
+    sem_t *available = sem_open((workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
+    ASSERT_NE(available, SEM_FAILED);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    int replies = -1;
+    sem_getvalue(available, &replies);
+    EXPECT_EQ(replies, 0);
+
+    client_manager->unlockClonedChild(TID);
+    off_t reply = 0;
+    responses->read(&reply);
+    EXPECT_EQ(reply, 1);
+
+    sem_close(available);
+    client_manager->removeClient(TID);
 }
 
 #endif // CAPIO_CLIENT_MANAGER_HPP

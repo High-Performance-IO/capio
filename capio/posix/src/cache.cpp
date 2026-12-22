@@ -1,6 +1,7 @@
 #include "utils/cache.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <climits>
 #include <cstring>
 #include <fcntl.h>
@@ -10,6 +11,7 @@
 #include "calf/SyscallLogger.h"
 #include "common/dirent.hpp"
 #include "common/env.hpp"
+#include "common/requests.hpp"
 #include "common/syscall.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/process_state.hpp"
@@ -199,8 +201,11 @@ off64_t ReadCache::read(int fd, void *buffer, off64_t count, bool is_getdents, b
         if (read_size > _max_line_size || is_getdents) {
             LOG("count - remaining_bytes %ld > _max_line_size %ld", read_size, _max_line_size);
             LOG("Reading exactly requested size");
-            off64_t end_of_read    = is_getdents ? client_requests->getdents(fd, read_size, is64bit)
-                                                 : client_requests->read(fd, read_size);
+            off64_t end_of_read = is_getdents ? client_requests->getdents(fd, read_size, is64bit)
+                                              : client_requests->read(fd, read_size);
+            if (end_of_read == CAPIO_REPLY_BAD_DESCRIPTOR) {
+                return -EBADF;
+            }
             // The server sends what follows the bytes taken from the cache, already copied
             bytes_read             = end_of_read - file_offset;
             const off64_t received = bytes_read - remaining_bytes;
@@ -212,6 +217,9 @@ off64_t ReadCache::read(int fd, void *buffer, off64_t count, bool is_getdents, b
             off64_t end_of_read = is_getdents
                                       ? client_requests->getdents(fd, _max_line_size, is64bit)
                                       : client_requests->read(fd, _max_line_size);
+            if (end_of_read == CAPIO_REPLY_BAD_DESCRIPTOR) {
+                return -EBADF;
+            }
             LOG("request return value is %ld", end_of_read);
             const off64_t size = end_of_read - file_offset - remaining_bytes;
             LOG("ReaderCache actual size, after requested read is: %ld bytes", size);
