@@ -20,7 +20,7 @@
  * not a CAPIO one, so that the kernel runs the call; otherwise it returns what the call returns, or
  * the negated errno.
  *
- * The members do not read the arguments of a system call: an entry point extracts and casts them.
+ * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
  */
 class CapioDescriptor {
   private:
@@ -37,7 +37,6 @@ class CapioDescriptor {
      * there is flushed first, as close does, and its close is told to the server once the call
      * worked.
      *
-     * @param tid the thread that made the call
      * @param fd the descriptor to copy
      * @param fd2 the number of the copy
      * @param flags the flags of dup3 (O_CLOEXEC), 0 for dup2
@@ -45,8 +44,7 @@ class CapioDescriptor {
      * @return @p fd2 if it worked, a negated errno if not, CAPIO_TO_KERNEL if neither descriptor is
      * a CAPIO one, or if the two are the same
      */
-    static CPResult_t dupOnto(const long tid, const int fd, const int fd2, const int flags,
-                              const bool is_dup3);
+    static CPResult_t dupOnto(const int fd, const int fd2, const int flags, const bool is_dup3);
 
     /**
      * Read/write hints set with F_SET_RW_HINT. The kernel keeps them on the inode, so they are kept
@@ -61,13 +59,12 @@ class CapioDescriptor {
      * descriptor is a real descriptor (of /dev/null in the memory variant), so the kernel picks the
      * number.
      *
-     * @param tid the thread that made the call
      * @param fd the descriptor to copy
      * @param min_fd the lowest number the copy may have
      * @param is_cloexec whether the copy is close-on-exec (F_DUPFD_CLOEXEC)
      * @return the number of the copy, or a negated errno
      */
-    static long fcntlDupFd(long tid, int fd, int min_fd, bool is_cloexec);
+    static long fcntlDupFd(int fd, int min_fd, bool is_cloexec);
 
     /**
      * Advisory locks. CAPIO files have no kernel inode the processes share, so locks are not

@@ -54,6 +54,7 @@ TEST(FsCloseTest, TestDup2OverTheDescriptorCounts) {
     EXPECT_APP(workflow.run("cons", consumerReadsA));
 }
 
+#ifdef SYS_close_range
 TEST(FsCloseTest, TestCloseRangeCounts) {
     CapioWorkflow workflow;
     workflow.startServer({{"f"}});
@@ -63,6 +64,7 @@ TEST(FsCloseTest, TestCloseRangeCounts) {
     }));
     EXPECT_APP(workflow.run("cons", consumerReadsA));
 }
+#endif // SYS_close_range
 
 // An application that execs must not have failed before: its failures would be lost with it. Hence
 // the ASSERT_* before each exec.

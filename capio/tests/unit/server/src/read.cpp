@@ -275,6 +275,9 @@ TEST(RemoteReadReplyTest, offsetIsStoredBeforeTheClientIsAnswered) {
     client_manager->registerClient(CONSUMER_TID, "consumer");
     storage_manager->addFile(path, size);
     storage_manager->addFileToTid(CONSUMER_TID, FD, path, 0);
+    // What handle_remote_read_reply does with the data before it answers the client
+    storage_manager->get(path).createBuffer(path, false);
+    storage_manager->get(path).insertSector(0, size);
 
     // Attach to the consumer's channels, as the POSIX client does. Not deleted: the destructors
     // would unlink the shared memory still owned by client_manager.

@@ -165,6 +165,20 @@ TEST(SystemCallTest, TestRenameWithInvalidFlagsFails) {
     EXPECT_EQ(unlink("rename_flags"), 0);
 }
 
+TEST(SystemCallTest, TestRenameOutsideCapioDir) {
+    char outside[] = "/tmp/capio_rename_outside_XXXXXX";
+    ASSERT_NE(mkdtemp(outside), nullptr);
+    const std::string source      = std::string(outside) + "/a";
+    const std::string destination = std::string(outside) + "/b";
+    write_file(source.c_str(), "AB");
+
+    EXPECT_EQ(rename(source.c_str(), destination.c_str()), 0);
+    EXPECT_EQ(read_file(destination.c_str()), "AB");
+
+    EXPECT_EQ(unlink(destination.c_str()), 0);
+    EXPECT_EQ(rmdir(outside), 0);
+}
+
 // Memory variant: the file is copied to its new name on disk, where CAPIO does not look for it,
 // and the source stays. Disabled: the open of the new name waits for a producer forever.
 TEST(SystemCallTest, DISABLED_TestRenameFromOutsideIntoCapioDir) {
@@ -177,4 +191,44 @@ TEST(SystemCallTest, DISABLED_TestRenameFromOutsideIntoCapioDir) {
     EXPECT_EQ(read_file("rename_in"), "AB");
     EXPECT_EQ(unlink("rename_in"), 0);
     EXPECT_EQ(rmdir(outside), 0);
+}
+
+TEST(SystemCallTest, TestRenameRelativeToWhatIsNotADirectoryFails) {
+    // The names are in the current directory, where a lost dirfd would find them
+    constexpr const char *SOURCE = "rename_bad_dirfd_source";
+    constexpr const char *FILE   = "rename_bad_dirfd_file";
+    const int source             = open(SOURCE, O_CREAT | O_WRONLY, S_IRUSR | S_IWUSR);
+    ASSERT_NE(source, -1);
+    ASSERT_EQ(close(source), 0);
+    const int fd = open(FILE, O_CREAT | O_WRONLY, S_IRUSR | S_IWUSR);
+    ASSERT_NE(fd, -1);
+
+    EXPECT_EQ(renameat(fd, SOURCE, AT_FDCWD, "renamed"), -1);
+    EXPECT_EQ(errno, ENOTDIR);
+    EXPECT_EQ(renameat(AT_FDCWD, SOURCE, fd, "renamed"), -1);
+    EXPECT_EQ(errno, ENOTDIR);
+    ASSERT_EQ(close(fd), 0);
+    EXPECT_EQ(renameat(fd, SOURCE, AT_FDCWD, "renamed"), -1);
+    EXPECT_EQ(errno, EBADF);
+    EXPECT_EQ(renameat(AT_FDCWD, SOURCE, fd, "renamed"), -1);
+    EXPECT_EQ(errno, EBADF);
+
+    EXPECT_EQ(access(SOURCE, F_OK), 0);
+    EXPECT_NE(unlink(SOURCE), -1);
+    EXPECT_NE(unlink(FILE), -1);
+}
+
+TEST(SystemCallTest, TestRenameOfAnEmptyNameFails) {
+    constexpr const char *SOURCE = "rename_empty_name_source";
+    const int source             = open(SOURCE, O_CREAT | O_WRONLY, S_IRUSR | S_IWUSR);
+    ASSERT_NE(source, -1);
+    ASSERT_EQ(close(source), 0);
+
+    EXPECT_EQ(rename("", "renamed"), -1);
+    EXPECT_EQ(errno, ENOENT);
+    EXPECT_EQ(rename(SOURCE, ""), -1);
+    EXPECT_EQ(errno, ENOENT);
+
+    EXPECT_EQ(access(SOURCE, F_OK), 0);
+    EXPECT_NE(unlink(SOURCE), -1);
 }

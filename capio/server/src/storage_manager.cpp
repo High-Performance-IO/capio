@@ -1,4 +1,5 @@
 #include <atomic>
+#include <cstdio>
 #include <dirent.h>
 #include <filesystem>
 #include <list>
@@ -8,6 +9,7 @@
 #include "calf/StlLogger.h"
 
 #include "common/dirent.hpp"
+#include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
 #include "storage/capio_file.hpp"
 #include "storage/manager.hpp"
@@ -57,25 +59,8 @@ void StorageManager::addDirectoryEntry(const pid_t tid, const std::filesystem::p
         client_manager->registerProducedFile(tid, dir);
         return;
     }
-    void *file_shm              = c_file.getBuffer();
-    const off64_t file_size     = c_file.getStoredSize();
-    const off64_t data_size     = file_size + ld.d_reclen;
-    const off64_t file_shm_size = c_file.getBufSize();
-    ld.d_off                    = data_size;
-
-    if (data_size > file_shm_size) {
-        file_shm = c_file.expandBuffer(data_size);
-    }
-
     ld.d_type = d_type;
-
-    memcpy((char *) file_shm + file_size, &ld, sizeof(ld));
-    const off64_t base_offset = file_size;
-
-    LOG("STORED FILENAME LD: %s",
-        reinterpret_cast<linux_dirent64 *>(static_cast<char *>(file_shm) + file_size)->d_name);
-
-    c_file.insertSector(base_offset, data_size);
+    c_file.addDirectoryEntry(ld);
     c_file.markModified();
     c_file.incrementDirectoryFileCount();
     client_manager->registerProducedFile(tid, dir);
@@ -390,17 +375,88 @@ off64_t StorageManager::createDirectory(const pid_t tid, const std::filesystem::
     return 1;
 }
 
+namespace {
+/// Ask @p home, the home of the directory that holds @p file_path, to add or remove its entry
+/// (@p code is CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD or _REMOVE): "<path of the file>"
+void send_directory_entry(const int code, const std::filesystem::path &file_path,
+                          const std::string &home) {
+    START_LOG(gettid(), "call(code=%d, file_path=%s, home=%s)", code, file_path.c_str(),
+              home.c_str());
+    char header[8];
+    snprintf(header, sizeof(header), "%04d ", code);
+    const std::string message = header + file_path.native();
+    backend->send_request(message.c_str(), static_cast<int>(message.size() + 1), home);
+}
+
+/// Send the entry of @p file_path to every server but this one. It is for the directory that
+/// every server holds, the root: none of them is its home.
+void broadcast_directory_entry(const int code, const std::filesystem::path &file_path) {
+    for (const auto &node : backend->get_nodes()) {
+        if (node != backend->get_node_name()) {
+            send_directory_entry(code, file_path, node);
+        }
+    }
+}
+} // namespace
+
 void StorageManager::removeFromDirectory(const std::filesystem::path &file_path) {
     START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
-    if (const auto dir = tryGet(get_parent_dir_path(file_path))) {
-        const std::lock_guard lock(_mutex_directories);
-        dir->get().removeDirectoryEntry(file_path.filename());
+    const auto dir = get_parent_dir_path(file_path);
+    if (const auto home = home_node_service->getHome(dir);
+        home && *home != backend->get_node_name()) {
+        send_directory_entry(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, file_path, *home);
+        return;
     }
+    if (dir == "/") {
+        broadcast_directory_entry(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, file_path);
+    }
+    removeLocalDirectoryEntry(file_path);
+}
+
+void StorageManager::removeLocalDirectoryEntry(const std::filesystem::path &file_path) {
+    START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
+    if (const auto c_dir = tryGet(get_parent_dir_path(file_path))) {
+        const std::lock_guard lock(_mutex_directories);
+        c_dir->get().removeDirectoryEntry(file_path.filename());
+    }
+}
+
+void StorageManager::addRemoteDirectoryEntry(const std::filesystem::path &file_path) {
+    START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
+    const auto dir = get_parent_dir_path(file_path);
+    if (!tryGet(dir)) {
+        LOG("Directory %s is not held by this server: entry ignored", dir.c_str());
+        return;
+    }
+    // No client of this server created the file: -1 registers it as nobody's product.
+    addDirectoryEntry(-1, file_path, dir, REGULAR_ENTRY);
 }
 
 void StorageManager::updateDirectory(const pid_t tid, const std::filesystem::path &file_path) {
     START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
     const auto &dir = get_parent_dir_path(file_path);
+
+    // A directory made through another server, its home: this server keeps a stand-in for it, an
+    // entry that never becomes its home and holds no entries, and the new entry goes to the home.
+    // getdents of the stand-in reads the home's listing, so every server lists the one directory.
+    // The root is the exception: every server holds it, none is its home, and lookup() would take
+    // the answer of another server for its home.
+    const auto local = tryGet(dir);
+    const auto known = home_node_service->getHome(dir);
+    if (dir != "/" && (known ? *known != backend->get_node_name() : !local)) {
+        // lookup() may ask the other servers, for a directory this server has never heard of
+        if (const auto home = known ? known : home_node_service->lookup(dir);
+            home && *home != backend->get_node_name()) {
+            if (!local) {
+                LOG("Directory %s is at %s: stand-in created", dir.c_str(), home->c_str());
+                addDirectory(dir);
+            }
+            home_node_service->learn(dir, *home);
+            send_directory_entry(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD, file_path, *home);
+            return;
+        }
+    }
+
     // A directory that exists on the file system without having been created through CAPIO (e.g.
     // by an application that ran before the server started): register it, and its parents,
     // instead of failing on the missing entry.
@@ -410,6 +466,10 @@ void StorageManager::updateDirectory(const pid_t tid, const std::filesystem::pat
     if (CapioFile &c_file = get(dir.c_str()); c_file.isFirstWrite()) {
         c_file.registerFirstWrite();
         home_node_service->setHome(dir);
+    }
+    // Each server lists its own root: tell the others that it has the file
+    if (dir == "/") {
+        broadcast_directory_entry(CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD, file_path);
     }
     addDirectoryEntry(tid, file_path, dir, REGULAR_ENTRY);
 }

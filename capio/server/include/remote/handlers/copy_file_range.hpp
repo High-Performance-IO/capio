@@ -75,9 +75,11 @@ inline void handle_remote_copy_file_range_data(const std::filesystem::path &path
     const auto serve = [path_in, dest, tid, fd_in, fd_out, offset_in, offset_out, count] {
         CapioFile &c_file    = storage_manager->get(path_in);
         const off64_t nbytes = remote_reply_size(c_file, offset_in);
-        serve_remote_copy_file_range_request(
-            tid, fd_in, fd_out, offset_in, offset_out, count, nbytes, c_file.getStoredSize(),
-            c_file.isCommitted(), dest, nbytes == 0 ? nullptr : c_file.getBuffer() + offset_in);
+        c_file.useData(offset_in, nbytes, [&](char *data) {
+            serve_remote_copy_file_range_request(tid, fd_in, fd_out, offset_in, offset_out, count,
+                                                 nbytes, c_file.getStoredSize(),
+                                                 c_file.isCommitted(), dest, data);
+        });
     };
 
     const CapioFile &c_file   = storage_manager->get(path_in);
@@ -128,14 +130,8 @@ inline void handle_remote_copy_file_range_reply(const std::string &source, const
     CapioFile &c_file_in = storage_manager->get(copy.path_in);
 
     c_file_in.createBuffer(copy.path_in, false);
-    if (nbytes != 0) {
-        if (offset_in + nbytes > c_file_in.getBufSize()) {
-            c_file_in.expandBuffer(offset_in + nbytes);
-        }
-        c_file_in.readFromNode(source, offset_in, nbytes);
-    }
     c_file_in.setRealFileSize(file_size);
-    c_file_in.insertSector(offset_in, offset_in + nbytes);
+    c_file_in.read(source, offset_in, nbytes);
     c_file_in.setCommitted(complete);
 
     copy_file_range_data(copy);

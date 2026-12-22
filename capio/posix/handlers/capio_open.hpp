@@ -10,7 +10,7 @@
 /**
  * What CAPIO does for the system calls that open a file: creat, open and openat.
  *
- * The members do not read the arguments of a system call: an entry point extracts and casts them.
+ * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
  */
 class CapioOpen {
   private:
@@ -25,12 +25,10 @@ class CapioOpen {
      * @param pathname the path to open, NUL terminated
      * @param flags the flags of the open (O_CREAT, O_EXCL, O_CLOEXEC, ...)
      * @param mode the permissions of a file that is created, before the umask
-     * @param tid the thread that made the call
      * @return the new descriptor, a negated errno, or CAPIO_TO_KERNEL for a path that is not
      * CAPIO's: forbidden, outside CAPIO_DIR, or excluded by the server
      */
-    static CPResult_t _open(int dirfd, const std::string_view &pathname, int flags, mode_t mode,
-                            long tid);
+    static CPResult_t _open(int dirfd, const std::string_view &pathname, int flags, mode_t mode);
 
   public:
     /**
@@ -39,11 +37,10 @@ class CapioOpen {
      *
      * @param pathname the file to create, NUL terminated
      * @param mode its permissions, before the umask
-     * @param tid the thread that made the call
      * @return the new descriptor, a negated errno, or CAPIO_TO_KERNEL for a path that is not
      * CAPIO's
      */
-    static CPResult_t creat(const std::string_view &pathname, mode_t mode, long tid);
+    static CPResult_t creat(const std::string_view &pathname, mode_t mode);
 
     /**
      * open: a path relative to the working directory.
@@ -51,11 +48,10 @@ class CapioOpen {
      * @param pathname the path to open, NUL terminated
      * @param flags the flags of the open
      * @param mode the permissions of a file that is created, before the umask
-     * @param tid the thread that made the call
      * @return the new descriptor, a negated errno, or CAPIO_TO_KERNEL for a path that is not
      * CAPIO's
      */
-    static CPResult_t open(const std::string_view &pathname, int flags, mode_t mode, long tid);
+    static CPResult_t open(const std::string_view &pathname, int flags, mode_t mode);
 
     /**
      * openat: a relative path starts from the directory of @p dirfd.
@@ -64,12 +60,10 @@ class CapioOpen {
      * @param pathname the path to open, NUL terminated
      * @param flags the flags of the open
      * @param mode the permissions of a file that is created, before the umask
-     * @param tid the thread that made the call
      * @return the new descriptor, a negated errno, or CAPIO_TO_KERNEL for a path that is not
      * CAPIO's
      */
-    static CPResult_t openAt(int dirfd, const std::string_view &pathname, int flags, mode_t mode,
-                             long tid);
+    static CPResult_t openAt(int dirfd, const std::string_view &pathname, int flags, mode_t mode);
 };
 
 #endif // CAPIO_POSIX_HANDLERS_CAPIO_OPEN_HPP

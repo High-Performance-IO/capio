@@ -13,7 +13,7 @@
 #include "helpers.hpp"
 
 /*
- * The hook of libcapio_posix.cpp: what it does with a system call before, or instead of, giving it
+ * Interceptor::hook: what it does with a system call before, or instead of, giving it
  * to a handler.
  */
 
@@ -21,6 +21,12 @@ TEST(HookTest, ASystemCallNumberPastTheTableGoesToTheKernel) {
     // Larger than any system call CAPIO handles: the kernel answers, and it has no such call
     errno = 0;
     EXPECT_EQ(syscall(100000), -1);
+    EXPECT_EQ(errno, ENOSYS);
+}
+
+TEST(HookTest, ANegativeSystemCallNumberGoesToTheKernel) {
+    errno = 0;
+    EXPECT_EQ(syscall(-1), -1);
     EXPECT_EQ(errno, ENOSYS);
 }
 

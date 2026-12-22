@@ -1,12 +1,11 @@
 #include "handlers/capio_descriptor.hpp"
 
+#include "common/constants.hpp"
 #include "utils/cache.hpp"
+#include "utils/client_requests.hpp"
 #include "utils/common.hpp"
-#include "utils/data.hpp"
-#include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
-#include "utils/tid.hpp"
-#include "utils/umask.hpp"
+#include "utils/process_state.hpp"
+#include "utils/thread_context.hpp"
 
 #include "common/syscall.hpp"
 #include "utils/types.hpp"
@@ -14,11 +13,14 @@
 #include <string>
 #include <unordered_map>
 
-CPResult_t CapioDescriptor::dupOnto(const long tid, const int fd, const int fd2, const int flags,
+CPResult_t CapioDescriptor::dupOnto(const int fd, const int fd2, const int flags,
                                     const bool is_dup3) {
-    START_LOG(tid, "call(fd=%d, fd2=%d, flags=%X)", fd, fd2, flags);
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, fd2=%d, flags=%X)", fd, fd2, flags);
     const bool fd_is_capio  = fd_table->contains(fd);
     const bool fd2_is_capio = fd_table->contains(fd2);
+    // The server knows the files only: not a ring, which the descriptors of the table also hold
+    const bool fd_is_file   = fd_table->isFile(fd);
+    const bool fd2_is_file  = fd_table->isFile(fd2);
     if (fd == fd2 || (!fd_is_capio && !fd2_is_capio)) {
         return CAPIO_TO_KERNEL; // fd == fd2: the kernel neither copies nor closes
     }
@@ -27,10 +29,10 @@ CPResult_t CapioDescriptor::dupOnto(const long tid, const int fd, const int fd2,
     if (fd2_is_capio && syscall_no_intercept(SYS_fcntl, fd, F_GETFD) >= 0) { // else nothing closes
         replaced = true;
         MEMORY_MODE({
-            write_cache->flush();
-            read_cache->flush();
+            cache->flushWrites();
+            cache->flushReads();
         })
-        FS_MODE({ error = flush_capio_fd(fd2); })
+        FS_MODE({ error = process_state->flushFd(fd2); })
     }
 #ifdef SYS_dup2
     const long res = is_dup3 ? syscall_no_intercept(SYS_dup3, fd, fd2, flags)
@@ -43,13 +45,15 @@ CPResult_t CapioDescriptor::dupOnto(const long tid, const int fd, const int fd2,
     }
     if (fd2_is_capio) {
         fd_table->remove(fd2);
-        if (replaced) {
-            close_request(fd2, tid, error);
+        if (replaced && fd2_is_file) {
+            client_requests->close(fd2, error);
         }
     }
     if (fd_is_capio) {
         fd_table->dup(fd, fd2, (flags & O_CLOEXEC) == O_CLOEXEC);
-        dup_request(fd, fd2, tid);
+        if (fd_is_file) {
+            client_requests->dup(fd, fd2);
+        }
     }
     return res;
 }
@@ -59,15 +63,18 @@ std::unordered_map<std::string, uint64_t> &CapioDescriptor::rwHints() {
     return hints;
 }
 
-long CapioDescriptor::fcntlDupFd(long tid, int fd, int min_fd, bool is_cloexec) {
-    START_LOG(tid, "call(fd=%d, min_fd=%d, is_cloexec=%d)", fd, min_fd, is_cloexec);
+long CapioDescriptor::fcntlDupFd(int fd, int min_fd, bool is_cloexec) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, min_fd=%d, is_cloexec=%d)", fd, min_fd,
+              is_cloexec);
     const long res =
         syscall_no_intercept(SYS_fcntl, fd, is_cloexec ? F_DUPFD_CLOEXEC : F_DUPFD, min_fd);
     if (res < 0) {
         return res;
     }
     fd_table->dup(fd, static_cast<int>(res), is_cloexec);
-    dup_request(fd, static_cast<int>(res), tid);
+    if (fd_table->isFile(fd)) {
+        client_requests->dup(fd, static_cast<int>(res));
+    }
     return res;
 }
 
@@ -111,25 +118,30 @@ long CapioDescriptor::fcntlLock(int fd, int cmd, struct flock *lock) {
 
 CPResult_t CapioDescriptor::dup(const int fd) {
 
-    START_LOG(capio_tid(), "call(fd=%d)", fd);
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
     if (fd_table->contains(fd)) {
-        int res;
-        MEMORY_MODE({
+        // A file has no descriptor of its own in the memory variant: the copy is a placeholder.
+        // Another object (a ring) is a real descriptor, which the kernel copies
+        const bool is_file = fd_table->isFile(fd);
+        bool kernel_copy   = !is_file;
+        FS_MODE({ kernel_copy = true; })
+        long res;
+        if (kernel_copy) {
+            res = syscall_no_intercept(SYS_dup, fd);
+        } else {
             res = open("/dev/null", O_WRONLY);
             if (res == -1) {
                 return -errno;
             }
-        })
-        FS_MODE({
-            res = static_cast<int>(syscall_no_intercept(SYS_dup, fd));
-            if (res < 0) {
-                return res;
-            }
-        })
-        fd_table->dup(fd, res, false);
-        dup_request(fd, res, capio_tid());
-
+        }
+        if (res < 0) {
+            return res;
+        }
+        fd_table->dup(fd, static_cast<int>(res), false);
+        if (is_file) {
+            client_requests->dup(fd, static_cast<int>(res));
+        }
         return res;
     }
     return CAPIO_TO_KERNEL;
@@ -137,7 +149,7 @@ CPResult_t CapioDescriptor::dup(const int fd) {
 
 CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
 
-    START_LOG(capio_tid(), "call(fd=%d, cmd=%d, arg=%ld)", fd, cmd, arg);
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, cmd=%d, arg=%ld)", fd, cmd, arg);
 
     if (!fd_table->contains(fd)) {
         return CAPIO_TO_KERNEL;
@@ -146,8 +158,7 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
     FS_MODE({
         // A real descriptor: the kernel runs it, and CAPIO tracks the copies and close-on-exec
         if (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC) {
-            return CapioDescriptor::fcntlDupFd(capio_tid(), fd, static_cast<int>(arg),
-                                               cmd == F_DUPFD_CLOEXEC);
+            return CapioDescriptor::fcntlDupFd(fd, static_cast<int>(arg), cmd == F_DUPFD_CLOEXEC);
         }
         if (cmd == F_SETFD) {
             const long res = syscall_no_intercept(SYS_fcntl, fd, cmd, arg);
@@ -161,10 +172,10 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
 
     switch (cmd) {
     case F_DUPFD:
-        return CapioDescriptor::fcntlDupFd(capio_tid(), fd, static_cast<int>(arg), false);
+        return CapioDescriptor::fcntlDupFd(fd, static_cast<int>(arg), false);
 
     case F_DUPFD_CLOEXEC:
-        return CapioDescriptor::fcntlDupFd(capio_tid(), fd, static_cast<int>(arg), true);
+        return CapioDescriptor::fcntlDupFd(fd, static_cast<int>(arg), true);
 
     case F_GETFD:
         return fd_table->cloexec(fd) ? FD_CLOEXEC : 0;
@@ -233,7 +244,11 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
     case F_DUPFD_QUERY: {
         const auto other = static_cast<int>(arg);
         if (fd_table->contains(other)) {
-            return fd_table->sharesOffset(fd, other) ? 1 : 0;
+            // Only files have an offset to share
+            return fd_table->isFile(fd) && fd_table->isFile(other) &&
+                           fd_table->sharesOffset(fd, other)
+                       ? 1
+                       : 0;
         }
         return syscall_no_intercept(SYS_fcntl, other, F_GETFD) < 0 ? -EBADF : 0;
     }
@@ -258,7 +273,11 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
         if (hint == nullptr) {
             return -EFAULT;
         }
-        const std::string &path = fd_table->path(fd);
+        const auto found = fd_table->findPath(fd);
+        if (!found) {
+            return CAPIO_TO_KERNEL; // not a file: the hint is the kernel's
+        }
+        const std::string &path = *found;
         if (cmd == F_GET_RW_HINT) {
             const auto it = CapioDescriptor::rwHints().find(path);
             *hint = it == CapioDescriptor::rwHints().end() ? RWH_WRITE_LIFE_NOT_SET : it->second;

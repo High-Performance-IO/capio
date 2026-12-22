@@ -10,7 +10,7 @@
  * returns CAPIO_TO_KERNEL for a descriptor that is not a CAPIO one, so that the kernel runs the
  * call; otherwise it returns what the call returns, or the negated errno.
  *
- * The members do not read the arguments of a system call: an entry point extracts and casts them.
+ * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
  */
 class CapioClose {
   public:
@@ -25,9 +25,10 @@ class CapioClose {
     static CPResult_t close(const int fd);
 
     /**
-     * close_range on CAPIO descriptors. Only the FS variant handles them: it flushes them to get
-     * the errors the kernel drops, closes them, and tells the server. The memory variant throws
-     * CapioUnimplementedException if the range holds a CAPIO descriptor.
+     * close_range on CAPIO descriptors. Unless the descriptors are only
+     * marked close-on-exec, the errors the kernel drops are got first: the FS variant flushes the
+     * descriptors, the memory variant sends its caches to the server. Then the descriptors are
+     * closed, and the server is told.
      *
      * @param first the first descriptor of the range
      * @param last the last descriptor of the range

@@ -55,9 +55,7 @@ class RemoteHomeTest : public testing::Test {
             directory ? storage_manager->addDirectory(path) : storage_manager->addFile(path, 0);
         c_file.createBuffer(path, false);
         if (!data.empty()) {
-            c_file.expandBuffer(static_cast<off64_t>(data.size()));
-            std::memcpy(c_file.getBuffer(), data.data(), data.size());
-            c_file.insertSector(0, static_cast<off64_t>(data.size()));
+            c_file.read(std::string_view(data), 0);
         }
         storage_manager->addFileToTid(TID, FD, path, offset);
         return c_file;

@@ -28,11 +28,7 @@ void write_handler(const char *const str) {
     SPSCQueue &data_buf               = client_manager->getClientToServerDataBuffers(tid);
 
     c_file.createBuffer(path, !c_file.remoteHome());
-    off64_t file_shm_size = c_file.getBufSize();
-    if (end_of_write > file_shm_size) {
-        c_file.expandBuffer(end_of_write);
-    }
-    c_file.readFromQueue(data_buf, offset, count);
+    c_file.read(data_buf, offset, count);
 
     register_written_data(tid, path, c_file, offset, end_of_write);
     storage_manager->setFileOffset(tid, fd, end_of_write);

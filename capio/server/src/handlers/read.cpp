@@ -51,8 +51,9 @@ void handle_pending_read(int tid, int fd, long int process_offset, long int coun
     // The offset is set before the reply: this runs outside the thread that serves the client
     // requests, so once the client has its answer it may close fd before the offset is stored.
     storage_manager->setFileOffset(tid, fd, process_offset + bytes_read);
-    client_manager->replyToClientWithData(tid, process_offset + bytes_read,
-                                          c_file.getBuffer() + process_offset, bytes_read);
+    c_file.useData(process_offset, bytes_read, [&](char *data) {
+        client_manager->replyToClientWithData(tid, process_offset + bytes_read, data, bytes_read);
+    });
 }
 
 void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
@@ -111,8 +112,9 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
     LOG("Requested read within end of sector, and data is available. Serving %ld bytes", read_size);
 
     c_file.createBuffer(path, false);
-    client_manager->replyToClientWithData(tid, process_offset + read_size,
-                                          c_file.getBuffer() + process_offset, read_size);
+    c_file.useData(process_offset, read_size, [&](char *data) {
+        client_manager->replyToClientWithData(tid, process_offset + read_size, data, read_size);
+    });
     storage_manager->setFileOffset(tid, fd, process_offset + read_size);
 }
 
@@ -127,7 +129,7 @@ void handle_read(int tid, int fd, off64_t count) {
     LOG("Is producer= %s", is_prod ? "TRUE" : "FALSE");
 
     serve_when_file_exists("read", path, tid, is_prod, [path, tid, fd, count](bool prod) {
-        storage_manager->get(path).read(tid, fd, count, prod);
+        storage_manager->get(path).serve(tid, fd, count, prod);
     });
 }
 

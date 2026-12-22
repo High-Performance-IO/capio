@@ -5,15 +5,16 @@
 #include <fcntl.h>
 #include <sys/syscall.h>
 
+#include "common/path.hpp"
+#include "utils/client_requests.hpp"
 #include "utils/common.hpp"
-#include "utils/filesystem.hpp"
-#include "utils/requests.hpp"
-#include "utils/tid.hpp"
-#include "utils/umask.hpp"
+#include "utils/path_resolver.hpp"
+#include "utils/process_state.hpp"
+#include "utils/thread_context.hpp"
 
-CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int flags, mode_t mode,
-                            long tid) {
-    START_LOG(tid, "call(dirfd=%d, pathname=%s, flags=%X)", dirfd, pathname.data(), flags);
+CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int flags, mode_t mode) {
+    START_LOG(ThreadContext::currentTid(), "call(dirfd=%d, pathname=%s, flags=%X)", dirfd,
+              pathname.data(), flags);
 
     if (is_forbidden_path(pathname)) {
         LOG("Path %s is forbidden: skip", pathname.data());
@@ -23,16 +24,12 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
     std::filesystem::path path(pathname);
     if (path.is_relative()) {
         if (dirfd == AT_FDCWD) {
-            path = capio_posix_realpath(path);
+            path = PathResolver::posixRealpath(path);
             if (path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
         } else {
-            if (!is_directory(dirfd)) {
-                LOG("dirfd does not point to a directory");
-                return CAPIO_TO_KERNEL;
-            }
-            const std::filesystem::path dir_path = get_dir_path(dirfd);
+            const std::filesystem::path dir_path = PathResolver::dirPath(dirfd);
             if (dir_path.empty()) {
                 return CAPIO_TO_KERNEL;
             }
@@ -40,9 +37,9 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             path = dir_path / path;
         }
     }
-    path = capio_normal_path(path);
+    path = PathResolver::normalPath(path);
 
-    if (is_capio_path(path)) {
+    if (PathResolver::isCapioPath(path)) {
         MEMORY_MODE({
             // Close-on-exec in the kernel too, which then closes it at an exec
             int fd = static_cast<int>(syscall_no_intercept(SYS_openat, AT_FDCWD, "/dev/null",
@@ -55,7 +52,7 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             if (excl) {
                 LOG("excl");
                 off64_t return_code =
-                    create_exclusive_request(fd, path, tid, capio_creation_mode(mode));
+                    client_requests->createExclusive(fd, path, process_state->applyUmask(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);
@@ -66,7 +63,8 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
                 }
             } else if (create) {
                 LOG("create");
-                off64_t return_code = create_request(fd, path, tid, capio_creation_mode(mode));
+                off64_t return_code =
+                    client_requests->create(fd, path, process_state->applyUmask(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);
@@ -77,7 +75,7 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
                 }
             } else {
                 LOG("!excl && !create");
-                off64_t return_code = open_request(fd, path, tid);
+                off64_t return_code = client_requests->open(fd, path);
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
                     syscall_no_intercept(SYS_close, fd);
@@ -101,7 +99,7 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
         })
         FS_MODE({
             const bool create = (flags & O_CREAT) == O_CREAT;
-            if (!create && !open_request_fs(path, tid)) {
+            if (!create && !client_requests->openFs(path)) {
                 return CAPIO_TO_KERNEL;
             }
             const int new_fd = static_cast<int>(
@@ -117,8 +115,8 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             // Who writes it produces it, also without O_CREAT. Announced once it worked: a failed
             // O_EXCL must not make a producer.
             const bool writes = create || (flags & O_ACCMODE) != O_RDONLY;
-            create_request_fs(path, new_fd, writes ? CAPIO_FS_PRODUCED : CAPIO_FS_NOT_PRODUCED,
-                              tid);
+            client_requests->createFs(path, new_fd,
+                                      writes ? CAPIO_FS_PRODUCED : CAPIO_FS_NOT_PRODUCED);
             return new_fd;
         })
     } else {
@@ -126,16 +124,15 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
     }
 }
 
-CPResult_t CapioOpen::creat(const std::string_view &pathname, const mode_t mode, const long tid) {
-    return _open(AT_FDCWD, pathname, O_CREAT | O_WRONLY | O_TRUNC, mode, tid);
+CPResult_t CapioOpen::creat(const std::string_view &pathname, const mode_t mode) {
+    return _open(AT_FDCWD, pathname, O_CREAT | O_WRONLY | O_TRUNC, mode);
 }
 
-CPResult_t CapioOpen::open(const std::string_view &pathname, const int flags, const mode_t mode,
-                           const long tid) {
-    return _open(AT_FDCWD, pathname, flags, mode, tid);
+CPResult_t CapioOpen::open(const std::string_view &pathname, const int flags, const mode_t mode) {
+    return _open(AT_FDCWD, pathname, flags, mode);
 }
 
 CPResult_t CapioOpen::openAt(const int dirfd, const std::string_view &pathname, const int flags,
-                             const mode_t mode, const long tid) {
-    return _open(dirfd, pathname, flags, mode, tid);
+                             const mode_t mode) {
+    return _open(dirfd, pathname, flags, mode);
 }

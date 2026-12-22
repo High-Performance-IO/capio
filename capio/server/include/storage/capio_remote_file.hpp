@@ -43,11 +43,11 @@ class CapioRemoteFile {
     /// leave CAPIO_DIR if @p newpath is empty. The home's answer completes the client's request.
     void rename(int tid, const std::filesystem::path &newpath) const;
 
-    /// @brief Read for client @p tid from @p file, the copy kept here of the file: it answers if
+    /// @brief Serve client @p tid from @p file, the copy kept here of the file: it answers if
     /// it holds the data, and otherwise asks the home, whose reply answers the client.
-    void read(CapioFile &file, int tid, int fd, off64_t count) const;
+    void serve(CapioFile &file, int tid, int fd, off64_t count) const;
 
-    /// @brief As read(), for the entries of a directory
+    /// @brief As serve(), for the entries of a directory
     void getdents(CapioFile &file, int tid, int fd, off64_t count) const;
 
     /// @brief Ask the home for the stat of the file for client @p tid, whose reply answers the

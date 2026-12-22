@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -10,6 +11,20 @@
 inline bool is_at_or_below(const std::string &path, const std::string &name) {
     return path.compare(0, name.size(), name) == 0 &&
            (path.size() == name.size() || path[name.size()] == '/');
+}
+
+/**
+ * The name of @p path in the virtual file system whose "/" is @p root, e.g. "/d/f" for root/d/f and
+ * "/" for the root. The client and the server name a file through this, each with its own root.
+ *
+ * @param path a normalized path under @p root
+ * @param root the directory that is "/" in the virtual file system
+ * @return the virtual path
+ */
+inline std::filesystem::path virtual_path(const std::filesystem::path &path,
+                                          const std::filesystem::path &root) {
+    const auto relative = path.lexically_relative(root);
+    return relative == "." ? std::filesystem::path("/") : "/" / relative;
 }
 
 /// @brief Paths under these prefixes are never handled by CAPIO, and cannot be CAPIO_DIR

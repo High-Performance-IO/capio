@@ -30,7 +30,7 @@ inline void remote_location_announce_handler(const RemoteRequest &request) {
     // Both servers created the file before hearing from each other: only one keeps it, and gets
     // what this one wrote
     if (home_node_service->settleConflict(path, request.get_source())) {
-        storage_manager->removeFromDirectory(path);
+        storage_manager->removeLocalDirectoryEntry(path);
         const auto sectors = c_file->get().getSectors();
         for (const auto &[start, end] : sectors) {
             c_file->get().forwardData(start, end);
@@ -54,7 +54,7 @@ inline void remote_location_forget_handler(const RemoteRequest &request) {
     if (const auto c_file = storage_manager->tryGet(path);
         c_file && !c_file->get().isDirectory() && c_file->get().deletable()) {
         storage_manager->remove(path);
-        storage_manager->removeFromDirectory(path);
+        storage_manager->removeLocalDirectoryEntry(path);
     }
 }
 
@@ -251,11 +251,7 @@ inline void remote_write_handler(const RemoteRequest &request) {
     const auto existing = storage_manager->tryGet(path);
     CapioFile &c_file   = existing ? existing->get() : storage_manager->addFile(path);
     c_file.createBuffer(path, true);
-    if (offset + nbytes > c_file.getBufSize()) {
-        c_file.expandBuffer(offset + nbytes);
-    }
-    c_file.readFromNode(request.get_source(), offset, nbytes);
-    c_file.insertSector(offset, offset + nbytes);
+    c_file.read(request.get_source(), offset, nbytes);
     remote_file_created(path, c_file);
     c_file.markModified();
 }

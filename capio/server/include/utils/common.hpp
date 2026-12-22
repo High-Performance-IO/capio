@@ -51,7 +51,6 @@ inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t of
 
     struct linux_dirent64 *dir_entity;
 
-    char *incoming      = c_file.getBuffer();
     int first_entry     = static_cast<int>(offset / sizeof(linux_dirent64));
     off64_t end_of_read = std::min(offset + count, c_file.getStoredSize());
     int last_entry      = static_cast<int>(end_of_read / sizeof(linux_dirent64));
@@ -59,9 +58,12 @@ inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t of
 
     if (actual_size > 0) {
         auto dirents = std::make_unique<linux_dirent64[]>(last_entry - first_entry);
+        std::vector<linux_dirent64> stored(last_entry - first_entry);
+        c_file.copyData(first_entry * static_cast<off64_t>(sizeof(linux_dirent64)),
+                        reinterpret_cast<char *>(stored.data()), actual_size);
 
         for (int i = first_entry; i < last_entry; i++) {
-            dir_entity = (struct linux_dirent64 *) (incoming + i * sizeof(linux_dirent64));
+            dir_entity           = &stored[i - first_entry];
             auto &current_dirent = dirents[i - first_entry];
 
             current_dirent.d_reclen = sizeof(linux_dirent64);
@@ -117,12 +119,12 @@ inline bool is_int(const std::string &s) {
 }
 
 /**
- * Record that @p tid wrote the bytes [@p offset, @p end_of_write) of @p path, once they are in the
- * buffer of @p c_file: the bytes become readable and wake the readers waiting for them, @p tid
- * becomes a producer of the file, and the first write publishes the location of the file and adds
- * it to its directory. If another server is the home, the data is sent to it. Every handler that
- * puts data into a file calls it, as write_handler and copy_file_range_handler do. It does not move
- * the file offset of the writer.
+ * Record that @p tid wrote the bytes [@p offset, @p end_of_write) of @p path, once
+ * CapioFile::read() has put them in @p c_file, which made them readable: @p tid becomes a producer
+ * of the file, and the first write publishes the location of the file and adds it to its directory.
+ * If another server is the home, the data is sent to it. Every handler that puts data into a file
+ * calls it, as write_handler and copy_file_range_handler do. It does not move the file offset of
+ * the writer.
  *
  * @param tid thread that wrote the data
  * @param path path of the file written
@@ -137,7 +139,6 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
               offset, end_of_write);
 
     client_manager->registerProducedFile(tid, path);
-    c_file.insertSector(offset, end_of_write);
     // A producer on another server than the home sends the home what it writes
     (void) c_file.claimCreation(tid);
     c_file.markModified();
@@ -165,10 +166,7 @@ inline void copy_file_range_data(const CSCopyFileRange_t &copy) {
         CapioFile &c_file_out      = storage_manager->get(copy.path_out);
         const off64_t end_of_write = copy.offset_out + bytes_copied;
         c_file_out.createBuffer(copy.path_out, !c_file_out.remoteHome());
-        if (end_of_write > c_file_out.getBufSize()) {
-            c_file_out.expandBuffer(end_of_write);
-        }
-        c_file_out.copyFromFile(c_file_in, copy.offset_in, copy.offset_out, bytes_copied);
+        c_file_out.read(c_file_in, copy.offset_in, copy.offset_out, bytes_copied);
         register_written_data(copy.tid, copy.path_out, c_file_out, copy.offset_out, end_of_write);
     }
     LOG("copied %ld bytes", bytes_copied);

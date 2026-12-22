@@ -52,9 +52,7 @@ class RemoteHandlersTest : public testing::Test {
 
     static void append(CapioFile &c_file, const std::string &data) {
         const off64_t start = c_file.getStoredSize();
-        c_file.expandBuffer(start + static_cast<off64_t>(data.size()));
-        std::memcpy(c_file.getBuffer() + start, data.data(), data.size());
-        c_file.insertSector(start, start + static_cast<off64_t>(data.size()));
+        c_file.read(std::string_view(data), start);
     }
 
     /// @brief The user and group of a file nobody has changed, as a message carries them
@@ -159,6 +157,7 @@ TEST_F(RemoteHandlersTest, AReadOfACommittedFileSendsItsData) {
 }
 
 TEST_F(RemoteHandlersTest, AReadPastTheDataOfAFileBeingWrittenWaitsForIt) {
+    capio_cl_engine->setFireRule(path, capiocl::fireRules::NO_UPDATE);
     CapioFile &c_file = file_with("01", false);
     remote_read_handler(request(CAPIO_SERVER_REQUEST_READ, "33 7 4 0 0 " + path));
     EXPECT_EQ(recording.message(0, std::chrono::milliseconds(100)), std::nullopt);
@@ -168,6 +167,31 @@ TEST_F(RemoteHandlersTest, AReadPastTheDataOfAFileBeingWrittenWaitsForIt) {
     ASSERT_TRUE(sent.has_value());
     EXPECT_EQ(sent->first, "0001 33 7 4 6 6 0 0");
     EXPECT_EQ(recording.file(0), "012345");
+}
+
+TEST_F(RemoteHandlersTest, AReadOfAnUpdateFileBeingWrittenWaitsForItsCommit) {
+    capio_cl_engine->setFireRule(path, capiocl::fireRules::UPDATE);
+    CapioFile &c_file = file_with("01", false);
+    remote_read_handler(request(CAPIO_SERVER_REQUEST_READ, "33 7 4 0 0 " + path));
+
+    append(c_file, "2345");
+    EXPECT_EQ(recording.message(0, std::chrono::milliseconds(100)), std::nullopt);
+
+    c_file.setCommitted();
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->first, "0001 33 7 4 6 6 1 0");
+}
+
+TEST_F(RemoteHandlersTest, AProducerIsNotHeldByItsOwnUpdateFile) {
+    capio_cl_engine->setFireRule(path, capiocl::fireRules::UPDATE);
+    file_with("012345", false);
+    // flags 2: the reader produces the file
+    remote_read_handler(request(CAPIO_SERVER_REQUEST_READ, "33 7 4 0 2 " + path));
+
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->first, "0001 33 7 4 6 6 0 0");
 }
 
 TEST_F(RemoteHandlersTest, AReadOfAnEmptyCommittedFileSendsNoData) {
@@ -195,7 +219,9 @@ TEST_F(RemoteHandlersTest, AReadReplyStoresTheDataAndAnswersTheClient) {
     const CapioFile &c_file = storage_manager->get(path);
     EXPECT_TRUE(c_file.isCommitted());
     EXPECT_EQ(c_file.getRealFileSize(), 8);
-    EXPECT_EQ(std::string(c_file.getBuffer() + 2, 6), "abcdef");
+    std::string stored(6, '\0');
+    c_file.copyData(2, stored.data(), 6);
+    EXPECT_EQ(stored, "abcdef");
     storage_manager->removeFromTid(TID, FD);
 }
 
