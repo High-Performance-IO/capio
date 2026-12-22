@@ -75,6 +75,9 @@ class HeadscaleDiscoveryInterface : public DiscoveryInterface {
     ~HeadscaleDiscoveryInterface() override;
 
     /**
+     * @brief Start reading the node list of Headscale, and connect to the CAPIO servers in it.
+     * @param token Connection token of this server: its host is the name of this server in
+     * Headscale, and the tokens of the peers are made from it with their names
      * @param adv_delay Delay in milliseconds between two reads of the node list
      * @throws std::runtime_error If there is no API key and the backend is not a tailnet one.
      */
