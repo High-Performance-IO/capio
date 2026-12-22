@@ -5,9 +5,10 @@ when it writes or changes code. The file is a work in progress: it grows as more
 
 ## Classes
 
-- No free functions in a component: everything is a member of a class, and the execution is the
-  interaction of those classes.
-  The exception is the load-time constructor of the posix library, `init()`: it stays a free
+- Avoid free functions: everything is a member of a class, and the execution is the interaction of
+  those classes. A free function is added only when it cannot be a member, and the pull request
+  says why, in a comment above it and in its description. Do not add one for convenience.
+  The one that exists is the load-time constructor of the posix library, `init()`: it stays a free
   function, not a member of `Interceptor`.
 - An object that several classes use is reached through a global pointer, declared after its class in
   the header: `inline thread_local ClientRequests *client_requests;` for one of each thread,
@@ -41,7 +42,11 @@ when it writes or changes code. The file is a work in progress: it grows as more
   registers those that can be used. A guard inside a function body is accepted when it chooses code
   (for instance a `SYS_` constant that some architecture lacks, or a `F_*` command that depends on the
   kernel headers).
-- Every member has a Doxygen comment: what it does, `@param` for each parameter, and `@return`.
+- All new code is documented with Doxygen, and so is code that is moved or changed: every class
+  says what it is for, and every member (functions, attributes, constants, enumerators) has a
+  comment. For a function: what it does, `@param` for each parameter, `@return` and, when it can
+  throw, `@throws`. Use `/** ... */` above the member, or `///<` after an attribute. CI builds the
+  documentation, so a malformed comment fails the build.
 
 ## Files
 
@@ -54,9 +59,10 @@ when it writes or changes code. The file is a work in progress: it grows as more
   The header of the `Interceptor` is there too; its code is in `libcapio_posix.cpp`, which only
   the library is built from.
 - A global that several source files include is `inline`.
-- The code is formatted with clang-format, with the `.clang-format` of the repository. A function
-  made only of `MEMORY_MODE` and `FS_MODE` needs `// clang-format off` around it, or the two lines
-  are mangled.
+- Before every push, the changed files are formatted with clang-format, with the `.clang-format` of
+  the repository (`clang-format -i`); CI fails otherwise. Codespell also runs, so check spelling.
+  A function made only of `MEMORY_MODE` and `FS_MODE` needs `// clang-format off` around it, or the
+  two lines are mangled.
 
 ## Handlers of the posix component
 
