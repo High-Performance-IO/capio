@@ -12,7 +12,7 @@
 
 #include <linux/io_uring.h>
 
-#include "utils/file_descriptor_table.hpp"
+#include "utils/descriptor_object.hpp"
 
 /**
  * An io_uring ring of the application, as an object of the FileDescriptorTable. The ring is the
