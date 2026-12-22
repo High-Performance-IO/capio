@@ -11,7 +11,7 @@ CPResult_t CapioWrite::write(int fd, const void *buffer, off64_t count) {
     FS_MODE({ return CAPIO_TO_KERNEL; })
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, buf=0x%08x, count=%ld)", fd, buffer, count);
 
-    if (fd_table->contains(fd)) {
+    if (fd_table->isFile(fd)) {
         if (count > SSIZE_MAX) {
             ERR_EXIT("Capio does not support writes bigger than "
                      "SSIZE_MAX yet");
@@ -31,7 +31,7 @@ CPResult_t CapioWrite::writev(int fd, const struct iovec *iov, int iovcnt) {
               "call(fd=%d, iov.iov_base=0x%08x, iov.iov_len=%ld, iovcnt=%d)", fd, iov->iov_base,
               iov->iov_len, iovcnt);
 
-    if (fd_table->contains(fd)) {
+    if (fd_table->isFile(fd)) {
         LOG("fd %d exists and is a capio fd", fd);
         off64_t tot_bytes = 0;
         LOG("iov setup completed. starting write request loop");

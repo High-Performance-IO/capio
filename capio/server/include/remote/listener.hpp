@@ -51,7 +51,7 @@ build_server_request_handlers_table() {
     return _server_request_handlers;
 }
 
-inline Backend *select_backend(int argc, char *argv[]) {
+inline void select_backend(int argc, char *argv[]) {
     const auto &configuration = RuntimeConfiguration::get();
     const auto &backend_name  = configuration.getBackendName();
     START_LOG(gettid(), "call(backend_name=%s)", backend_name.c_str());
@@ -61,14 +61,16 @@ inline Backend *select_backend(int argc, char *argv[]) {
         CALF_PRINT_COLOR(
             CALF_CLI_LEVEL_INFO,
             "Starting CAPIO with default backend (none) as no preferred backend was chosen");
-        return new NoneBackend(argc, argv);
+        NoneBackend::make(argc, argv);
+        return;
     }
 
     if (backend_name == "mpi") {
 #ifdef CAPIO_HAS_MPI
         LOG("backend selected: mpi");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with MPI backend");
-        return new MPIBackend(argc, argv);
+        MPIBackend::make(argc, argv);
+        return;
 #else
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
                          "MPI backend requested, but MPI support is not compiled in");
@@ -79,35 +81,16 @@ inline Backend *select_backend(int argc, char *argv[]) {
     if (backend_name == "mtcl") {
         LOG("backend selected: MTCL");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with MTCL backend");
-        return new MTCLBackend(configuration.getMtclProtocol(),
-                               std::to_string(configuration.getMtclPort()),
-                               configuration.getMtclPollInterval());
+        MTCLBackend::make(configuration);
+        return;
     }
 
 #ifdef CAPIO_HAS_TAILNET
     if (backend_name == "tailnet") {
         LOG("backend selected: tailnet");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with tailnet backend");
-        if (configuration.getTailnetControlUrl().empty()) {
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
-                             "The tailnet backend needs capio.backend.config.tailnet.control_url");
-            exit(EXIT_FAILURE);
-        }
-        // Like the node name of the other backends, the name defaults to the host name
-        std::array<char, HOST_NAME_MAX + 1> host{};
-        gethostname(host.data(), HOST_NAME_MAX);
-        const std::string tailnet_hostname = configuration.getTailnetHostname().empty()
-                                                 ? tailnet_hostname_from(host.data())
-                                                 : configuration.getTailnetHostname();
-        try {
-            return new TailnetBackend(configuration.getTailnetControlUrl(),
-                                      configuration.getTailnetAuthKey(), tailnet_hostname,
-                                      configuration.getTailnetStateDir(),
-                                      configuration.getTailnetPort());
-        } catch (const std::exception &error) {
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Tailnet backend failed: %s", error.what());
-            exit(EXIT_FAILURE);
-        }
+        TailnetBackend::make(configuration);
+        return;
     }
 #endif
 
@@ -115,7 +98,8 @@ inline Backend *select_backend(int argc, char *argv[]) {
 #ifdef CAPIO_HAS_MPI
         LOG("backend selected: mpisync");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with MPI (SYNC) backend");
-        return new MPISYNCBackend(argc, argv);
+        MPISYNCBackend::make(argc, argv);
+        return;
 #else
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
                          "MPISYNC backend requested, but MPI support is not compiled in");
@@ -128,7 +112,7 @@ inline Backend *select_backend(int argc, char *argv[]) {
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
                      "Backend %s does not exist. Reverting to the default backend (none)",
                      backend_name.c_str());
-    return new NoneBackend(argc, argv);
+    NoneBackend::make(argc, argv);
 }
 
 inline void capio_remote_listener() {

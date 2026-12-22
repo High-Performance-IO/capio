@@ -10,12 +10,19 @@
 #include <thread>
 
 #include <fcntl.h>
+#include <linux/sched.h>
 #include <semaphore.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "handlers/capio_descriptor.hpp"
+#include "handlers/capio_metadata.hpp"
 #include "handlers/capio_process.hpp"
+#include "handlers/capio_read.hpp"
+#include "handlers/capio_seek.hpp"
+#include "handlers/capio_stat.hpp"
+#include "handlers/capio_write.hpp"
 #include "syscall/capio_syscall_adapter.hpp"
 
 #include "common/env.hpp"
@@ -173,5 +180,82 @@ TEST_F(CapioProcessTest, theChildOfAForkAnnouncesItsDescriptors) {
             CAPIO_FS_NOT_PRODUCED, PathResolver::virtualPath(file).c_str());
     EXPECT_EQ(nextRequest(), expected);
 }
+
+// An object that is not a file has no path to tell the server
+TEST_F(CapioProcessTest, theChildOfAForkDoesNotAnnounceWhatIsNotAFile) {
+    fd_table->addObject(CLOSED_FD + 1, std::make_shared<TestObject>());
+    ProcessState::announceInheritedDescriptorsFs();
+
+    ASSERT_EQ(pendingRequests(), 1);
+    char expected[CAPIO_REQ_MAX_SIZE];
+    sprintf(expected, "%04d %ld %d %d %s", CAPIO_REQUEST_CREATE_FS, requests_tid, open_fd,
+            CAPIO_FS_NOT_PRODUCED, PathResolver::virtualPath(file).c_str());
+    EXPECT_EQ(nextRequest(), expected);
+}
+
+// The calls on files are for CAPIO files only: another object is left to the kernel
+TEST_F(CapioProcessTest, theCallsOnFilesLeaveWhatIsNotAFileToTheKernel) {
+    const int object_fd = CLOSED_FD + 2;
+    fd_table->addObject(object_fd, std::make_shared<TestObject>());
+    char buffer[8] = {};
+    struct stat st{};
+
+    EXPECT_EQ(CapioRead::read(object_fd, buffer, sizeof(buffer)), CAPIO_TO_KERNEL);
+    EXPECT_EQ(CapioWrite::write(object_fd, buffer, sizeof(buffer)), CAPIO_TO_KERNEL);
+    EXPECT_EQ(CapioSeek::lseek(object_fd, 0, SEEK_SET), CAPIO_TO_KERNEL);
+    EXPECT_EQ(CapioStat::fstat(object_fd, &st), CAPIO_TO_KERNEL);
+    EXPECT_EQ(CapioMetadata::fchmod(object_fd, 0600), CAPIO_TO_KERNEL);
+#ifdef F_GET_RW_HINT
+    uint64_t hint = 0;
+    EXPECT_EQ(CapioDescriptor::fcntl(object_fd, F_GET_RW_HINT, reinterpret_cast<long>(&hint)),
+              CAPIO_TO_KERNEL);
+#endif
+    EXPECT_EQ(pendingRequests(), 0);
+
+    // The descriptor calls are for every object
+    EXPECT_EQ(CapioDescriptor::fcntl(object_fd, F_GETFL, 0), O_RDWR);
+    EXPECT_EQ(CapioDescriptor::fcntl(object_fd, F_GETFD, 0), FD_CLOEXEC);
+    fd_table->remove(object_fd);
+}
+
+// What makes a process, and what a thread: a thread is made outside of fork(), with no lock held
+TEST(CapioProcessKindTest, AClonedThreadIsNotAProcess) {
+    constexpr long thread_flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD;
+    EXPECT_TRUE(CapioProcess::isThread(SYS_clone, thread_flags));
+    EXPECT_FALSE(CapioProcess::createsProcess(SYS_clone, thread_flags));
+    EXPECT_FALSE(CapioProcess::isThread(SYS_clone, SIGCHLD));
+    EXPECT_TRUE(CapioProcess::createsProcess(SYS_clone, SIGCHLD));
+    EXPECT_FALSE(CapioProcess::isThread(SYS_read, thread_flags));
+    EXPECT_FALSE(CapioProcess::createsProcess(SYS_read, SIGCHLD));
+}
+
+#ifdef SYS_clone3
+TEST(CapioProcessKindTest, Clone3IsAThreadOrAProcessByItsFlags) {
+    struct clone_args thread{};
+    thread.flags = CLONE_VM | CLONE_THREAD;
+    struct clone_args process{};
+    process.flags = SIGCHLD;
+    EXPECT_TRUE(CapioProcess::isThread(SYS_clone3, reinterpret_cast<long>(&thread)));
+    EXPECT_FALSE(CapioProcess::createsProcess(SYS_clone3, reinterpret_cast<long>(&thread)));
+    EXPECT_FALSE(CapioProcess::isThread(SYS_clone3, reinterpret_cast<long>(&process)));
+    EXPECT_TRUE(CapioProcess::createsProcess(SYS_clone3, reinterpret_cast<long>(&process)));
+    // Without arguments the kernel gives EFAULT: nothing is made, and nothing is a thread
+    EXPECT_FALSE(CapioProcess::isThread(SYS_clone3, 0));
+    EXPECT_TRUE(CapioProcess::createsProcess(SYS_clone3, 0));
+}
+#endif
+
+#ifdef SYS_fork
+TEST(CapioProcessKindTest, ForkMakesAProcess) {
+    EXPECT_TRUE(CapioProcess::createsProcess(SYS_fork, 0));
+    EXPECT_FALSE(CapioProcess::isThread(SYS_fork, 0));
+}
+#endif
+
+#ifdef SYS_vfork
+TEST(CapioProcessKindTest, VforkMakesAProcess) {
+    EXPECT_TRUE(CapioProcess::createsProcess(SYS_vfork, 0));
+}
+#endif
 
 #endif // CAPIO_TEST_UNIT_POSIX_CAPIO_PROCESS_HPP

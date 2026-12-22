@@ -1,5 +1,7 @@
 #include "handlers/capio_process.hpp"
 
+#include <linux/sched.h>
+
 #include <fcntl.h>
 #include <linux/fs.h>
 #include <sys/stat.h>
@@ -53,13 +55,44 @@ CPResult_t CapioProcess::fork() {
     START_LOG(ThreadContext::currentTid(), "call(pid=%ld)", pid);
 
     if (pid == 0) { // child
-        ThreadContext::initialize();
+        // It is inside the fork of libc: see ThreadContext. No clone hook announces it
+        ThreadContext::deferSetup(false);
     }
 
     return pid;
 #else
     return CAPIO_TO_KERNEL;
 #endif
+}
+
+CPResult_t CapioProcess::clone(const unsigned long flags) {
+    ThreadContext::noteClone(flags); // no log, no allocation: see ThreadContext::noteClone
+    return CAPIO_TO_KERNEL;
+}
+
+bool CapioProcess::isThread(const long syscall_number, const long arg0) {
+#ifdef SYS_clone3
+    if (syscall_number == SYS_clone3) {
+        const auto *args = reinterpret_cast<const struct clone_args *>(arg0);
+        return args != nullptr && (args->flags & CLONE_THREAD) != 0;
+    }
+#endif
+    return syscall_number == SYS_clone && (static_cast<unsigned long>(arg0) & CLONE_THREAD) != 0;
+}
+
+bool CapioProcess::createsProcess(const long syscall_number, const long arg0) {
+    bool clones = syscall_number == SYS_clone;
+#ifdef SYS_clone3
+    clones = clones || syscall_number == SYS_clone3;
+#endif
+    bool forks = false;
+#ifdef SYS_fork
+    forks = forks || syscall_number == SYS_fork;
+#endif
+#ifdef SYS_vfork
+    forks = forks || syscall_number == SYS_vfork;
+#endif
+    return forks || (clones && !isThread(syscall_number, arg0));
 }
 
 CPResult_t CapioProcess::execve() {
@@ -126,7 +159,7 @@ CPResult_t CapioProcess::ioctl([[maybe_unused]] const int fd,
 
     MEMORY_MODE({
         // TODO: support ioctl on CAPIO files properly (e.g. FIONREAD, FICLONE) instead of ENOTTY
-        if (fd_table->contains(fd)) {
+        if (fd_table->isFile(fd)) {
             return -ENOTTY;
         }
         return CAPIO_TO_KERNEL;
@@ -137,7 +170,7 @@ CPResult_t CapioProcess::syncFileRange([[maybe_unused]] const int fd) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
     MEMORY_MODE({
-        if (fd_table->contains(fd)) {
+        if (fd_table->isFile(fd)) {
             throw CapioUnimplementedException("sync_file_range");
         }
     })

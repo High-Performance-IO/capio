@@ -127,6 +127,8 @@ std::vector<linux_dirent64> read_directory(const std::filesystem::path &path) {
 
 } // namespace
 
+void FsStorageManager::make() { fs_storage_manager = new FsStorageManager(); }
+
 FsStorageManager::FsStorageManager() {
     // The root given with -r. Without it, the CAPIO_DIR of the first client becomes the root (see
     // handshake_named_handler).

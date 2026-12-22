@@ -5,9 +5,11 @@
 #include "utils/thread_manager.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <stdexcept>
@@ -141,6 +143,28 @@ TailnetIdentity::TailnetIdentity(const std::string &base, const std::string &tai
 }
 
 TailnetIdentity::~TailnetIdentity() { close(lock_fd); }
+
+void TailnetBackend::make(const RuntimeConfiguration &configuration) {
+    if (configuration.getTailnetControlUrl().empty()) {
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
+                         "The tailnet backend needs capio.backend.config.tailnet.control_url");
+        exit(EXIT_FAILURE);
+    }
+    // Like the node name of the other backends, the name defaults to the host name
+    std::array<char, HOST_NAME_MAX + 1> host{};
+    gethostname(host.data(), HOST_NAME_MAX);
+    const std::string tailnet_hostname = configuration.getTailnetHostname().empty()
+                                             ? tailnet_hostname_from(host.data())
+                                             : configuration.getTailnetHostname();
+    try {
+        backend = new TailnetBackend(
+            configuration.getTailnetControlUrl(), configuration.getTailnetAuthKey(),
+            tailnet_hostname, configuration.getTailnetStateDir(), configuration.getTailnetPort());
+    } catch (const std::exception &error) {
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Tailnet backend failed: %s", error.what());
+        exit(EXIT_FAILURE);
+    }
+}
 
 TailnetBackend::TailnetBackend(const std::string &control_url, const std::string &auth_key,
                                const std::string &tailnet_hostname_, const std::string &state_dir,

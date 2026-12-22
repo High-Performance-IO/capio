@@ -5,8 +5,10 @@
 
 #include "broadcast_flush.hpp"
 #include "capio_process.hpp"
+#include "capio_uring.hpp"
 #include "copy_file_range.hpp"
 #include "file_descriptor_table.hpp"
+#include "file_object.hpp"
 #include "path.hpp"
 #include "path_resolver.hpp"
 #include "process_state.hpp"

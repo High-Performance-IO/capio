@@ -115,6 +115,9 @@ class StorageManager {
     CapioFile &_add(const std::filesystem::path &path, bool is_dir, size_t init_size);
 
   public:
+    /// @brief Create the server storage manager.
+    static void make();
+
     /**
      * @brief Constructs a new StorageService instance.
      *
@@ -183,7 +186,7 @@ class StorageManager {
      *
      * @param tid The thread ID.
      * @param fd The file descriptor.
-     * @return A constant reference to the file path.
+     * @return A constant reference to the file path, empty if the thread has no such descriptor.
      */
     const std::filesystem::path &getPath(int tid, int fd) const;
 

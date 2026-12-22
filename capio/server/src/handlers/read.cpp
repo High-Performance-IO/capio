@@ -122,7 +122,12 @@ void handle_read(int tid, int fd, off64_t count) {
     START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
 
     const std::filesystem::path &path = storage_manager->getPath(tid, fd);
-    const std::string &app_name       = client_manager->getAppName(tid);
+    if (path.empty()) {
+        LOG("The client has no such descriptor");
+        client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
+        return;
+    }
+    const std::string &app_name = client_manager->getAppName(tid);
     bool is_prod =
         CapioCLEngine::get().isProducer(path, app_name) || client_manager->isProducer(tid, path);
 

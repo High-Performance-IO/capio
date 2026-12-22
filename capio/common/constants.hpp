@@ -12,6 +12,15 @@
 #include <linux/close_range.h>
 #endif
 
+// io_uring is in the kernel headers since Linux 5.1. CAPIO serves it with those of Linux 5.18,
+// which have IORING_OP_MSG_RING: IORING_ENTER_REGISTERED_RING, a macro, comes with it
+#if __has_include(<linux/io_uring.h>)
+#include <linux/io_uring.h>
+#ifdef IORING_ENTER_REGISTERED_RING
+#define CAPIO_HAS_IO_URING 1
+#endif
+#endif
+
 #include "common/dirent.hpp"
 
 // Missing from older kernel headers and C libraries, e.g. those of RHEL 8
