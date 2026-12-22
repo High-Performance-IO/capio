@@ -95,6 +95,8 @@ class LoginUrlWatcher {
  * leaves in the destructor.
  */
 class TailnetBackend::LibtailscaleTransport : public TailnetBackend::Transport {
+    /// Where the node keeps its keys: locked until the node has left the tailnet
+    TailnetIdentity identity;
     /// Handle of the node in libtailscale (`tailscale` of tailscale.h)
     int server;
     /// Only with no key: shows the URL that adds the node to the tailnet
@@ -127,7 +129,7 @@ TailnetBackend::LibtailscaleTransport::LibtailscaleTransport(const std::string &
                                                              const std::string &auth_key,
                                                              const std::string &hostname,
                                                              const std::string &state_dir)
-    : server(tailscale_new()) {
+    : identity(state_dir, hostname), server(tailscale_new()) {
     // Without a key the node logs in by a URL, which libtailscale writes in its log
     int log_fd = -1;
     if (auth_key.empty()) {
@@ -135,12 +137,12 @@ TailnetBackend::LibtailscaleTransport::LibtailscaleTransport(const std::string &
         log_fd        = login_watcher->start();
     }
     // The messages of the failures below never contain the key
-    if (tailscale_set_dir(server, state_dir.c_str()) != 0 ||
+    if (tailscale_set_dir(server, identity.path().c_str()) != 0 ||
         tailscale_set_hostname(server, hostname.c_str()) != 0 ||
         (!auth_key.empty() && tailscale_set_authkey(server, auth_key.c_str()) != 0) ||
         tailscale_set_control_url(server, control_url.c_str()) != 0 ||
         // With a key the node disappears from Headscale when the server stops. Without one it
-        // stays, with its identity in state_dir, so that the next start does not enroll again
+        // stays, with its identity, so that the next start does not enroll again
         tailscale_set_ephemeral(server, auth_key.empty() ? 0 : 1) != 0 ||
         tailscale_set_logfd(server, log_fd) != 0) {
         const auto error = last_error();
