@@ -39,10 +39,11 @@ class FakeTailnet {
 class TestableTailnetBackend : public TailnetBackend {
   public:
     using Transport = TailnetBackend::Transport;
+    using Liveness  = TailnetBackend::Liveness;
 
     TestableTailnetBackend(std::unique_ptr<Transport> transport, std::string hostname,
-                           const unsigned int port)
-        : TailnetBackend(std::move(transport), std::move(hostname), port) {}
+                           const unsigned int port, const Liveness liveness = Liveness{})
+        : TailnetBackend(std::move(transport), std::move(hostname), port, liveness) {}
 };
 
 class FakeTransport : public TestableTailnetBackend::Transport {
@@ -97,8 +98,10 @@ class FakeTransport : public TestableTailnetBackend::Transport {
 /// Both servers of a test run on this node: give them different names
 class NamedTailnetBackend : public TestableTailnetBackend {
   public:
-    NamedTailnetBackend(FakeTailnet &network, const std::string &name)
-        : TestableTailnetBackend(std::make_unique<FakeTransport>(network, name), name, 7601) {
+    NamedTailnetBackend(FakeTailnet &network, const std::string &name,
+                        const Liveness liveness = Liveness{})
+        : TestableTailnetBackend(std::make_unique<FakeTransport>(network, name), name, 7601,
+                                 liveness) {
         node_name = name;
     }
 };
@@ -335,7 +338,9 @@ struct RawFixture {
     Pump pump;
     FakeTransport raw_transport;
 
-    RawFixture() : server(network, "capio-b"), pump(server), raw_transport(network, "raw") {}
+    explicit RawFixture(
+        const TestableTailnetBackend::Liveness liveness = TestableTailnetBackend::Liveness{})
+        : server(network, "capio-b", liveness), pump(server), raw_transport(network, "raw") {}
     int connect() { return raw_transport.dial("capio-b", 7601); }
 };
 
@@ -387,6 +392,7 @@ TEST(TailnetBackendProtocolTest, malformedFramesDropTheConnection) {
     const Case cases[] = {
         {"unknown type", 9, 4, "0005"},
         {"empty request", 1, 0, ""},
+        {"heartbeat with a request", 4, 4, "0005"},
         {"request larger than the maximum", 1, CAPIO_SERVER_REQUEST_MAX_SIZE + 1, "0005 x"},
         {"file without the file type", 1, 6, "0005 x"},
     };
@@ -439,6 +445,58 @@ TEST(TailnetBackendProtocolTest, aPeerThatDisconnectsLeavesAndCanComeBack) {
     hello(fd, "raw-peer");
     EXPECT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
     close(fd);
+}
+
+/*
+ * A machine that crashes, or loses its network, leaves its connection open: only its silence tells
+ * that it is gone.
+ */
+TEST(TailnetBackendProtocolTest, aPeerThatGoesSilentIsRemovedAndCanComeBack) {
+    RawFixture f({std::chrono::milliseconds(50), std::chrono::milliseconds(500)});
+    const int gone = f.connect();
+    hello(gone, "raw-peer");
+    ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
+    EXPECT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") == 0; }));
+    EXPECT_TRUE(closed_by_backend(gone));
+
+    const int back = f.connect();
+    hello(back, "raw-peer");
+    EXPECT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
+    close(gone);
+    close(back);
+}
+
+TEST(TailnetBackendProtocolTest, aPeerThatOnlySendsHeartbeatsStays) {
+    RawFixture f({std::chrono::milliseconds(50), std::chrono::milliseconds(1000)});
+    const int fd = f.connect();
+    hello(fd, "raw-peer");
+    ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
+    for (int i = 0; i < 25; ++i) {
+        write_frame(fd, 4, "", 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        ASSERT_EQ(f.server.get_nodes().count("raw-peer"), 1u) << i;
+    }
+    // Requests are read right after them
+    write_frame(fd, 1, "0005 ping", 9);
+    Received got;
+    ASSERT_TRUE(f.pump.next(got));
+    EXPECT_EQ(got.content, "ping");
+    close(fd);
+}
+
+TEST(TailnetBackendTest, idleServersStayConnected) {
+    const TestableTailnetBackend::Liveness liveness{std::chrono::milliseconds(50),
+                                                    std::chrono::milliseconds(1000)};
+    FakeTailnet network;
+    NamedTailnetBackend a(network, "capio-a", liveness), b(network, "capio-b", liveness);
+    Pump pump_a(a), pump_b(b);
+    ASSERT_TRUE(connect_and_wait(a, "tailnet:capio-b:7601", "capio-b"));
+    ASSERT_TRUE(wait_until([&] { return b.get_nodes().count("capio-a") != 0; }));
+    for (int i = 0; i < 25; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        ASSERT_EQ(a.get_nodes().count("capio-b"), 1u) << i;
+        ASSERT_EQ(b.get_nodes().count("capio-a"), 1u) << i;
+    }
 }
 
 TEST(TailnetBackendProtocolTest, aPeerThatStopsReadingDoesNotBlockTheServer) {
