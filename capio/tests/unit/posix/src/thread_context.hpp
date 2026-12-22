@@ -34,7 +34,7 @@ TEST(ThreadContextTest, MakingAndDestroyingAContextSetsNoGlobalPointer) {
 TEST(ThreadContextTest, AForkedChildWaitsForAHandledCallThatIsNoFork) {
     std::thread child([] {
         EXPECT_FALSE(ThreadContext::isCreatingProcess());
-        ThreadContext::deferSetup();
+        ThreadContext::deferSetup(true);
         EXPECT_TRUE(ThreadContext::isCreatingProcess());
         EXPECT_EQ(thread_context, nullptr);
 

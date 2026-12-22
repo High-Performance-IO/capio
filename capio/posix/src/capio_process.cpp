@@ -54,8 +54,9 @@ CPResult_t CapioProcess::fork() {
     }
     START_LOG(ThreadContext::currentTid(), "call(pid=%ld)", pid);
 
-    if (pid == 0) {                  // child
-        ThreadContext::deferSetup(); // it is inside the fork of libc: see ThreadContext
+    if (pid == 0) { // child
+        // It is inside the fork of libc: see ThreadContext. No clone hook announces it
+        ThreadContext::deferSetup(false);
     }
 
     return pid;

@@ -55,13 +55,16 @@ bool ThreadContext::inVforkChild() {
     return (_process & vforkParent) != 0 && syscall_no_intercept(SYS_gettid) != _vforkParentTid;
 }
 
-void ThreadContext::deferSetup() {
+void ThreadContext::deferSetup(const bool announced) {
     if (!inVforkChild()) {
-        _process = needsSetup;
+        _process = announced ? needsSetup | awaitsParent : needsSetup;
     }
 }
 
 void ThreadContext::noteClone(const unsigned long flags) {
+    // cloneParent announces no child of a process that is not a client yet, and with CLONE_VFORK it
+    // runs only after the child has execed or exited
+    _announcesChild = (flags & CLONE_VFORK) == 0 && (_process & needsSetup) == 0;
     if ((flags & CLONE_VM) != 0 && (flags & CLONE_THREAD) == 0) {
         _vforkParentTid = syscall_no_intercept(SYS_gettid);
         _process |= vforkParent;
@@ -76,9 +79,11 @@ bool ThreadContext::settle(const bool handled, const bool createsProcess) {
         _process &= ~vforkParent; // the parent runs again: the child has execed or exited
     }
     if ((_process & needsSetup) != 0 && handled && !createsProcess) {
-        _process &= ~needsSetup;
-        initialize();
-        // The memory server copies the descriptors of the parent at the clone
+        const bool announced = (_process & awaitsParent) != 0;
+        _process &= ~(needsSetup | awaitsParent);
+        // The memory server copies the descriptors of the parent at its clone request: before it,
+        // the server does not know the descriptors that the child uses
+        initialize(announced);
         FS_MODE({ ProcessState::announceInheritedDescriptorsFs(); })
     }
     return true;
@@ -103,7 +108,7 @@ void ThreadContext::cloneParent(const long child_tid) {
 
 void ThreadContext::cloneChild() {
     if (syscall_no_intercept(SYS_getpid) == syscall_no_intercept(SYS_gettid)) {
-        deferSetup(); // a new process: see the description of the class
+        deferSetup(_announcesChild); // a new process: see the description of the class
         return;
     }
     initialize(true); // a new thread waits for the server to acknowledge it

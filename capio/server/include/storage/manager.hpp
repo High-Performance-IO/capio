@@ -186,7 +186,7 @@ class StorageManager {
      *
      * @param tid The thread ID.
      * @param fd The file descriptor.
-     * @return A constant reference to the file path.
+     * @return A constant reference to the file path, empty if the thread has no such descriptor.
      */
     const std::filesystem::path &getPath(int tid, int fd) const;
 
