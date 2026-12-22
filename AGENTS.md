@@ -62,11 +62,22 @@ when it writes or changes code. The file is a work in progress: it grows as more
 
 - Two levels: the classes do the work, and the adapter above them extracts the arguments of a
   system call, casts them, calls the class, and builds the syscall table.
-- The classes come first and the adapter last, so that each pull request stays small.
 - The request codes and the handler tables are written by hand: no X-macros and no preprocessor lists.
-- The entry points (`*_handler`) stay in their headers until the adapter replaces them. They only
-  cast the arguments: checks on them, and the choice between the variants, are in the class.
+- The adapter (`syscall/capio_syscall_adapter.hpp`) only casts the arguments: checks on them, and the
+  choice between the variants, are in the class.
 - A function that uses `LOG` has its own `START_LOG`.
+
+## Server
+
+- The server never knows `CAPIO_DIR`: it does not read, receive or store it, in any form. Only the
+  posix component knows it (`PathResolver::capioDir`), and a path that the client sends is CAPIO's by
+  definition. If the server needs more context for a request (a rename that crosses the boundary of
+  `CAPIO_DIR`, for instance), it goes in the arguments of that request, not in a new request.
+
+## Comments
+
+- A comment is short and factual: what the code does or why, not what it might do. No long
+  speculative explanations.
 
 ## Tests
 
@@ -79,11 +90,22 @@ when it writes or changes code. The file is a work in progress: it grows as more
 
 ## Pull requests and commits
 
+- **Every pull request keeps this file up to date.** When a change makes something written here false
+  or incomplete (a file that moves, a class that is renamed, a rule that changes), the same pull
+  request edits `AGENTS.md`. A choice of the maintainers that is not written here is added here.
 - One class, or one subject, for each pull request. A big one is split before it is opened.
+- A follow-up to the work of an open pull request goes in that pull request. An agent asks before it
+  opens another one. If a diff grows very large, the agent proposes a split instead of making it.
+- An agent commits and pushes to the branch of the pull request after each change, without asking.
+  It may not be able to sign the commits (GPG needs a terminal): it asks once before it pushes unsigned
+  commits on a branch.
 - Commit messages and pull request descriptions have no `Co-Authored-By` line and no "Generated with"
   footer.
-- An agent does not run the test suites on the machine of the user: CI runs them. It builds both
-  variants (`capio_posix`, `capio_posix_fs`) and the unit-test binaries, to check that they compile.
+- For a small change, across commits and pull requests, an agent does not run the test suites on the
+  machine of the user: it pushes and watches the GitHub checks. It builds both variants
+  (`capio_posix`, `capio_posix_fs`) and the unit-test binaries, to check that they compile. For a
+  significant change (a new class, a moved subsystem, a change of behaviour) it also runs the tests
+  locally before it pushes.
 - A change adds tests for the lines it touches, so that the Codecov report of the pull request does
   not show uncovered lines. Moved code counts as touched. A patch coverage under 90% is inspected,
   and tests are added where they can be.
