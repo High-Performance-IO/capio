@@ -2,6 +2,8 @@
 #define CAPIO_SERVER_REMOTE_BACKEND_TAILNET_HPP
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -9,6 +11,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -24,7 +27,11 @@
  * larger than the socket buffers at the same time cannot deadlock.
  *
  * Frames have the layout of the MTCL backend (see tailnet_backend.cpp), plus a hello frame that
- * each side sends first to tell the CAPIO node name of its end.
+ * each side sends first to tell the CAPIO node name of its end, and a heartbeat frame.
+ *
+ * A peer that crashes, or loses its network, does not close its connection. So each side sends a
+ * heartbeat when it has nothing else to send, and removes a peer that it hears nothing from for too
+ * long. The peer connects again, if it comes back, at the next discovery.
  */
 class TailnetBackend : public Backend {
   protected:
@@ -87,6 +94,14 @@ class TailnetBackend : public Backend {
         virtual std::string status() { throw std::runtime_error("this transport has no status"); }
     };
 
+    /// @brief How a peer that is gone without closing its connection is found out
+    struct Liveness {
+        /// A peer that got nothing for this long is sent a heartbeat
+        std::chrono::milliseconds heartbeat{3000};
+        /// A peer that sent nothing, not even heartbeats, for this long is removed
+        std::chrono::milliseconds timeout{15000};
+    };
+
   private:
     /// The Transport of the server, made with libtailscale (defined in tailnet_libtailscale.cpp)
     class LibtailscaleTransport;
@@ -102,7 +117,10 @@ class TailnetBackend : public Backend {
         std::vector<unsigned char> rx;
         size_t rx_have = 0;
         std::deque<std::vector<unsigned char>> tx;
-        size_t tx_offset = 0;
+        size_t tx_offset                            = 0;
+        /// When something was last received from the peer, and last written to it
+        std::chrono::steady_clock::time_point heard = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point told  = std::chrono::steady_clock::now();
     };
 
     /// @brief A frame that was received and not yet returned by read_next_request()
@@ -116,6 +134,7 @@ class TailnetBackend : public Backend {
     const unsigned int port;
     const std::string tailnet_hostname;
     const std::string advertisement_token;
+    const Liveness liveness;
 
     std::atomic_bool continue_execution{true};
     int listener = -1;
@@ -127,11 +146,17 @@ class TailnetBackend : public Backend {
     std::deque<ReadyFrame> ready;
     std::optional<ReadyFrame> pending_file;
 
+    /// Sends the heartbeats: the listening thread may be busy with a request for a while
+    std::thread heartbeat_thread;
+    std::condition_variable stopping;
+
+    void send_heartbeats();
     void send_frame(unsigned char type, const char *message, size_t message_len, const char *file,
                     size_t file_len, const std::string &target);
     Connection *find_peer(const std::string &peer);
     void add_connection(int fd, std::string dialed_host);
-    void remove_connection(Connection *connection);
+    /// @param reason Why, for the user: it is only shown for a peer that told its name
+    void remove_connection(Connection *connection, const std::string &reason);
     void wake();
     /// @return false if the connection must be removed
     bool read_from(Connection &connection);
@@ -156,10 +181,11 @@ class TailnetBackend : public Backend {
      * @param transport Source of the connections
      * @param tailnet_hostname Name of this server in the tailnet, which peers dial
      * @param port Port on which every server listens
+     * @param liveness When a silent peer is removed
      * @throws std::runtime_error If the listener cannot be created.
      */
     TailnetBackend(std::unique_ptr<Transport> transport, std::string tailnet_hostname,
-                   unsigned int port);
+                   unsigned int port, Liveness liveness);
 
   public:
     /**
