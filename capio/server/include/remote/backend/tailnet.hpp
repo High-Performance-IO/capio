@@ -74,6 +74,7 @@ class TailnetBackend : public Backend {
         virtual int accept(int listener) = 0;
 
         /// @param host Name of the peer in the tailnet
+        /// @param port Port that @p host listens on
         /// @return A connection to @p host on @p port, or -1
         virtual int dial(const std::string &host, unsigned int port) = 0;
 
