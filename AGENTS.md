@@ -88,6 +88,25 @@ when it writes or changes code. The file is a work in progress: it grows as more
   create it, and the test hangs until CI times out. A test of a missing file uses a path that the
   configuration of the tests excludes (`aNonExistingFile`), or one outside `CAPIO_DIR`.
 
+## Pull request descriptions
+
+- The title is one line with no final period. A change inside one component starts with it
+  (`posix: ...`, `server: ...`). The number is added when the pull request is merged.
+- The first line holds the issue links, `Closes #N. Part of #M.`, when there are any. Then comes a
+  paragraph on what changes and why. If the pull request continues another, it says so.
+- The text is prose: short, plain sentences that a maintainer reads in a minute. No tables, no
+  emoji, no list that repeats the diff. A rename is told in a sentence or a short list
+  (`capio_tid` is now `ThreadContext::currentTid`).
+- A small pull request is one paragraph. A larger one may have `##` headings that fit it (Problem,
+  Change, How it works, Measurements). There is no `Tests` section: the checks of the pull request
+  show what CI runs. The description says only what CI cannot show, such as a test that was run
+  locally because the change is significant.
+- It says whether the behaviour changes. If it does, it lists the differences.
+- A claim of speed has its measurement: the commit, the machine, the number of runs, and the median
+  with the range.
+- It says what is not done and left for a follow-up.
+- It is edited when the pull request changes, so it never describes an older version.
+
 ## Pull requests and commits
 
 - **Every pull request keeps this file up to date.** When a change makes something written here false
