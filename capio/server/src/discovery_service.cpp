@@ -10,7 +10,8 @@
 void DiscoveryService::make(const RuntimeConfiguration &configuration) {
     if (configuration.getDiscoveryType() == CAPIO_MCAST_PROTO_FLAG) {
         discovery_service = new DiscoveryService(std::make_unique<MulticastDiscoveryInterface>(
-            configuration.getMulticastDiscoveryAddress(), configuration.getMulticastDiscoveryPort()));
+            configuration.getMulticastDiscoveryAddress(),
+            configuration.getMulticastDiscoveryPort()));
     } else {
         discovery_service = new DiscoveryService(
             std::make_unique<FSDiscoveryInterface>(configuration.getFsDiscoveryTokenDirectory()));
