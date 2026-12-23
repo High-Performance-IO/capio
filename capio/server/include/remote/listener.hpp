@@ -93,26 +93,8 @@ inline void select_backend(int argc, char *argv[]) {
     if (backend_name == "tailnet") {
         LOG("backend selected: tailnet");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with tailnet backend");
-        if (configuration.getTailnetControlUrl().empty()) {
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
-                             "The tailnet backend needs capio.backend.config.tailnet.control_url");
-            exit(EXIT_FAILURE);
-        }
-        // Like the node name of the other backends, the name defaults to the host name
-        std::array<char, HOST_NAME_MAX + 1> host{};
-        gethostname(host.data(), HOST_NAME_MAX);
-        const std::string tailnet_hostname = configuration.getTailnetHostname().empty()
-                                                 ? tailnet_hostname_from(host.data())
-                                                 : configuration.getTailnetHostname();
-        try {
-            return new TailnetBackend(configuration.getTailnetControlUrl(),
-                                      configuration.getTailnetAuthKey(), tailnet_hostname,
-                                      configuration.getTailnetStateDir(),
-                                      configuration.getTailnetPort());
-        } catch (const std::exception &error) {
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Tailnet backend failed: %s", error.what());
-            exit(EXIT_FAILURE);
-        }
+        TailnetBackend::make(configuration);
+        return;
     }
 #endif
 
@@ -137,18 +119,21 @@ inline void select_backend(int argc, char *argv[]) {
     NoneBackend::make(argc, argv);
 }
 
-/// @brief Reads the requests of the other servers, and gives each one to its handler.
+/// @brief Receives the requests of the other servers, and calls the handler of each one.
 class RemoteListener {
-    /// @brief Set when the server stops
+    /// @brief Set by stop(), so that run() returns
     static inline std::atomic_bool _stopping{false};
-    /// @brief Held while run() runs, and for good once the server stops
+    /// @brief Locked for as long as run() is running. stop() locks it and never unlocks it.
     static inline std::timed_mutex _running;
-    /// @brief The thread in run(), 0 if none
+    /// @brief Id of the thread that is executing run(), or 0
     static inline std::atomic<pid_t> _thread{0};
 
   public:
-    /// @brief Handle the requests until stop(). It returns at once with the backend `none`, as no
-    /// other server can send anything.
+    /**
+     * @brief Handle requests until stop() is called.
+     *
+     * With the backend `none` it returns immediately, because there are no other servers.
+     */
     static void run() {
         static const std::array<CComsHandler_t, CAPIO_SERVER_NR_REQUEST> server_request_handlers =
             build_server_request_handlers_table();
@@ -184,10 +169,12 @@ class RemoteListener {
     }
 
     /**
-     * @brief End run(), before the backend and the managers that it uses are freed.
-     * @param timeout How long to wait for the request being handled
-     * @return Whether run() ended. It does not with a backend that cannot be interrupted (MPI), nor
-     * when it is the calling thread, after a fault in a handler: nothing is waited for then
+     * @brief Make run() return. The server calls this before it frees the backend and the managers
+     * that the handlers use.
+     * @param timeout Maximum time to wait for the request that is being handled
+     * @return true if run() has returned. false if the timeout expired, if the backend cannot be
+     * interrupted (MPI), or if the calling thread is the one executing run(), which happens when a
+     * handler crashes. In the last two cases it does not wait.
      */
     static bool stop(const std::chrono::milliseconds timeout) {
         _stopping = true;

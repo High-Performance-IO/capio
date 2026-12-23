@@ -553,12 +553,13 @@ TEST(TailnetBackendProtocolTest, aClientThatWaitsForAPeerThatLeavesGetsAnError) 
     hello(fd, "raw-peer");
     ASSERT_TRUE(wait_until([&] { return f.server.isConnected("raw-peer"); }));
 
-    ASSERT_TRUE(remote_replies->expect(client.tid, "raw-peer", RemoteReplies::Kind::VALUE));
+    ASSERT_TRUE(remote_replies->expect(client.tid, "raw-peer", RemoteReplies::ReplyFormat::NUMBER));
     EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
     close(fd);
     EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
 
-    EXPECT_FALSE(remote_replies->expect(client.tid, "raw-peer", RemoteReplies::Kind::VALUE));
+    EXPECT_FALSE(
+        remote_replies->expect(client.tid, "raw-peer", RemoteReplies::ReplyFormat::NUMBER));
     EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
 }
 

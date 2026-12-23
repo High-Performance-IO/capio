@@ -18,6 +18,7 @@
 
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
+#include "utils/runtime_configuration.hpp"
 
 /**
  * @brief CAPIO remote backend over a private virtual network (Headscale + userspace WireGuard).
@@ -249,6 +250,13 @@ class TailnetBackend : public Backend {
                    unsigned int port, Liveness liveness);
 
   public:
+    /**
+     * @brief Create the server backend from the server configuration. The server exits, after it
+     * says why, if the configuration has no control URL, or the node cannot join the tailnet.
+     * @param configuration Resolved server settings.
+     */
+    static void make(const RuntimeConfiguration &configuration);
+
     /**
      * @brief A backend over a node that joins a Headscale tailnet with libtailscale.
      * @param control_url URL of Headscale
