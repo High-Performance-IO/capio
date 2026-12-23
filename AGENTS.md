@@ -205,6 +205,10 @@ also differ.
   short connection, to open the tunnel (`TailnetBackend::must_knock`).
 - Each tailnet server keeps its identity in its own directory under `state_dir`, which may be on a file
   system that the servers share: two servers never use the same identity.
+- The control service (`capio/server/include/control/`) is off by default
+  (`capio.control.enabled`), and a server that does not enable it does no extra work for it. Its
+  requests stay in their own classes (`ControlService`, `ControlRequests`, `ControlRelay`), and are not
+  client requests.
 
 ## Comments
 

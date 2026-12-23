@@ -47,6 +47,16 @@ constexpr const int CAPIO_FS_PRODUCED_IF_NO_PRODUCER = 2; ///< writable, inherit
 constexpr const char CAPIO_VARIANT_MEMORY = 'M';
 constexpr const char CAPIO_VARIANT_FS     = 'F';
 
+/* WHAT A CLIENT IS, IN THE HANDSHAKE AFTER ITS VARIANT ("M:posix-memory"). A library that embeds
+ * the client (libcapio, PyCAPIO) defines CAPIO_CLIENT_KIND to its own name when it builds it; any
+ * name of letters, digits, '.', '_' and '-' is accepted, so that new clients need no new code. A
+ * client that sends none (one of an older release) is reported by its variant only. */
+constexpr char CAPIO_CLIENT_KIND_POSIX_MEMORY[] = "posix-memory"; ///< libcapio_posix.so
+constexpr char CAPIO_CLIENT_KIND_POSIX_FS[]     = "posix-fs";     ///< libcapio_posix_fs.so
+constexpr char CAPIO_CLIENT_KIND_LIBCAPIO[]     = "libcapio";     ///< the libcapio library
+constexpr char CAPIO_CLIENT_KIND_PYCAPIO[]      = "pycapio";      ///< PyCAPIO, over libcapio
+constexpr int CAPIO_CLIENT_KIND_MAX_LENGTH      = 63;             ///< the longest name of a kind
+
 /* REPLY TO A CLIENT OF ANOTHER VARIANT THAN ITS WORKFLOW'S */
 constexpr const long long CAPIO_REPLY_VARIANT_REFUSED = -0x7ff000000000CA10LL;
 /* REPLY TO AN FS CLIENT WHOSE CAPIO_DIR IS NOT THE DIRECTORY ITS SERVER STREAMS THROUGH */
@@ -83,6 +93,9 @@ constexpr const int CAPIO_SERVER_REQUEST_SETATTR                = 17;
 constexpr const int CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD    = 18;
 constexpr const int CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE = 19;
 
-constexpr const int CAPIO_SERVER_NR_REQUEST = 20;
+constexpr const int CAPIO_SERVER_REQUEST_CONTROL       = 20;
+constexpr const int CAPIO_SERVER_REQUEST_CONTROL_REPLY = 21;
+
+constexpr const int CAPIO_SERVER_NR_REQUEST = 22;
 
 #endif // CAPIO_COMMON_REQUESTS_HPP

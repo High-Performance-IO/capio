@@ -39,8 +39,11 @@ void reply_stat(int tid, const std::filesystem::path &path) {
         } else {
             LOG("File found but not ready yet. Starting a thread to wait for file %s",
                 path.c_str());
-            after_home_is_known("stat", path, tid, "its commit",
-                                [tid, path] { storage_manager->get(path).stat(tid); });
+            // Released, the stat answers that there is no such file, as for a producer
+            after_home_is_known(
+                "stat", path, tid, "its commit",
+                [tid, path] { storage_manager->get(path).stat(tid); },
+                [tid] { send_no_stat(tid, -1); });
         }
         return;
     }

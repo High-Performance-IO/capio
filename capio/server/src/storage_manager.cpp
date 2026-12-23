@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <dirent.h>
@@ -291,6 +292,47 @@ std::vector<std::filesystem::path> StorageManager::getPaths() const {
         paths.emplace_back(file_path);
     }
     return paths;
+}
+
+std::pair<std::vector<StorageManager::FileInfo>, bool>
+StorageManager::files(const std::string &prefix, const size_t limit) const {
+    START_LOG(gettid(), "call(prefix=%s, limit=%zu)", prefix.c_str(), limit);
+    const shared_lock_guard slg(_mutex_storage);
+    std::vector<std::string> paths;
+    for (const auto &[file_path, _] : _storage) {
+        if (file_path.compare(0, prefix.size(), prefix) == 0) {
+            paths.push_back(file_path);
+        }
+    }
+    std::sort(paths.begin(), paths.end());
+    const bool truncated = paths.size() > limit;
+    paths.resize(std::min(paths.size(), limit));
+
+    std::vector<FileInfo> files;
+    files.reserve(paths.size());
+    for (const auto &file_path : paths) {
+        const CapioFile &c_file = _storage.at(file_path);
+        files.push_back({file_path, c_file.isDirectory(), c_file.isCommitted(),
+                         c_file.getRealFileSize(), c_file.getStoredSize(), c_file.getFds(),
+                         c_file.remoteHome()});
+    }
+    return {std::move(files), truncated};
+}
+
+std::optional<StorageManager::FileBytes>
+StorageManager::peek(const std::string &path, const off64_t offset, const off64_t count) const {
+    START_LOG(gettid(), "call(path=%s, offset=%ld, count=%ld)", path.c_str(), offset, count);
+    const shared_lock_guard slg(_mutex_storage);
+    const auto it = _storage.find(path);
+    if (it == _storage.end()) {
+        return {};
+    }
+    const CapioFile &c_file = it->second;
+    if (c_file.isDirectory()) {
+        throw std::runtime_error(path + " is a directory");
+    }
+    return FileBytes{std::max(c_file.getRealFileSize(), c_file.getFileSize()),
+                     c_file.peekData(offset, count)};
 }
 
 void StorageManager::remove(const std::filesystem::path &name) {

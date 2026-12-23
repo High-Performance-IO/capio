@@ -49,11 +49,12 @@ constexpr long CAPIO_LOCATION_REQUERY_INTERVAL_DEFAULT_MS = 500;
 constexpr long CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS         = 100;
 
 // CAPIO available discovery service
-constexpr char CAPIO_MCAST_PROTO_FLAG[]           = "mcast";
-constexpr char CAPIO_FS_PROTO_FLAG[]              = "fs";
-constexpr char CAPIO_HEADSCALE_PROTO_FLAG[]       = "headscale";
-constexpr int CAPIO_TAILNET_DEFAULT_PORT          = 7601;
-constexpr char CAPIO_FS_DEFAULT_TOKEN_DIRECTORY[] = ".capio_tokens/";
+constexpr char CAPIO_MCAST_PROTO_FLAG[]              = "mcast";
+constexpr char CAPIO_FS_PROTO_FLAG[]                 = "fs";
+constexpr char CAPIO_HEADSCALE_PROTO_FLAG[]          = "headscale";
+constexpr int CAPIO_TAILNET_DEFAULT_PORT             = 7601;
+constexpr int CAPIO_CONTROL_RELAY_TIMEOUT_DEFAULT_MS = 5000;
+constexpr char CAPIO_FS_DEFAULT_TOKEN_DIRECTORY[]    = ".capio_tokens/";
 
 /// @brief FS variant: the record that the server sends in place of the entries of a directory, to
 /// let the kernel list it. Every byte is 0xFF, which no entry is.
@@ -176,6 +177,26 @@ constexpr char CAPIO_SERVER_CONFIG_ROOT_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_METADATA_DIR_HELP[] =
     "Directory where CAPIO-CL keeps the counters of the on_close:N commit rules. Every server "
     "of a workflow must see the same directory. Leave empty to use capio.root.";
+constexpr char CAPIO_SERVER_CONFIG_CONTROL_ENABLED_HELP[] =
+    "Start the control service, which a monitor (capio-tools) connects to, to see the clients, "
+    "files, waiting threads and peers of the server, and to commit files or release waiting "
+    "clients. Off: the server opens no socket and starts no thread for it.";
+constexpr char CAPIO_SERVER_CONFIG_CONTROL_SOCKET_HELP[] =
+    "Unix socket of the control service. Empty: /tmp/capio_control_<workflow name>.sock.";
+constexpr char CAPIO_SERVER_CONFIG_CONTROL_ADDRESS_HELP[] =
+    "Address (host:port) on which the control service also listens over TCP. Empty: only the "
+    "Unix socket. Needs capio.control.token.";
+constexpr char CAPIO_SERVER_CONFIG_CONTROL_TAILNET_PORT_HELP[] =
+    "Port on which the control service also listens inside the tailnet ('tailnet' backend), so "
+    "that only the nodes of the tailnet reach it. 0: not on the tailnet. Needs "
+    "capio.control.token.";
+constexpr char CAPIO_SERVER_CONFIG_CONTROL_TOKEN_HELP[] =
+    "Token that a monitor sends first. It is a secret: --print-config shows it. Needed with "
+    "capio.control.address or capio.control.tailnet_port; with it the Unix socket asks for it "
+    "too.";
+constexpr char CAPIO_SERVER_CONFIG_CONTROL_RELAY_TIMEOUT_HELP[] =
+    "Milliseconds that the control service waits for another server to answer a request relayed "
+    "to it.";
 constexpr char CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP[] =
     "For debugging only: keep running after a fatal error instead of stopping. Needs a build "
     "with -DCAPIO_LOG=TRUE. What happens after a fatal error is undefined.";

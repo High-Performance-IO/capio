@@ -27,23 +27,42 @@ void ClientManager::make() { client_manager = new ClientManager(); }
 
 ClientManager::ClientManager()
     : requests{SHM_COMM_CHAN_NAME, CAPIO_REQ_BUFF_CNT, CAPIO_REQ_MAX_SIZE,
-               CapioCLEngine::get().getWorkflowName()} {
+               CapioCLEngine::get().getWorkflowName()},
+      _keep_history(RuntimeConfiguration::get().getControlEnabled()) {
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_STATUS, "initialization completed.");
 }
 
 ClientManager::~ClientManager() { CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "teardown completed."); }
 
 void ClientManager::registerClient(pid_t tid, const std::string &app_name, const bool wait,
-                                   const pid_t pid) {
+                                   const pid_t pid, const char variant, const std::string &kind) {
     START_LOG(gettid(), "call(tid=%ld, app_name=%s, pid=%ld)", tid, app_name.c_str(), pid);
-    pids.insert_or_assign(tid, pid < 0 ? tid : pid); // an exec registers the thread again
+    {
+        const std::unique_lock registry(_registry_mutex);
+        pids.insert_or_assign(tid, pid < 0 ? tid : pid); // an exec registers the thread again
 
-    data_buffers.try_emplace(tid, SHM_SPSC_PREFIX_WRITE + std::to_string(tid),
-                             SHM_SPSC_PREFIX_READ + std::to_string(tid),
-                             CapioCLEngine::get().getWorkflowName());
-    app_names.emplace(tid, app_name);
-    files_created_by_producer.emplace(tid, std::initializer_list<std::string>{});
-    files_created_by_app_name.emplace(app_name, std::initializer_list<std::string>{});
+        data_buffers.try_emplace(tid, SHM_SPSC_PREFIX_WRITE + std::to_string(tid),
+                                 SHM_SPSC_PREFIX_READ + std::to_string(tid),
+                                 CapioCLEngine::get().getWorkflowName());
+        app_names.emplace(tid, app_name);
+        kinds.insert_or_assign(tid, ClientKind{variant, kind});
+        if (_keep_history) {
+            const auto now = std::chrono::system_clock::now();
+            // an exec registers the thread again: the program before it left
+            for (auto entry = _history.rbegin(); entry != _history.rend(); ++entry) {
+                if (entry->tid == tid && !entry->disconnected) {
+                    entry->disconnected = now;
+                    break;
+                }
+            }
+            _history.push_back({tid, pid < 0 ? tid : pid, app_name, variant, kind, now, {}});
+            if (_history.size() > _HISTORY_SIZE) {
+                _history.pop_front();
+            }
+        }
+        files_created_by_producer.emplace(tid, std::initializer_list<std::string>{});
+        files_created_by_app_name.emplace(app_name, std::initializer_list<std::string>{});
+    }
 
     {
         const std::unique_lock lock(responses_mutex);
@@ -58,8 +77,10 @@ void ClientManager::registerClient(pid_t tid, const std::string &app_name, const
     }(tid, app_name));
 
     if (wait) {
+        // Released, the child continues as if its parent had let it
         thread_manager().startWaiter(
-            "clone of " + std::to_string(tid) + ": its parent lets it continue",
+            ThreadLabel("clone of " + std::to_string(tid) + ": its parent lets it continue")
+                .releasedBy(tid, [this, tid] { this->replyToClient(tid, 1); }),
             [&, target_tid = tid]() {
                 std::unique_lock<std::mutex> lock(mutex_thread_allowed_to_continue);
                 cv_thread_allowed_to_continue.wait(lock, [&, target_tid]() {
@@ -85,6 +106,7 @@ void ClientManager::unlockClonedChild(const pid_t tid) {
 
 void ClientManager::removeClient(const pid_t tid) {
     START_LOG(gettid(), "call(tid=%ld)", tid);
+    const std::unique_lock registry(_registry_mutex);
     if (const auto it_resp = data_buffers.find(tid); it_resp != data_buffers.end()) {
         data_buffers.erase(it_resp);
     }
@@ -96,8 +118,17 @@ void ClientManager::removeClient(const pid_t tid) {
             std::remove(thread_allowed_to_continue.begin(), thread_allowed_to_continue.end(), tid),
             thread_allowed_to_continue.end());
     }
-    const std::string &app_name = this->getAppName(tid);
+    const std::string app_name = this->getAppName(tid);
     pids.erase(tid);
+    kinds.erase(tid);
+    if (_keep_history) {
+        for (auto entry = _history.rbegin(); entry != _history.rend(); ++entry) {
+            if (entry->tid == tid && !entry->disconnected) {
+                entry->disconnected = std::chrono::system_clock::now();
+                break;
+            }
+        }
+    }
     remote_replies->forgetClient(tid);
     files_created_by_producer.erase(tid);
     // The app keeps producing while one of its clients is alive
@@ -120,6 +151,10 @@ void ClientManager::removeClient(const pid_t tid) {
 
 bool ClientManager::_reply(const pid_t tid, const void *reply, const size_t size) {
     START_LOG(gettid(), "call(tid=%d, size=%zu)", tid, size);
+    if (!thread_manager().claimReply()) {
+        LOG("The waiter of client %d was released: reply dropped", tid);
+        return false;
+    }
     const std::shared_lock lock(responses_mutex);
     const auto response = responses.find(tid);
     if (response == responses.end()) {
@@ -147,6 +182,7 @@ void ClientManager::replyToClientWithData(const pid_t tid, const off64_t end_off
 // invalid state
 void ClientManager::registerProducedFile(const pid_t tid, std::string path) {
     START_LOG(gettid(), "call(tid=%ld, path=%s)", tid, path.c_str());
+    const std::unique_lock registry(_registry_mutex);
     if (const auto itm = files_created_by_producer.find(tid);
         itm != files_created_by_producer.end()) {
         itm->second.insert(path);
@@ -165,6 +201,7 @@ void ClientManager::registerProducedFile(const pid_t tid, std::string path) {
 }
 
 void ClientManager::removeProducedFile(const pid_t tid, const std::filesystem::path &path) {
+    const std::unique_lock registry(_registry_mutex);
     if (const auto itm = files_created_by_producer.find(tid);
         itm != files_created_by_producer.end()) {
         itm->second.erase(path.c_str());
@@ -212,6 +249,7 @@ void ClientManager::renameProducedFiles(const std::string &from, const std::stri
         }
         files.insert(moved.begin(), moved.end());
     };
+    const std::unique_lock registry(_registry_mutex);
     for (auto &[tid, files] : files_created_by_producer) {
         rename_in(files);
     }
@@ -226,6 +264,7 @@ void ClientManager::forgetProducedFiles(const std::string &path) {
             file = is_at_or_below(*file, path) ? files.erase(file) : std::next(file);
         }
     };
+    const std::unique_lock registry(_registry_mutex);
     for (auto &[tid, files] : files_created_by_producer) {
         forget_in(files);
     }
@@ -255,6 +294,36 @@ pid_t ClientManager::getPid(const pid_t tid) const {
 
 SPSCQueue &ClientManager::getClientToServerDataBuffers(const pid_t tid) {
     return data_buffers.at(tid).ClientToServer;
+}
+
+std::vector<ClientHistoryEntry> ClientManager::history() const {
+    const std::shared_lock registry(_registry_mutex);
+    return {_history.begin(), _history.end()};
+}
+
+std::vector<ClientInfo> ClientManager::clients() const {
+    START_LOG(gettid(), "call()");
+    const std::shared_lock registry(_registry_mutex);
+    std::vector<ClientInfo> clients;
+    clients.reserve(pids.size());
+    for (const auto &[tid, pid] : pids) {
+        const auto kind = kinds.find(tid);
+        ClientInfo client{tid,
+                          pid,
+                          getAppName(tid),
+                          kind == kinds.end() ? '\0' : kind->second.variant,
+                          kind == kinds.end() ? std::string{} : kind->second.kind,
+                          {}};
+        if (const auto files = files_created_by_producer.find(tid);
+            files != files_created_by_producer.end()) {
+            client.produced.assign(files->second.begin(), files->second.end());
+            std::sort(client.produced.begin(), client.produced.end());
+        }
+        clients.push_back(std::move(client));
+    }
+    std::sort(clients.begin(), clients.end(),
+              [](const ClientInfo &a, const ClientInfo &b) { return a.tid < b.tid; });
+    return clients;
 }
 
 size_t ClientManager::getConnectedPosixClients() const { return data_buffers.size(); }

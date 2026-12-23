@@ -1,8 +1,12 @@
 #ifndef CLIENT_MANAGER_HPP
 #define CLIENT_MANAGER_HPP
 
+#include <chrono>
 #include <condition_variable>
+#include <deque>
+#include <optional>
 #include <shared_mutex>
+#include <string>
 #include <sys/stat.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -11,6 +15,27 @@
 #include "calf/StlLogger.h"
 
 #include "common/queue.hpp"
+
+/// @brief A client, as clients() describes it
+struct ClientInfo {
+    pid_t tid;                         ///< the thread
+    pid_t pid;                         ///< its process
+    std::string app_name;              ///< the name of its app
+    char variant;                      ///< CAPIO_VARIANT_MEMORY or CAPIO_VARIANT_FS, 0 if not known
+    std::string kind;                  ///< what it is (CAPIO_CLIENT_KIND_*), empty if not sent
+    std::vector<std::string> produced; ///< the files it produces
+};
+
+/// @brief A client that connected, as history() describes it
+struct ClientHistoryEntry {
+    pid_t tid;                                       ///< the thread
+    pid_t pid;                                       ///< its process
+    std::string app_name;                            ///< the name of its app
+    char variant;                                    ///< its variant, 0 if not known
+    std::string kind;                                ///< what it is, empty if not sent
+    std::chrono::system_clock::time_point connected; ///< when it made its handshake
+    std::optional<std::chrono::system_clock::time_point> disconnected; ///< when it left
+};
 
 /**
  * @brief Class to handle libcapio_posix clients applications
@@ -46,6 +71,26 @@ class ClientManager {
     std::unordered_map<int, const std::string> app_names;
 
     std::unordered_map<pid_t, pid_t> pids; ///< tid -> the process of the thread
+
+    /// @brief What a client is, as its handshake says
+    struct ClientKind {
+        char variant = 0; ///< CAPIO_VARIANT_MEMORY or CAPIO_VARIANT_FS, 0 if not known
+        std::string kind; ///< CAPIO_CLIENT_KIND_* or another name, empty if not sent
+    };
+    std::unordered_map<pid_t, ClientKind> kinds; ///< tid -> what the client is
+
+    /// @brief Whether the history of the clients is kept: only for the control service, so that a
+    /// server without it keeps nothing
+    const bool _keep_history;
+    /// @brief The most clients the history remembers: the oldest are forgotten first
+    static constexpr size_t _HISTORY_SIZE = 4096;
+    /// @brief The clients that connected, oldest first, under _registry_mutex
+    std::deque<ClientHistoryEntry> _history;
+
+    /// @brief Held to change the clients and the files they produce (unique), and by clients()
+    /// (shared), which the control service calls from its own thread. The getters of the request
+    /// thread, which is the one that changes them, do not take it.
+    mutable std::shared_mutex _registry_mutex;
 
     /**
      * Variables to handle the init process after a SYS_clone occurs
@@ -87,9 +132,13 @@ class ClientManager {
      * if wait == true, then the server will spawn a thread waiting for the child tid to have its
      * data structures initialized
      * @param pid the process of @p tid, -1 if not known: @p tid itself
+     * @param variant the variant of the client (CAPIO_VARIANT_MEMORY or CAPIO_VARIANT_FS), 0 if
+     * not known
+     * @param kind what the client is (CAPIO_CLIENT_KIND_*), empty if it did not say
      */
     void registerClient(pid_t tid, const std::string &app_name = CAPIO_DEFAULT_APP_NAME,
-                        bool wait = false, pid_t pid = -1);
+                        bool wait = false, pid_t pid = -1, char variant = 0,
+                        const std::string &kind = {});
 
     /**
      * Unlok a child tid after the data structures have been allocated
@@ -176,6 +225,15 @@ class ClientManager {
      * @return
      */
     [[nodiscard]] SPSCQueue &getClientToServerDataBuffers(pid_t tid);
+
+    /// @brief A copy of the history of the clients, oldest first: empty unless the control
+    /// service is on (capio.control.enabled)
+    /// @return the clients that connected, and when they left
+    [[nodiscard]] std::vector<ClientHistoryEntry> history() const;
+
+    /// @brief A copy of the clients and the files they produce, for the control service
+    /// @return the clients, by thread
+    [[nodiscard]] std::vector<ClientInfo> clients() const;
 
     /**
      * Get the number of connected posix clients

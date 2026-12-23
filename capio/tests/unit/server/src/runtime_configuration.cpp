@@ -284,6 +284,37 @@ TEST_F(RuntimeConfigurationTest, TheResolvedConfigurationIsAValidConfiguration) 
     EXPECT_EQ(engine->getWorkflowName(), "wf");
 }
 
+TEST_F(RuntimeConfigurationTest, AComposedFileHasTheGivenSettingsAndNoOther) {
+    const auto file = RuntimeConfiguration::compose(
+        {"capiocl.config_path=a \"b\".yaml", "capio.backend.config.mtcl.port=7000",
+         "capio.backend.selected=mtcl", "capio.root=/not/on/this/machine",
+         "capio.control.enabled=true"});
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("capio_composed_" + std::to_string(getpid()) + ".yaml");
+    std::ofstream(path) << file;
+    EXPECT_EQ(RuntimeConfiguration::settingsJson(path),
+              R"({"capio.backend.config.mtcl.port":7000,"capio.backend.selected":"mtcl",)"
+              R"("capio.control.enabled":true,"capio.root":"/not/on/this/machine",)"
+              R"("capiocl.config_path":"a \"b\".yaml"})");
+    std::filesystem::remove(path);
+
+    EXPECT_EQ(RuntimeConfiguration::compose({}), "");
+    EXPECT_NE(RuntimeConfiguration::compose({"capiocl.new_key=1"}).find("new_key: \"1\""),
+              std::string::npos);
+    EXPECT_THROW(RuntimeConfiguration::compose({"capio.cache.lines=0"}), std::runtime_error);
+    EXPECT_THROW(RuntimeConfiguration::compose({"capio.unknown=1"}), std::runtime_error);
+    EXPECT_THROW(RuntimeConfiguration::settingsJson("/not/a/file"), std::runtime_error);
+}
+
+TEST_F(RuntimeConfigurationTest, TheOptionsAreListedWithTheirLimits) {
+    const auto options = RuntimeConfiguration::optionsJson();
+    EXPECT_NE(options.find(R"("choices":["mcast","fs","headscale"])"), std::string::npos);
+    EXPECT_NE(options.find(R"("min":1,"max":65535)"), std::string::npos);
+    EXPECT_NE(options.find(R"("env":"CAPIO_TAILNET_AUTHKEY","secret":true)"), std::string::npos);
+    EXPECT_NE(options.find(R"("key":"capiocl.workflow_name")"), std::string::npos);
+    EXPECT_NE(options.find(R"("chosen_by_server":true)"), std::string::npos);
+}
+
 TEST_F(RuntimeConfigurationTest, NamesInTheConfigurationAreVirtual) {
     char dir[] = "/tmp/capio_relative_XXXXXX";
     ASSERT_NE(mkdtemp(dir), nullptr);

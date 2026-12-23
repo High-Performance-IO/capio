@@ -360,6 +360,16 @@ class CapioFile {
     void copyData(off64_t offset, char *dest, off64_t count) const;
 
     /**
+     * @brief Copy the bytes that are here among [@p offset, @p offset + @p count), without waiting
+     * for the others, nor for a thread that is receiving data of the file.
+     * @param offset Start of the range.
+     * @param count Number of bytes.
+     * @return The pieces of the range that are in a sector, each with its offset, in order.
+     */
+    [[nodiscard]] std::vector<std::pair<off64_t, std::string>> peekData(off64_t offset,
+                                                                        off64_t count) const;
+
+    /**
      * @brief Use a range of the buffer without copying it, e.g. to send it. The buffer is not
      * reallocated meanwhile, and the other operations on the file go on.
      * @param offset Start of the range.

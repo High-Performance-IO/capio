@@ -26,6 +26,7 @@
 #include "client-manager/client_manager.hpp"
 #include "client-manager/request_manager.hpp"
 #include "common/requests.hpp"
+#include "control/control_service.hpp"
 #include "remote/backend.hpp"
 #include "remote/discovery.hpp"
 #include "storage/capio_file.hpp"
@@ -34,6 +35,7 @@
 #include "utils/types.hpp"
 
 ClientManager *client_manager;
+ControlService *control_service = nullptr;
 StorageManager *storage_manager;
 FsStorageManager *fs_storage_manager;
 Backend *backend;
@@ -61,12 +63,13 @@ const capiocl::engine::Engine &CapioCLEngine::get() { return *capio_cl_engine; }
 
 int main(int argc, char **argv) {
 
-    // --genconf and --print-config write a configuration file to the standard output
+    // --genconf and --print-config(-json) write a configuration to the standard output
     bool prints_only_text = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view argument = argv[i];
         prints_only_text |= argument == "--genconf" || argument == "--print-config" ||
-                            argument == "-h" || argument == "--help";
+                            argument == "--print-config-json" || argument == "-h" ||
+                            argument == "--help";
     }
     if (!prints_only_text) {
         for (const auto line : CAPIO_LOG_SERVER_BANNER) {
@@ -109,6 +112,17 @@ int main(int argc, char **argv) {
         // "/" is the CAPIO_DIR of the clients: an empty directory, local to every server. It
         // exists before the first request, of a client or of another server.
         storage_manager->createDirectory(getpid(), "/");
+
+        // Optional: when it is off, nothing of it is made
+        if (RuntimeConfiguration::get().getControlEnabled()) {
+            ControlService::make();
+            try {
+                control_service->start();
+            } catch (const std::exception &error) {
+                CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Control service failed: %s", error.what());
+                exit(EXIT_FAILURE);
+            }
+        }
 
         // The handshake is over: the other servers can be listened to
         requests_thread = std::thread(ClientRequestManager::start);

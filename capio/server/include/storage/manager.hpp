@@ -303,6 +303,43 @@ class StorageManager {
      */
     std::vector<std::filesystem::path> getPaths() const;
 
+    /// @brief A file, as files() describes it to the control service
+    struct FileInfo {
+        std::string path;                       ///< its path in CAPIO_DIR
+        bool directory;                         ///< whether it is a directory
+        bool committed;                         ///< whether it is committed
+        off64_t size;                           ///< its logical size
+        off64_t stored;                         ///< the bytes of it on this server
+        std::vector<std::pair<int, int>> open;  ///< the (tid, fd) that have it open
+        std::optional<std::string> remote_home; ///< the server that holds it, if not this one
+    };
+
+    /**
+     * @brief Describe the files held, under the lock of the storage, so that none is removed while
+     * it is described. For the control service.
+     * @param prefix only the files whose path starts with it
+     * @param limit the most files described
+     * @return the files, sorted by path, and whether there were more than @p limit
+     */
+    std::pair<std::vector<FileInfo>, bool> files(const std::string &prefix, size_t limit) const;
+
+    /// @brief Some bytes of a file, as peek() returns them to the control service
+    struct FileBytes {
+        off64_t size;                                        ///< the logical size of the file
+        std::vector<std::pair<off64_t, std::string>> pieces; ///< the bytes held, by offset
+    };
+
+    /**
+     * @brief Copy the bytes of a file that are here, under the lock of the storage, so that the
+     * file is not removed meanwhile. It never waits for data. For the control service.
+     * @param path the path of the file
+     * @param offset the first byte
+     * @param count the number of bytes
+     * @return the bytes, or nothing if this server does not hold the file
+     * @throws std::runtime_error If @p path is a directory.
+     */
+    std::optional<FileBytes> peek(const std::string &path, off64_t offset, off64_t count) const;
+
     /**
      * @brief Removes a file from the storage map.
      *

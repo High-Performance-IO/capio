@@ -71,11 +71,16 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
     if (!(file_complete || CapioCLEngine::get().isFirable(path))) {
         // wait for file to be completed and then do what is done inside handle pending read
         LOG("Data is not available yet. Starting async thread to wait for file availability");
-        thread_manager().startWaiter(thread_name("read", path, tid, "its commit"),
-                                     [&c_file, tid, fd, count, process_offset] {
-                                         c_file.waitForCommit();
-                                         handle_pending_read(tid, fd, process_offset, count);
-                                     });
+        // Released, the read ends at the offset of the client: it reads nothing, as at the end
+        thread_manager().startWaiter(
+            thread_name("read", path, tid, "its commit")
+                .releasedBy(
+                    tid,
+                    [tid, process_offset] { client_manager->replyToClient(tid, process_offset); }),
+            [&c_file, tid, fd, count, process_offset] {
+                c_file.waitForCommit();
+                handle_pending_read(tid, fd, process_offset, count);
+            });
         return;
     }
 
@@ -99,11 +104,15 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
             "it to client",
             sector_not_found ? "no sector holds data at this offset yet"
                              : "the read goes beyond the end of the available sector");
-        thread_manager().startWaiter(thread_name("read", path, tid, "its data"),
-                                     [&c_file, tid, fd, count, process_offset] {
-                                         c_file.waitForData(process_offset + count);
-                                         handle_pending_read(tid, fd, process_offset, count);
-                                     });
+        thread_manager().startWaiter(
+            thread_name("read", path, tid, "its data")
+                .releasedBy(
+                    tid,
+                    [tid, process_offset] { client_manager->replyToClient(tid, process_offset); }),
+            [&c_file, tid, fd, count, process_offset] {
+                c_file.waitForData(process_offset + count);
+                handle_pending_read(tid, fd, process_offset, count);
+            });
         return;
     }
 

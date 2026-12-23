@@ -144,8 +144,9 @@ TEST(ThreadManagerTest, ATaskThatStopsTheManagerDoesNotWaitForItself) {
 TEST(ThreadManagerTest, TheServerHasOne) { EXPECT_EQ(&thread_manager(), &thread_manager()); }
 
 TEST(ThreadManagerTest, AWaiterIsNamedAfterItsRequest) {
-    EXPECT_EQ(thread_name("open", "/a/b", 1234, "its creation"),
+    EXPECT_EQ(thread_name("open", "/a/b", 1234, "its creation").name,
               "open of /a/b by 1234: its creation");
+    EXPECT_EQ(thread_name("open", "/a/b", 1234, "its creation").client, 1234);
     EXPECT_EQ(thread_name("read", "/a/b", std::string("node1"), "its data"),
               "read of /a/b for node1: its data");
 }
@@ -158,4 +159,61 @@ TEST(PollBackoffTest, ThePauseDoublesUpToTheMaximum) {
         EXPECT_EQ(backoff.delay(), std::chrono::milliseconds(expected));
         backoff.wait();
     }
+}
+
+TEST(ThreadManagerTest, AWaiterKnowsItsClientAndIfItCanBeReleased) {
+    ThreadManager manager;
+    std::promise<void> end;
+    const auto ready = end.get_future().share();
+    ASSERT_TRUE(manager.startWaiter("plain", [ready] { ready.wait(); }));
+    ASSERT_TRUE(manager.startWaiter(ThreadLabel("releasable").releasedBy(42, [] {}),
+                                    [ready] { ready.wait(); }));
+    const auto running = manager.running();
+    ASSERT_EQ(running.size(), 2);
+    EXPECT_EQ(running[0].client, -1);
+    EXPECT_FALSE(running[0].releasable);
+    EXPECT_EQ(running[1].client, 42);
+    EXPECT_TRUE(running[1].releasable);
+    EXPECT_NE(running[0].id, running[1].id);
+    EXPECT_EQ(manager.release(running[0].id), ThreadManager::Release::NOT_RELEASABLE);
+    EXPECT_EQ(manager.release(999999), ThreadManager::Release::NOT_FOUND);
+    end.set_value();
+    EXPECT_TRUE(ends(manager));
+}
+
+TEST(ThreadManagerTest, AReleasedWaiterAnswersOnceAndItsLateReplyIsDropped) {
+    ThreadManager manager;
+    std::promise<void> wake;
+    std::promise<bool> late_reply;
+    int answers = 0;
+    ASSERT_TRUE(manager.startWaiter(ThreadLabel("waits").releasedBy(7, [&answers] { ++answers; }),
+                                    [&manager, &late_reply, woken = wake.get_future().share()] {
+                                        woken.wait();
+                                        late_reply.set_value(manager.claimReply());
+                                    }));
+    const auto id = manager.running().front().id;
+    EXPECT_TRUE(manager.claimReply()); // a thread the manager did not start always replies
+    EXPECT_EQ(manager.release(id), ThreadManager::Release::RELEASED);
+    EXPECT_EQ(answers, 1);
+    EXPECT_TRUE(manager.running().front().released);
+    EXPECT_EQ(manager.release(id), ThreadManager::Release::NOT_RELEASABLE); // once only
+    wake.set_value();
+    EXPECT_FALSE(late_reply.get_future().get());
+    EXPECT_TRUE(ends(manager));
+}
+
+TEST(ThreadManagerTest, AWaiterThatAnsweredCannotBeReleased) {
+    ThreadManager manager;
+    std::promise<void> answered, end;
+    ASSERT_TRUE(manager.startWaiter(ThreadLabel("answers").releasedBy(7, [] {}),
+                                    [&manager, &answered, done = end.get_future().share()] {
+                                        EXPECT_TRUE(manager.claimReply());
+                                        answered.set_value();
+                                        done.wait();
+                                    }));
+    answered.get_future().wait();
+    EXPECT_EQ(manager.release(manager.running().front().id),
+              ThreadManager::Release::ALREADY_ANSWERED);
+    end.set_value();
+    EXPECT_TRUE(ends(manager));
 }

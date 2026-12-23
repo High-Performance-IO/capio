@@ -16,6 +16,7 @@ capiocl::engine::Engine *capio_cl_engine = nullptr;
 StorageManager *storage_manager          = nullptr;
 FsStorageManager *fs_storage_manager     = nullptr;
 ClientManager *client_manager            = nullptr;
+ControlService *control_service          = nullptr;
 Backend *backend                         = nullptr;
 DiscoveryService *discovery_service      = nullptr;
 HomeNodeService *home_node_service       = nullptr;

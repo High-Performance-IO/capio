@@ -410,6 +410,23 @@ void CapioFile::copyData(const off64_t offset, char *dest, const off64_t count) 
     }
 }
 
+std::vector<std::pair<off64_t, std::string>> CapioFile::peekData(const off64_t offset,
+                                                                 const off64_t count) const {
+    START_LOG(gettid(), "call(offset=%ld, count=%ld)", offset, count);
+    // Not _mutex: _store() holds it while it receives data. The bytes of a sector are written
+    // before the sector is recorded, and the buffer does not move under _mutex_buffer
+    const std::shared_lock buffer_lock(_mutex_buffer);
+    std::vector<std::pair<off64_t, std::string>> pieces;
+    for (const auto &[sector_start, sector_end] : getSectors()) {
+        const off64_t start = std::max(offset, sector_start);
+        const off64_t end   = std::min({offset + count, sector_end, getBufSize()});
+        if (start < end) {
+            pieces.emplace_back(start, std::string(_data() + start, end - start));
+        }
+    }
+    return pieces;
+}
+
 void CapioFile::useData(const off64_t offset, const off64_t count,
                         const std::function<void(char *data)> &use) const {
     const std::shared_lock buffer_lock(_mutex_buffer);

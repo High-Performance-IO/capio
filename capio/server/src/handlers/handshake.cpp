@@ -76,12 +76,22 @@ void handshake_named_handler(const char *const str) {
         5) {
         return;
     }
+    // "<variant>:<kind>": what the client is. A client of an older release sends a space instead
+    char kind[CAPIO_CLIENT_KIND_MAX_LENGTH + 1] = "";
+    if (str[consumed] == ':') {
+        int kind_length = 0;
+        if (sscanf(str + consumed + 1, "%63[A-Za-z0-9._-]%n", kind, &kind_length) == 1) {
+            consumed += 1 + kind_length;
+        } else {
+            consumed += 1;
+        }
+    }
     const std::filesystem::path capio_dir = request_text(tid, str, consumed);
     const bool wrong_variant              = refuses_variant(pid, app_name, variant);
     const bool wrong_root =
         !wrong_variant && variant == CAPIO_VARIANT_FS && refuses_root(pid, app_name, capio_dir);
     const bool refused = wrong_variant || wrong_root;
-    client_manager->registerClient(tid, app_name, wait != 0 && !refused, pid);
+    client_manager->registerClient(tid, app_name, wait != 0 && !refused, pid, variant, kind);
     if (wrong_variant) {
         client_manager->replyToClient(tid, CAPIO_REPLY_VARIANT_REFUSED);
     } else if (wrong_root) {

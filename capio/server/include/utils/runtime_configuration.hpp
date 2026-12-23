@@ -89,6 +89,57 @@ class RuntimeConfiguration final {
     /// @brief The longest pause between two checks of a server that waits for a file
     [[nodiscard]] std::chrono::milliseconds getMaxPollInterval() const;
 
+    /// @brief Whether the control service starts (capio.control.enabled)
+    [[nodiscard]] bool getControlEnabled() const;
+    /// @brief The Unix socket of the control service, empty for the default of the workflow
+    [[nodiscard]] const std::string &getControlSocket() const;
+    /// @brief The host:port of the TCP listener of the control service, empty if none
+    [[nodiscard]] const std::string &getControlAddress() const;
+    /// @brief The port of the control service in the tailnet, 0 if none
+    [[nodiscard]] unsigned int getControlTailnetPort() const;
+    /// @brief The token that a monitor sends first, empty if none
+    [[nodiscard]] const std::string &getControlToken() const;
+    /// @brief How long the control service waits for a request relayed to another server
+    [[nodiscard]] std::chrono::milliseconds getControlRelayTimeout() const;
+
+    /**
+     * @brief The resolved configuration as one JSON object, by key: what --print-config-json
+     * prints, and CONFIG of the control service answers
+     * @param hide_secrets whether the secrets (keys, tokens) are replaced by "<hidden>"
+     * @return the JSON
+     */
+    [[nodiscard]] std::string json(bool hide_secrets) const;
+
+    // For an editor of configurations, such as the one of capio-tools, which compiles this class
+
+    /**
+     * @brief Every option, as a JSON array of objects: `key`, `group`, `help`, `default`,
+     * `choices`, `secret`, `chosen_by_server` (the server chooses its value if it is not set) and,
+     * when there is one, `min`, `max` and `env`
+     * @return the JSON
+     */
+    static std::string optionsJson();
+
+    /**
+     * @brief The settings that a file has, and only those, as one JSON object by key
+     * @param file the YAML configuration file
+     * @return the JSON
+     * @throws std::runtime_error on a file, a key or a value that is not valid
+     */
+    static std::string settingsJson(const std::filesystem::path &file);
+
+    /**
+     * @brief Write a configuration file with some settings, which are checked. What depends on the
+     * machine of the server, such as whether capio.root exists, is not.
+     * @param settings `key=value` strings
+     * @return the file, as YAML
+     * @throws std::runtime_error on a key or a value that is not valid
+     */
+    static std::string compose(const std::vector<std::string> &settings);
+
+    /// @brief Whether the option @p key is a secret @param key the key @return whether it is
+    [[nodiscard]] static bool isSecret(const std::string &key);
+
     /// @brief Whether there are CAPIO-CL rules: a config file, or the dynamic API
     [[nodiscard]] bool hasConfig() const;
 

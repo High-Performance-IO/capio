@@ -8,6 +8,7 @@
 #include <csignal>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <pthread.h>
@@ -71,6 +72,39 @@ class TerminationSignalMasker {
 };
 
 /**
+ * @brief What the server knows of a thread it starts: its name, for the log and the monitor, and,
+ * for a waiter that answers a client, how to answer that client without waiting.
+ *
+ * A string converts to a label with a name only. A waiter that can be released gets a label with
+ * releasedBy(): RELEASE of the control service then calls @ref release, and whatever the waiter
+ * answers afterwards is dropped (see ThreadManager::claimReply()).
+ */
+struct ThreadLabel {
+    std::string name;              ///< only for the log and the monitor: see thread_name()
+    pid_t client = -1;             ///< the client the thread answers, -1 if none
+    std::function<void()> release; ///< answers @ref client now; empty: it cannot be released
+
+    /// @param thread_name the name of the thread
+    ThreadLabel(std::string thread_name) : name(std::move(thread_name)) {} // NOLINT
+
+    /// @param thread_name the name of the thread
+    ThreadLabel(const char *thread_name) : name(thread_name) {} // NOLINT
+
+    /**
+     * @brief The label of a waiter of @p tid that the control service can release.
+     * @param tid the client that the waiter answers
+     * @param answer what the server answers @p tid when it does not wait: it must reply once, in
+     * the form that the client expects for its request
+     * @return this label
+     */
+    ThreadLabel &&releasedBy(const pid_t tid, std::function<void()> answer) && {
+        client  = tid;
+        release = std::move(answer);
+        return std::move(*this);
+    }
+};
+
+/**
  * @brief Owns the threads the server starts besides its two main ones (the request loop and the
  * remote listener): every one of them starts here.
  *
@@ -93,12 +127,21 @@ class ThreadManager {
   public:
     enum class Kind { WAITER, TASK };
 
-    /// @brief A thread running, as stop() logs it
+    /// @brief A thread running, as stop() logs it and the control service lists it
     struct Running {
         Kind kind;
-        std::string name; ///< only for the log: see thread_name()
+        std::string name; ///< only for the log and the monitor: see thread_name()
         std::chrono::steady_clock::time_point since;
+        std::uint64_t id = 0;          ///< its number, which RELEASE names
+        pid_t client     = -1;         ///< the client it answers, -1 if none
+        bool releasable  = false;      ///< whether release() can answer its client
+        bool released    = false;      ///< whether release() answered its client
+        bool answered    = false;      ///< whether it answered a client already
+        std::function<void()> release; ///< how release() answers its client
     };
+
+    /// @brief The result of release()
+    enum class Release { RELEASED, NOT_FOUND, NOT_RELEASABLE, ALREADY_ANSWERED };
 
     /**
      * @brief The pause between two checks of a condition that nothing notifies, such as a file on
@@ -135,7 +178,7 @@ class ThreadManager {
      * @return false if the manager is stopped, and the thread is not started
      */
     template <typename Body, typename... Args>
-    bool startWaiter(std::string name, Body &&body, Args &&...args) {
+    bool startWaiter(ThreadLabel name, Body &&body, Args &&...args) {
         return start(Kind::WAITER, std::move(name), std::forward<Body>(body),
                      std::forward<Args>(args)...);
     }
@@ -149,7 +192,7 @@ class ThreadManager {
      * @return false if the manager is stopped, and the thread is not started
      */
     template <typename Body, typename... Args>
-    bool startTask(std::string name, Body &&body, Args &&...args) {
+    bool startTask(ThreadLabel name, Body &&body, Args &&...args) {
         return start(Kind::TASK, std::move(name), std::forward<Body>(body),
                      std::forward<Args>(args)...);
     }
@@ -174,6 +217,23 @@ class ThreadManager {
     /// @brief The threads running now, oldest first
     [[nodiscard]] std::vector<Running> running() const;
 
+    /**
+     * @brief Answer the client of the waiter @p id now, with the answer of its label, and drop what
+     * the waiter answers later. For debugging: the waiter still runs, and what it does besides its
+     * answer (the offset of a read, for instance) still happens when it wakes.
+     * @param id the number of the waiter, from running()
+     * @return whether it was released, or why not
+     */
+    Release release(std::uint64_t id);
+
+    /**
+     * @brief Called before a reply to a client: whether the calling thread may send it. A thread
+     * that the manager did not start always may. A waiter that was released may not; otherwise it
+     * is marked as having answered, so that it can no longer be released.
+     * @return false if the reply must be dropped
+     */
+    [[nodiscard]] bool claimReply();
+
   private:
     mutable std::mutex _mutex;
     std::condition_variable _task_ended;
@@ -187,14 +247,20 @@ class ThreadManager {
     /// @brief Whether the calling thread is a task of a manager: stop() does not wait for itself
     static inline thread_local bool _in_task = false;
 
+    /// @brief The id of the calling thread in its manager, 0 if a manager did not start it
+    static inline thread_local std::uint64_t _current = 0;
+
+    /// @brief The manager that started the calling thread, if any
+    static inline thread_local ThreadManager *_current_manager = nullptr;
+
     /// @brief Register a thread about to start. @return its id, or 0 if the manager is stopped
-    std::uint64_t enter(Kind kind, std::string name);
+    std::uint64_t enter(Kind kind, ThreadLabel label);
 
     /// @brief Forget the thread @p id: it ended, or it could not start
     void leave(std::uint64_t id);
 
     template <typename Body, typename... Args>
-    bool start(const Kind kind, std::string name, Body &&body, Args &&...args) {
+    bool start(const Kind kind, ThreadLabel name, Body &&body, Args &&...args) {
         const std::uint64_t id = enter(kind, std::move(name));
         if (id == 0) {
             return false;
@@ -205,7 +271,9 @@ class ThreadManager {
             // thread, and std::ref passes a reference
             std::thread([this, id, kind, body = std::decay_t<Body>(std::forward<Body>(body)),
                          arguments = std::make_tuple(std::forward<Args>(args)...)]() mutable {
-                _in_task = kind == Kind::TASK;
+                _in_task         = kind == Kind::TASK;
+                _current         = id;
+                _current_manager = this;
                 const Leave leave{*this, id};
                 std::apply(std::move(body), std::move(arguments));
             }).detach();
@@ -228,12 +296,15 @@ class ThreadManager {
  * @brief The name of a waiter, which ThreadManager::stop() prints if the thread is still running at
  * shutdown. Only a name: nothing else reads it. All the waiters are named so, to read alike in the
  * log: "<request> of <path> by <client>: <what it waits for>", e.g.
- * "open of /a/b by 1234: its creation".
+ * "open of /a/b by 1234: its creation". The label also records the client, which the control
+ * service lists.
  */
-inline std::string thread_name(const char *request, const std::filesystem::path &path,
+inline ThreadLabel thread_name(const char *request, const std::filesystem::path &path,
                                const pid_t client, const char *waits_for) {
-    return std::string(request) + " of " + path.string() + " by " + std::to_string(client) + ": " +
-           waits_for;
+    ThreadLabel label(std::string(request) + " of " + path.string() + " by " +
+                      std::to_string(client) + ": " + waits_for);
+    label.client = client;
+    return label;
 }
 
 /// @brief As thread_name() for a waiter of a request of the server @p server: "<request> of <path>

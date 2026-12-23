@@ -21,14 +21,17 @@
 #include "utils/thread_manager.hpp"
 #include "utils/types.hpp"
 
-/// Run @p operation once the file has a home, on a thread that waits for it
+/// Run @p operation once the file has a home, on a thread that waits for it. With @p release, the
+/// control service can release the waiter, which then answers @p tid with it.
 inline void after_home_is_known(const char *request, const std::filesystem::path &path, int tid,
-                                const char *reason, std::function<void()> operation) {
-    thread_manager().startWaiter(thread_name(request, path, tid, reason),
-                                 [path, operation = std::move(operation)] {
-                                     home_node_service->waitForHome(path);
-                                     operation();
-                                 });
+                                const char *reason, std::function<void()> operation,
+                                std::function<void()> release = {}) {
+    ThreadLabel label = thread_name(request, path, tid, reason);
+    label.release     = std::move(release); // empty: it cannot be released
+    thread_manager().startWaiter(std::move(label), [path, operation = std::move(operation)] {
+        home_node_service->waitForHome(path);
+        operation();
+    });
 }
 
 /// Serve a client with @p operation(is_prod) on the file at @p path. A client that does not
