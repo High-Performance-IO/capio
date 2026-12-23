@@ -122,6 +122,37 @@ class HomeNodeOperationsTest : public testing::Test {
     }
 };
 
+/// A close is counted once: on_close:2 commits the file at the second close, and not at the first
+TEST_F(HomeNodeOperationsTest, EveryCloseOfAProducerIsCountedOnce) {
+    capio_cl_engine->setCommitRule(path, capiocl::commitRules::ON_CLOSE);
+    capio_cl_engine->setCommitedCloseNumber(path, 2);
+    const CapioFile &c_file = produce(path, "data");
+    client_manager->registerProducedFile(TID, path);
+
+    storage_manager->addFileToTid(TID, FD, path, 0);
+    handle_close(TID, FD);
+    EXPECT_FALSE(c_file.isCommitted());
+
+    storage_manager->addFileToTid(TID, FD, path, 0);
+    handle_close(TID, FD);
+    EXPECT_TRUE(c_file.isCommitted());
+    EXPECT_FALSE(sent("0015 ").has_value()) << "this server is the home";
+}
+
+TEST_F(HomeNodeOperationsTest, TheHomeIsToldOfTheCloseOfAProducer) {
+    home_node_service->learn(path, LATER);
+    storage_manager->addFile(path, 0);
+    client_manager->registerProducedFile(TID, path);
+    storage_manager->addFileToTid(TID, FD, path, 0);
+
+    handle_close(TID, FD);
+
+    const auto request = sent("0015 ");
+    ASSERT_TRUE(request.has_value());
+    EXPECT_EQ(request->first, "0015 " + path);
+    EXPECT_EQ(request->second, LATER);
+}
+
 TEST_F(HomeNodeOperationsTest, AnUnlinkOfARemoteFileIsSentToItsHome) {
     home_node_service->learn(path, LATER);
     unlink_handler((tid() + " " + path).c_str());

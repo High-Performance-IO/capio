@@ -165,8 +165,9 @@ class CapioFile {
     /// @brief Ask the home to create the file, if it is another server
     void create() const;
 
-    /// @brief Tell the home that a producer here closed the file, if it is another server
-    void close() const;
+    /// @brief Tell the home that a producer here closed the file, if it is another server. It does
+    /// not count the close here: see close()
+    void forwardClose() const;
 
     /// @brief Serve @p count bytes for client @p tid from descriptor @p fd, and answer it. A
     /// producer reads the copy it has, wherever the home is; otherwise a file held elsewhere is
