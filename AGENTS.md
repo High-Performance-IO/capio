@@ -19,8 +19,8 @@ when it writes or changes code. The file is a work in progress: it grows as more
   With `-DCAPIO_SANITIZERS=address,undefined`, `capio_enable_sanitizers` instruments `capio_server`,
   `capio_posix_unit_tests` and `capio_server_unit_tests` directly, not the preloaded client
   libraries. The syscall and FS-streaming test executables are not themselves instrumented; their
-  requests may go through a sanitized server. `docs/development.md` has the commands that run the
-  tests.
+  requests may go through a sanitized server. The [developer guide](https://capio.hpc4ai.it/docs/capio_testing.html) has the
+  commands that run the tests.
 - `capio/posix` collects its sources with `GLOB ... CONFIGURE_DEPENDS`, whereas `capio/server` and
   several test directories use plain `GLOB` or `GLOB_RECURSE`. Re-run CMake configure after adding a
   source file, and generally after adding a test source.
@@ -83,11 +83,11 @@ also differ.
 - All new code is documented with Doxygen, and so is code that is moved or changed: every class
   says what it is for, and every member (functions, attributes, constants, enumerators) has a
   comment. For a function: what it does, `@param` for each parameter, `@return` and, when it can
-  throw, `@throws`. Use `/** ... */` above the member, or `///<` after an attribute. CI appends
-  `WARN_AS_ERROR=FAIL_ON_WARNINGS`, so reported warnings (a malformed comment, an unresolved
-  reference, a mismatched parameter name) fail the build; the local `doxy/Doxyfile` uses
-  `WARN_AS_ERROR=NO`. This is not a blanket missing-comment check: `EXTRACT_ALL=YES`,
-  `WARN_NO_PARAMDOC=NO`, and exclusion of `*/tests/*` limit what CI reports.
+  throw, `@throws`. Use `/** ... */` above the member, or `///<` after an attribute. CI fails
+  on any warning of Doxygen (a malformed comment, an unresolved reference, a mismatched parameter
+  name), with the settings of capio-tools: `manual/build.py check capio <folder of capio>` there runs
+  the same check. It is not a blanket missing-comment check: `EXTRACT_ALL=YES`, `WARN_NO_PARAMDOC=NO`,
+  and exclusion of `*/tests/*` limit what CI reports.
 
 ## Files
 
@@ -244,8 +244,18 @@ also differ.
 
 - A refactor changes no behaviour: the same requests to the server and the same results. The pull
   request says so, or lists the differences.
-- A change of behaviour, of an option or of the configuration also updates `docs/` and the README,
-  in the same pull request.
+- The documentation is in [capio-tools](https://github.com/High-Performance-IO/capio-tools), not here:
+  `manual/capio/user` is the user guide (concepts and usage), and `manual/capio/developer` the
+  developer guide (internals). This repository keeps the comments of the code, a short README and this
+  file. Do not add other pages here.
+- A change of behaviour, of an option or of the configuration comes with a pull request to capio-tools
+  that updates the manual. The description of the CAPIO pull request links it
+  (`High-Performance-IO/capio-tools#N`), and it is merged after the CAPIO one. CI requires the link
+  when the code changes; a pull request that needs no documentation, such as a refactor, has the label
+  `no-docs`.
+- The page of the server options is generated from `RuntimeConfiguration`: a new option needs no page,
+  but its help string is what users read.
+- After a release, a pull request to capio-tools sets the new version in `manual/components.toml`.
 
 ## Pull request descriptions
 
@@ -294,7 +304,8 @@ also differ.
   the same branch: related commits are pushed together. An agent does not restart a run that a
   maintainer cancelled.
 - CI checks `scripts/code_changed.sh` first: a pull request that only touches documentation,
-  comments or workflows skips the build and test jobs and runs only format, codespell and Doxygen.
+  comments or workflows skips the build and test jobs and runs only format, codespell and the check of
+  the Doxygen comments.
   A missing base commit forces `code=true`; added/deleted C/C++ files count as code even if
   comment-only; `scripts/code_changed.sh` itself is not covered by its `capio/*` pattern.
 - A change adds tests for the lines it touches, so that the Codecov report of the pull request does

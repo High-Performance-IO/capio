@@ -470,46 +470,18 @@ jobs:
   # ----------------------------------------------------------------------------
   # Stage 4: further checks
   # ----------------------------------------------------------------------------
+  # The manual shows the comments of the sources. Any warning fails the check: a reference that does
+  # not resolve, or a comment that does not match the code it documents
   doxygen:
-    name: "Build Doxygen documentation"
+    name: "Check the Doxygen comments"
     needs: [ format-check, codespell-check ]
     # Also when the tests were skipped, but not when something failed
     if: ${{ !failure() && !cancelled() }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: "Fetch the theme"
-        uses: actions/checkout@v7
-        with:
-          repository: jothepro/doxygen-awesome-css
-          ref: v2.5.0
-          path: doxy/theme
-      - name: "Install Doxygen"
-        uses: nick-fields/retry@v4
-        with:
-          command: |
-            sudo apt-get update
-            sudo apt-get install -y doxygen
-          max_attempts: 3
-          retry_wait_seconds: 10
-          timeout_minutes: 10
-      # Any warning fails the check, after all of them are printed: a reference that does not
-      # resolve, or a comment that does not match the code it documents
-      - name: "Build the documentation"
-        working-directory: doxy
-        run: |
-          VERSION=$(grep "        VERSION" ../CMakeLists.txt | awk '{print $2}')
-          SUFFIX=$(sed -n 's/^set(CAPIO_VERSION_SUFFIX "\(.*\)")$/\1/p' ../CMakeLists.txt)
-          export CAPIO_VERSION="${VERSION}${SUFFIX}"
-          (cat Doxyfile; echo "WARN_AS_ERROR=FAIL_ON_WARNINGS") | doxygen -
-          test -s html/index.html
-      - name: "Upload the documentation"
-        uses: actions/upload-artifact@v7
-        with:
-          name: documentation
-          path: doxy/html
-          retention-days: 7
-          if-no-files-found: error
+    permissions:
+      contents: read
+    uses: High-Performance-IO/capio-tools/.github/workflows/check-comments.yml@master
+    with:
+      component: capio
 
   sanitizers:
     name: "Sanitizers (${{ matrix.sanitizers }})"

@@ -79,19 +79,18 @@ LD_PRELOAD=libcapio_posix.so     \
 ```
 
 > [!IMPORTANT]
-> CAPIO 2.0 is not a drop-in replacement for 1.0: see [upgrading](https://github.com/High-Performance-IO/capio-tools/blob/master/docs/limitations.md).
+> CAPIO 2.0 is not a drop-in replacement for 1.0: see [upgrading](https://capio.hpc4ai.it/docs/capio_limitations.html).
 
 ## Documentation
 
-- [Installation](docs/installation.md): requirements, dependencies and build options
-- [Using CAPIO](docs/usage.md): configuration, servers, applications and file system streaming
-- [Configuration](docs/configuration.md): server options, backends and environment variables
-- [Upgrading and known limitations](https://github.com/High-Performance-IO/capio-tools/blob/master/docs/limitations.md)
-- [Development](docs/development.md): tests, code style, CI and releases
-- [Citing CAPIO](docs/citing.md): BibTeX entries
+The [manual](https://capio.hpc4ai.it/docs/) covers all the CAPIO components, for the latest releases and for the development versions:
 
-The same pages, with the source code reference, are at [capio.hpc4ai.it/capio](https://capio.hpc4ai.it/capio/). To
-report a bug or ask for help, [open an issue](https://github.com/High-Performance-IO/capio/issues/new).
+- [User guide](https://capio.hpc4ai.it/docs/capio_user.html): concepts, installation, configuration and known limitations
+- [Developer guide](https://capio.hpc4ai.it/docs/capio_developer.html): architecture, tests, CI and source code reference
+
+Its pages are in [capio-tools](https://github.com/High-Performance-IO/capio-tools/tree/master/manual), which also has a
+monitor of the running workflows and editors for the configuration files. To report a bug or ask for help,
+[open an issue](https://github.com/High-Performance-IO/capio/issues/new).
 
 ## CAPIO team
 
