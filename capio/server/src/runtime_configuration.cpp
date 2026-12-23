@@ -154,8 +154,6 @@ const std::vector<Option> &options() {
          {},
          1},
         {"capio.control.enabled", false, CAPIO_SERVER_CONFIG_CONTROL_ENABLED_HELP},
-        {"capio.control.socket", std::string{}, CAPIO_SERVER_CONFIG_CONTROL_SOCKET_HELP},
-        {"capio.control.address", std::string{}, CAPIO_SERVER_CONFIG_CONTROL_ADDRESS_HELP},
         {"capio.control.tailnet_port",
          0LL,
          CAPIO_SERVER_CONFIG_CONTROL_TAILNET_PORT_HELP,
@@ -586,14 +584,6 @@ RuntimeConfiguration::getMetadataDir(const std::filesystem::path &root) const {
 
 bool RuntimeConfiguration::getControlEnabled() const {
     return value<bool>("capio.control.enabled");
-}
-
-const std::string &RuntimeConfiguration::getControlSocket() const {
-    return value<std::string>("capio.control.socket");
-}
-
-const std::string &RuntimeConfiguration::getControlAddress() const {
-    return value<std::string>("capio.control.address");
 }
 
 unsigned int RuntimeConfiguration::getControlTailnetPort() const {

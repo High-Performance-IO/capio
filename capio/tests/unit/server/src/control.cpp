@@ -1,13 +1,10 @@
 #include <gtest/gtest.h>
 
-#include <arpa/inet.h>
 #include <chrono>
 #include <future>
 #include <map>
-#include <netinet/in.h>
 #include <string>
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <thread>
 #include <unistd.h>
 
@@ -48,33 +45,6 @@ std::string ask(const int fd, const std::string &request) {
     return Frames::readFrame(fd, reply, CAPIO_CONTROL_MAX_FRAME_SIZE) ? reply : std::string{};
 }
 
-/// @brief A connection to the Unix socket at @p path, -1 if it fails
-int connect_unix(const std::string &path) {
-    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    sockaddr_un address{};
-    address.sun_family = AF_UNIX;
-    std::strncpy(address.sun_path, path.c_str(), sizeof(address.sun_path) - 1);
-    if (connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0) {
-        close(fd);
-        return -1;
-    }
-    return fd;
-}
-
-/// @brief A connection to port @p port of the loopback, -1 if it fails
-int connect_tcp(const int port) {
-    const int fd = socket(AF_INET, SOCK_STREAM, 0);
-    sockaddr_in address{};
-    address.sin_family      = AF_INET;
-    address.sin_port        = htons(port);
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0) {
-        close(fd);
-        return -1;
-    }
-    return fd;
-}
-
 /// @brief The configuration of the server with @p overrides, back to the default at the end
 class ScopedConfiguration {
   public:
@@ -85,12 +55,6 @@ class ScopedConfiguration {
     ScopedConfiguration(const ScopedConfiguration &)            = delete;
     ScopedConfiguration &operator=(const ScopedConfiguration &) = delete;
 };
-
-/// @brief A socket path of its own for each test
-std::string socket_path() {
-    return "/tmp/capio_control_test_" + std::to_string(getpid()) + "_" +
-           testing::UnitTest::GetInstance()->current_test_info()->name() + ".sock";
-}
 
 /// @brief The id of the control request that @p message carries, -1 if it carries none
 long request_id(const std::string &message) {
@@ -337,98 +301,102 @@ TEST_F(ControlRequestsTest, TheRemoteHandlersReadTheirPayloadAndReply) {
     EXPECT_NO_THROW(remote_control_reply_handler(RemoteRequest(std::string("0021 x"), "peer")));
 }
 
+/// @brief A backend that monitors connect to, as the one of MTCL
+struct MonitoredBackend : RecordingBackend {
+    [[nodiscard]] bool acceptsMonitors() const override { return true; }
+};
+
 class ControlServiceTest : public testing::Test {
   protected:
-    RecordingBackend recording;
+    const std::vector<std::string> TOKEN = {"capio.control.token=secret"};
+    MonitoredBackend recording;
     ScopedTestBackend scoped{&recording};
 };
 
-TEST_F(ControlServiceTest, ServesTheRequestsOfItsSocket) {
-    const ScopedConfiguration config({"capio.control.socket=" + socket_path()});
+TEST_F(ControlServiceTest, ServesTheRequestsOfAConnection) {
+    const ScopedConfiguration config(TOKEN);
     ControlService service;
+    EXPECT_LT(service.connect(), 0); // not before it starts
     service.start();
     service.start(); // once only
-    EXPECT_EQ(service.socketPath(), socket_path());
-    EXPECT_EQ(service.tcpPort(), 0);
-    const int fd = connect_unix(socket_path());
+    const int fd = service.connect();
     ASSERT_GE(fd, 0);
+    EXPECT_TRUE(contains(ask(fd, "0 . secret"), "\"ok\":true"));
     EXPECT_TRUE(contains(ask(fd, "1 ."), "\"ok\":true"));
     EXPECT_TRUE(contains(ask(fd, "5 ."), "\"ok\":true"));
+    service.stop();
+    service.stop();
+    EXPECT_EQ(ask(fd, "1 ."), ""); // closed
     close(fd);
-    service.stop();
-    service.stop();
-    EXPECT_LT(connect_unix(socket_path()), 0); // the socket is gone
+    EXPECT_LT(service.connect(), 0);
 }
 
-TEST_F(ControlServiceTest, WithATokenTheFirstRequestIsHello) {
-    const ScopedConfiguration config(
-        {"capio.control.socket=" + socket_path(), "capio.control.token=secret"});
+TEST_F(ControlServiceTest, TheFirstRequestIsHelloWithTheToken) {
+    const ScopedConfiguration config(TOKEN);
     ControlService service;
     service.start();
 
-    int fd = connect_unix(socket_path());
+    int fd = service.connect();
     EXPECT_TRUE(contains(ask(fd, "1 ."), "send HELLO"));
     EXPECT_EQ(ask(fd, "1 ."), ""); // closed
     close(fd);
 
-    fd = connect_unix(socket_path());
+    fd = service.connect();
     EXPECT_TRUE(contains(ask(fd, "0 . wrong"), "send HELLO"));
     close(fd);
 
-    fd = connect_unix(socket_path());
+    fd = service.connect();
     EXPECT_TRUE(contains(ask(fd, "0 . secret"), "\"protocol\":1"));
     EXPECT_TRUE(contains(ask(fd, "1 ."), "\"ok\":true"));
     close(fd);
 }
 
-TEST_F(ControlServiceTest, TcpNeedsAToken) {
-    {
-        const ScopedConfiguration config(
-            {"capio.control.socket=" + socket_path(), "capio.control.address=127.0.0.1:0"});
-        ControlService service;
-        EXPECT_THROW(service.start(), std::runtime_error);
-    }
-    const ScopedConfiguration config({"capio.control.socket=" + socket_path(),
-                                      "capio.control.address=127.0.0.1:0",
-                                      "capio.control.token=secret"});
+TEST_F(ControlServiceTest, TheConnectionsServedAtOnceAreLimited) {
+    const ScopedConfiguration config(TOKEN);
     ControlService service;
     service.start();
-    ASSERT_GT(service.tcpPort(), 0);
-    const int fd = connect_tcp(service.tcpPort());
-    ASSERT_GE(fd, 0);
-    EXPECT_TRUE(contains(ask(fd, "1 ."), "send HELLO")); // always over the network
-    close(fd);
-    const int fd2 = connect_tcp(service.tcpPort());
-    EXPECT_TRUE(contains(ask(fd2, "0 . secret"), "\"ok\":true"));
-    EXPECT_TRUE(contains(ask(fd2, "3 ."), "\"ok\":true"));
-    close(fd2);
+    std::vector<int> open;
+    for (int fd = service.connect(); fd >= 0 && open.size() < 100; fd = service.connect()) {
+        open.push_back(fd);
+    }
+    EXPECT_EQ(open.size(), 32U);
+    for (const int fd : open) {
+        close(fd);
+    }
 }
 
-TEST_F(ControlServiceTest, BadAddressesAndATailnetPortWithoutTheBackend) {
+TEST_F(ControlServiceTest, MonitorsNeedAToken) {
+    const ScopedConfiguration config(std::vector<std::string>{});
+    ControlService service;
+    EXPECT_THROW(service.start(), std::runtime_error);
+}
+
+/*
+ * The recording backend, as 'none' and 'mpi', lets no monitor in and has no network of its own.
+ */
+TEST(ControlServiceWithoutMonitorsTest, ItOnlyRunsRelayedRequests) {
+    RecordingBackend recording;
+    const ScopedTestBackend scoped(&recording);
     {
-        const ScopedConfiguration config({"capio.control.socket=" + socket_path(),
-                                          "capio.control.address=nocolon",
-                                          "capio.control.token=secret"});
+        const ScopedConfiguration config(std::vector<std::string>{});
         ControlService service;
-        EXPECT_THROW(service.start(), std::runtime_error);
+        EXPECT_NO_THROW(service.start()); // it needs no token
+        EXPECT_LT(service.connect(), 0);
+        EXPECT_TRUE(contains(service.requests().execute("1 ."), "\"ok\":true"));
     }
     {
-        const ScopedConfiguration config(
-            {"capio.control.socket=/" + std::string(200, 'x') + "/too long.sock"});
+        const ScopedConfiguration config({"capio.control.tailnet_port=7602"});
         ControlService service;
-        EXPECT_THROW(service.start(), std::runtime_error);
+        EXPECT_THROW(service.start(), std::runtime_error); // no token
     }
-    // The recording backend has no network of its own: the service runs on its socket only
-    const ScopedConfiguration config({"capio.control.socket=" + socket_path(),
-                                      "capio.control.tailnet_port=7602",
-                                      "capio.control.token=secret"});
+    const ScopedConfiguration config(
+        {"capio.control.tailnet_port=7602", "capio.control.token=secret"});
     ControlService service;
     EXPECT_NO_THROW(service.start());
     EXPECT_EQ(backend->acceptService(0), -1);
 }
 
 TEST_F(ControlServiceTest, ARelayedRequestRunsOnTheServiceOfThisServer) {
-    const ScopedConfiguration config({"capio.control.socket=" + socket_path()});
     ControlService service;
     control_service = &service;
     remote_control_handler(RemoteRequest(std::string("0020 4 0 1 ."), "peer"));

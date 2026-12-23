@@ -84,6 +84,13 @@ class Backend {
     virtual int acceptService(int listener);
 
     /**
+     * @brief Whether monitors connect to the backend itself, as the other servers do (the MTCL
+     * backend). It then hands them to the control service: see ControlService::connect().
+     * @return false by default
+     */
+    [[nodiscard]] virtual bool acceptsMonitors() const { return false; }
+
+    /**
      * Handshake the server applications
      */
     virtual void handshake_servers() = 0;

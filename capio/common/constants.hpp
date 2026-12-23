@@ -180,20 +180,14 @@ constexpr char CAPIO_SERVER_CONFIG_METADATA_DIR_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_CONTROL_ENABLED_HELP[] =
     "Start the control service, which a monitor (capio-tools) connects to, to see the clients, "
     "files, waiting threads and peers of the server, and to commit files or release waiting "
-    "clients. Off: the server opens no socket and starts no thread for it.";
-constexpr char CAPIO_SERVER_CONFIG_CONTROL_SOCKET_HELP[] =
-    "Unix socket of the control service. Empty: /tmp/capio_control_<workflow name>.sock.";
-constexpr char CAPIO_SERVER_CONFIG_CONTROL_ADDRESS_HELP[] =
-    "Address (host:port) on which the control service also listens over TCP. Empty: only the "
-    "Unix socket. Needs capio.control.token.";
+    "clients. It connects over the 'mtcl' or the 'tailnet' backend. Off: the server lets no "
+    "monitor in and starts no thread for it.";
 constexpr char CAPIO_SERVER_CONFIG_CONTROL_TAILNET_PORT_HELP[] =
-    "Port on which the control service also listens inside the tailnet ('tailnet' backend), so "
-    "that only the nodes of the tailnet reach it. 0: not on the tailnet. Needs "
-    "capio.control.token.";
+    "Port on which the control service listens inside the tailnet ('tailnet' backend), so that "
+    "only the nodes of the tailnet reach it. 0: not on the tailnet. Needs capio.control.token.";
 constexpr char CAPIO_SERVER_CONFIG_CONTROL_TOKEN_HELP[] =
-    "Token that a monitor sends first. It is a secret: --print-config shows it. Needed with "
-    "capio.control.address or capio.control.tailnet_port; with it the Unix socket asks for it "
-    "too.";
+    "Token that a monitor sends first. It is a secret: --print-config shows it. Needed with the "
+    "'mtcl' backend or capio.control.tailnet_port.";
 constexpr char CAPIO_SERVER_CONFIG_CONTROL_RELAY_TIMEOUT_HELP[] =
     "Milliseconds that the control service waits for another server to answer a request relayed "
     "to it.";

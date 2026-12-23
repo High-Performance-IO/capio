@@ -91,13 +91,9 @@ class RuntimeConfiguration final {
 
     /// @brief Whether the control service starts (capio.control.enabled)
     [[nodiscard]] bool getControlEnabled() const;
-    /// @brief The Unix socket of the control service, empty for the default of the workflow
-    [[nodiscard]] const std::string &getControlSocket() const;
-    /// @brief The host:port of the TCP listener of the control service, empty if none
-    [[nodiscard]] const std::string &getControlAddress() const;
     /// @brief The port of the control service in the tailnet, 0 if none
     [[nodiscard]] unsigned int getControlTailnetPort() const;
-    /// @brief The token that a monitor sends first, empty if none
+    /// @brief The token that a monitor sends first
     [[nodiscard]] const std::string &getControlToken() const;
     /// @brief How long the control service waits for a request relayed to another server
     [[nodiscard]] std::chrono::milliseconds getControlRelayTimeout() const;

@@ -209,6 +209,11 @@ also differ.
   (`capio.control.enabled`), and a server that does not enable it does no extra work for it. Its
   requests stay in their own classes (`ControlService`, `ControlRequests`, `ControlRelay`), and are not
   client requests.
+- A monitor reaches the control service only over the backend: in the tailnet
+  (`capio.control.tailnet_port`), or over MTCL, where `MTCLBackend` keeps the monitors apart from the
+  servers and hands them to `ControlService::connect()`. There is no other socket. capio-tools compiles
+  `common/control.hpp`, `RuntimeConfiguration`, `TailnetNode`, `TailnetIdentity` and
+  `tailnet_status`, which therefore use no global of the server.
 
 ## Comments
 

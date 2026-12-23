@@ -52,11 +52,22 @@ constexpr int CAPIO_CONTROL_REQUEST_READ = 12;
 /// The number of control requests
 constexpr int CAPIO_CONTROL_NR_REQUESTS = 13;
 
+/// How the name of a monitor in the tailnet starts: the servers do not try to connect to it
+constexpr char CAPIO_MONITOR_HOSTNAME_PREFIX[] = "capio-monitor-";
+
+/// How the name that a monitor gives in the handshake of the MTCL backend starts. A host name has
+/// no colon, so no server has such a name. Each message is then the bytes of a frame, without its
+/// length
+constexpr char CAPIO_CONTROL_MTCL_PREFIX[] = "monitor:";
+
 /// The target of a request for the server that reads it
 constexpr char CAPIO_CONTROL_TARGET_SELF[] = ".";
 
 /// The largest frame a server reads or writes
 constexpr std::uint32_t CAPIO_CONTROL_MAX_FRAME_SIZE = 64U * 1024U * 1024U;
+
+/// The largest request a connection sends: requests are short, only replies are large
+constexpr std::uint32_t CAPIO_CONTROL_MAX_REQUEST_SIZE = 64U * 1024U;
 
 /// The largest payload of a CAPIO_CONTROL_REQUEST_PROBE
 constexpr long CAPIO_CONTROL_MAX_PROBE_SIZE = 256L * 1024L * 1024L;
