@@ -1,6 +1,8 @@
 #include "remote/backend/tailnet.hpp"
 
 #include <atomic>
+#include <cstdlib>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -11,7 +13,6 @@
 #include <tailscale.h>
 
 #include "utils/common.hpp"
-#include "utils/http_client.hpp"
 
 namespace {
 /**
@@ -103,9 +104,6 @@ class TailnetBackend::LibtailscaleTransport : public TailnetBackend::Transport {
     std::atomic_bool closed{false};
     /// Only with no key: shows the URL that adds the node to the tailnet
     std::unique_ptr<LoginUrlWatcher> login_watcher;
-    /// Address and password of the LocalAPI of this node, on the loopback interface
-    std::string local_api_address;
-    std::string local_api_password;
 
     /// @return The last error that libtailscale reported for the node
     std::string last_error() const;
@@ -125,7 +123,7 @@ class TailnetBackend::LibtailscaleTransport : public TailnetBackend::Transport {
 
     void leave() override;
 
-    /// @throws std::runtime_error If the LocalAPI of the node is not available, or does not answer
+    /// @throws std::runtime_error If the node does not answer
     std::string status() override;
 };
 
@@ -157,11 +155,6 @@ TailnetBackend::LibtailscaleTransport::LibtailscaleTransport(const std::string &
         const auto error = last_error();
         tailscale_close(server);
         throw std::runtime_error("cannot join the tailnet: " + error);
-    }
-    char address[64] = {0}, proxy_password[33] = {0}, api_password[33] = {0};
-    if (tailscale_loopback(server, address, sizeof(address), proxy_password, api_password) == 0) {
-        local_api_address  = address;
-        local_api_password = api_password;
     }
 }
 
@@ -199,12 +192,12 @@ int TailnetBackend::LibtailscaleTransport::dial(const std::string &host, const u
 }
 
 std::string TailnetBackend::LibtailscaleTransport::status() {
-    if (local_api_address.empty()) {
-        throw std::runtime_error("the local API of the tailnet node is not available");
+    char *json = nullptr;
+    if (tailscale_status_json(server, &json) != 0) {
+        throw std::runtime_error("cannot read the status of the tailnet node: " + last_error());
     }
-    // The node is in this process: never through a proxy
-    return HttpClient::get("http://" + local_api_address + "/localapi/v0/status",
-                           "Sec-Tailscale: localapi", ":" + local_api_password, false);
+    const std::unique_ptr<char, decltype(&std::free)> owner(json, &std::free);
+    return json;
 }
 
 std::unique_ptr<TailnetBackend::Transport>

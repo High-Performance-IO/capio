@@ -1,6 +1,7 @@
 #include "remote/backend/tailnet.hpp"
 #include "remote/discovery.hpp"
 #include "remote/remote_replies.hpp"
+#include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -31,11 +33,15 @@
  * +----------+---------------------+------------------+-----------------+----------------+
  *
  * Types: 1 request, 2 request with file, 3 hello, 4 heartbeat. A hello is the first frame that each
- * side sends on a connection: its request bytes are the CAPIO node name of the sender. A heartbeat
- * is a header alone, with both sizes 0: it only tells that the sender is there.
+ * side sends on a connection: its request bytes are the CAPIO node name of the sender, a NUL, and
+ * the name of its workflow, as a tailnet may have the servers of several. A heartbeat is a header
+ * alone, with both sizes 0: it only tells that the sender is there.
  */
 namespace {
 constexpr size_t HEADER_SIZE = 17;
+
+/// Longest hello: a node name, a NUL, and the name of a workflow, which also names files
+constexpr size_t MAX_HELLO_SIZE = HOST_NAME_MAX + 1 + NAME_MAX;
 
 /// Maximum file payload of one frame: 4GB, as for the MTCL backend
 constexpr std::uint64_t MAX_FILE_TRANSFER_SIZE = 4ULL * 1024 * 1024 * 1024;
@@ -161,8 +167,9 @@ std::unique_ptr<TailnetBackend::Transport> TailnetBackend::joinTailnet(const std
 
 TailnetBackend::TailnetBackend(std::unique_ptr<Transport> transport_, std::string tailnet_hostname_,
                                const unsigned int port_, const Liveness liveness_)
-    : Backend(HOST_NAME_MAX), transport(std::move(transport_)), dials(std::make_shared<Dials>()),
-      port(port_), tailnet_hostname(std::move(tailnet_hostname_)),
+    : Backend(HOST_NAME_MAX), workflow_name(CapioCLEngine::get().getWorkflowName()),
+      transport(std::move(transport_)), dials(std::make_shared<Dials>()), port(port_),
+      tailnet_hostname(std::move(tailnet_hostname_)),
       advertisement_token("tailnet:" + tailnet_hostname + ":" + std::to_string(port_)),
       liveness(liveness_) {
     dials->owner = this;
@@ -241,8 +248,8 @@ void TailnetBackend::add_connection(const int fd, std::string dialed_host) {
     connection->fd          = fd;
     connection->dialed_host = std::move(dialed_host);
     connection->rx.resize(HEADER_SIZE);
-    connection->tx.push_back(
-        make_frame(TYPE_HELLO, node_name.data(), node_name.size(), nullptr, 0));
+    const std::string hello = node_name + '\0' + workflow_name;
+    connection->tx.push_back(make_frame(TYPE_HELLO, hello.data(), hello.size(), nullptr, 0));
     connections.push_back(std::move(connection));
     wake();
 }
@@ -324,7 +331,7 @@ bool TailnetBackend::decode_frames(Connection &connection) {
                 return true;
             }
             const size_t max_request =
-                type == TYPE_HELLO ? HOST_NAME_MAX : CAPIO_SERVER_REQUEST_MAX_SIZE;
+                type == TYPE_HELLO ? MAX_HELLO_SIZE : CAPIO_SERVER_REQUEST_MAX_SIZE;
             if (type != TYPE_REQUEST && type != TYPE_REQUEST_WITH_FILE && type != TYPE_HELLO) {
                 LOG("Rejecting tailnet frame: invalid message type %u", type);
                 return false;
@@ -349,6 +356,19 @@ bool TailnetBackend::decode_frames(Connection &connection) {
         std::string request(request_begin, file_begin);
 
         if (type == TYPE_HELLO) {
+            const auto name_end = request.find('\0');
+            const std::string workflow =
+                name_end == std::string::npos ? std::string{} : request.substr(name_end + 1);
+            request.resize(std::min(name_end, request.size()));
+            if (workflow != workflow_name) {
+                // Discovery connects again at every poll
+                if (reported.insert(request).second) {
+                    CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
+                                     "Ignoring server %s: it is of the workflow '%s', not '%s'",
+                                     request.c_str(), workflow.c_str(), workflow_name.c_str());
+                }
+                return false;
+            }
             if (!connection.peer.empty() || find_peer(request) != nullptr) {
                 CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
                                  "Rejecting tailnet connection: duplicate hello from %s",
@@ -356,6 +376,8 @@ bool TailnetBackend::decode_frames(Connection &connection) {
                 return false;
             }
             connection.peer = std::move(request);
+            reported.erase(connection.peer);
+            reported.erase(connection.dialed_host);
             // INFO is green: the connection is established in both directions
             CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Successfully connected to server %s (%s)",
                              connection.peer.c_str(),
@@ -582,9 +604,8 @@ void TailnetBackend::dialed(const std::string &host, const int fd) {
     const std::lock_guard guard(lock);
     dialing.erase(host);
     if (fd >= 0) {
-        unreachable.erase(host);
         add_connection(fd, host);
-    } else if (unreachable.insert(host).second) {
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Unable to connect to %s", host.c_str());
+    } else if (reported.insert(host).second) {
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "No CAPIO server answers on %s", host.c_str());
     }
 }

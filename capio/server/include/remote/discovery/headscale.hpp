@@ -5,36 +5,23 @@
 #include <thread>
 #include <vector>
 
-/**
- * @brief A CAPIO peer found in the Headscale node list.
- */
+/// @brief A node of the tailnet: another CAPIO server, or a machine that runs none.
 struct HeadscalePeer {
-    /// Node name in Headscale, which is also the CAPIO node name (hostname) of the peer
+    /// Name of the node in the tailnet, which connect_to() takes
     std::string name;
-    /// Whether Headscale reports the node as connected to the control server
+    /// Whether Headscale reports the node as connected
     bool online = false;
     /// Tags of the node, e.g. "tag:capio"
     std::vector<std::string> tags;
 };
 
 /**
- * @brief Decode the answer of the Headscale REST gateway to `GET /api/v1/node`.
+ * @brief Decode the status of a tailnet node: the other nodes that it sees. The name is the first
+ * label of the `DNSName` of the node, or its `HostName` when there is none.
  *
- * Only the nodes that have the tag @p tag are returned, so that a Headscale shared with other uses
- * lists only the CAPIO servers. The name is the `givenName` of the node, or its
- * `name` when there is none.
- *
- * @param json Body of the HTTP answer.
- * @param tag Tag of the nodes of interest, e.g. "tag:capio"; empty accepts every node.
- * @throws std::runtime_error If @p json is not an answer of the node list.
- */
-std::vector<HeadscalePeer> parse_headscale_nodes(const std::string &json, const std::string &tag);
-
-/**
- * @brief Decode the status of a tailnet node: its peers, with the same filter of
- * parse_headscale_nodes(). The name is the first label of the `DNSName` of the peer, or its
- * `HostName` when there is none.
- *
+ * @param json The status, as Backend::status() returns it
+ * @param tag Tag of the nodes of interest, e.g. "tag:capio"; empty accepts every node
+ * @return The nodes with @p tag
  * @throws std::runtime_error If @p json is not a status.
  */
 std::vector<HeadscalePeer> parse_tailnet_status(const std::string &json, const std::string &tag);
@@ -49,37 +36,31 @@ std::vector<HeadscalePeer> parse_tailnet_status(const std::string &json, const s
 std::string headscale_peer_token(const std::string &own_token, const std::string &peer_name);
 
 /**
- * @brief Discovers CAPIO servers among the nodes of a Headscale tailnet.
+ * @brief Discovers the CAPIO servers among the nodes of a Headscale tailnet, for the tailnet
+ * backend.
  *
- * Nothing is advertised: joining the tailnet is what announces a server. The list of nodes is
- * read at every interval, and each node that is online, is not this one and has the configured tag
- * is handed to Backend::connect_to(). The list comes from the tailnet node of the backend
- * (Backend::status()), or, when an API key is given, from the REST gateway of Headscale.
+ * Nothing is advertised, and no key is needed: joining the tailnet is what announces a server. The
+ * tailnet node of the backend lists the others (Backend::status()) at every interval, and each one
+ * that is online is handed to Backend::connect_to(). The tailnet may have other machines, and
+ * servers of other workflows: the backend tells them apart when it connects. A tag, if one is
+ * configured, leaves them out before that.
  */
 class HeadscaleDiscoveryInterface : public DiscoveryInterface {
-    std::string url;
-    std::string api_key;
     std::string tag;
     std::thread *poll_thread = nullptr;
 
   public:
-    /**
-     * @param headscale_url Base URL of Headscale, used only with an API key
-     * @param headscale_api_key API key of Headscale (never logged); empty: ask the backend
-     * @param node_tag Only the nodes with this tag are CAPIO servers (empty: all)
-     * @throws std::runtime_error If there is an API key and no URL.
-     */
-    HeadscaleDiscoveryInterface(std::string headscale_url, std::string headscale_api_key,
-                                std::string node_tag);
+    /// @param node_tag Connect only to the nodes with this tag (empty: to all)
+    explicit HeadscaleDiscoveryInterface(std::string node_tag);
 
     ~HeadscaleDiscoveryInterface() override;
 
     /**
-     * @brief Start reading the node list of Headscale, and connect to the CAPIO servers in it.
-     * @param token Connection token of this server: its host is the name of this server in
-     * Headscale, and the tokens of the peers are made from it with their names
-     * @param adv_delay Delay in milliseconds between two reads of the node list
-     * @throws std::runtime_error If there is no API key and the backend is not a tailnet one.
+     * @brief Start listing the nodes of the tailnet, and connecting to them.
+     * @param token Connection token of this server: the tokens of the peers are made from it with
+     * their names
+     * @param adv_delay Delay in milliseconds between two reads of the list
+     * @throws std::runtime_error If the backend is not the tailnet one.
      */
     void start(const std::string &token, unsigned int adv_delay) override;
 

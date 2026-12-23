@@ -23,6 +23,7 @@
 #include "remote/backend/tailnet.hpp"
 #include "remote/remote_replies.hpp"
 #include "test_backend.hpp"
+#include "utils/capiocl_adapter.hpp"
 #include "utils/server_state.hpp"
 
 namespace {
@@ -282,7 +283,12 @@ void write_frame(int fd, unsigned char type, const std::string &request, uint64_
               static_cast<ssize_t>(frame.size()));
 }
 
-void hello(int fd, const std::string &name) { write_frame(fd, 3, name, name.size()); }
+/// The hello of the server @p name, of the workflow of the tests unless @p workflow names another
+void hello(int fd, const std::string &name,
+           const std::string &workflow = CapioCLEngine::get().getWorkflowName()) {
+    const std::string request = name + '\0' + workflow;
+    write_frame(fd, 3, request, request.size());
+}
 
 template <typename Condition> bool wait_until(Condition condition, int seconds = 10) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
@@ -308,7 +314,7 @@ bool closed_by_backend(int fd, int seconds = 5) {
     return false;
 }
 
-/// Reads the hello frame that the backend sends first, and returns the name in it
+/// Reads the hello frame that the backend sends first, and returns what is in it
 std::string read_hello(int fd) {
     unsigned char header[17];
     size_t have = 0;
@@ -354,7 +360,8 @@ TEST(TailnetBackendProtocolTest, aWellFormedPeerIsAcceptedAndItsRequestsDelivere
     RawFixture f;
     testing::internal::CaptureStdout();
     const int fd = f.connect();
-    EXPECT_EQ(read_hello(fd), "capio-b");
+    EXPECT_EQ(read_hello(fd),
+              std::string("capio-b") + '\0' + CapioCLEngine::get().getWorkflowName());
     hello(fd, "raw-peer");
     ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
     write_frame(fd, 1, "0005 ping", 9);
@@ -449,6 +456,34 @@ TEST(TailnetBackendProtocolTest, aPeerThatDisconnectsLeavesAndCanComeBack) {
     hello(fd, "raw-peer");
     EXPECT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
     close(fd);
+}
+
+/*
+ * Every server of a tailnet may be found, whatever its workflow: the hello tells them apart.
+ */
+TEST(TailnetBackendProtocolTest, aServerOfAnotherWorkflowIsNotAPeer) {
+    RawFixture f;
+    testing::internal::CaptureStdout();
+    for (int i = 0; i < 2; ++i) { // it is found again at every poll of the discovery
+        const int other = f.connect();
+        hello(other, "other-peer", "another workflow");
+        EXPECT_TRUE(closed_by_backend(other));
+        close(other);
+    }
+    const int nameless = f.connect();
+    write_frame(nameless, 3, "old-peer", 8); // no workflow
+    EXPECT_TRUE(closed_by_backend(nameless));
+    close(nameless);
+    const std::string output = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(f.server.get_nodes().size(), 1u);
+    const auto told = output.find("Ignoring server other-peer: it is of the workflow 'another");
+    ASSERT_NE(told, std::string::npos) << output;
+    EXPECT_EQ(output.find("Ignoring server other-peer", told + 1), std::string::npos);
+
+    const int same = f.connect();
+    hello(same, "raw-peer");
+    EXPECT_TRUE(wait_until([&] { return f.server.isConnected("raw-peer"); }));
+    close(same);
 }
 
 /*
