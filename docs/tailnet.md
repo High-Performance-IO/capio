@@ -17,7 +17,8 @@ exchange data over a private virtual network that only CAPIO sees:
   others. It never sees the data.
 - Each `capio_server` is a **userspace WireGuard node** (libtailscale): no root, no TUN device, no system-wide
   Tailscale, invisible to the rest of the machine.
-- **Discovery** reads the node list from Headscale, so servers find each other dynamically as they come and go.
+- **Discovery** asks the tailnet node inside the server which other machines it sees, so servers find each other as they
+  come and go. It needs no key.
 - NAT traversal comes for free. If a direct tunnel is impossible, the traffic goes through the DERP relay embedded in
   Headscale (still encrypted end to end).
 
@@ -48,7 +49,7 @@ Tested with Headscale **v0.29.8**. Pin the version you tested; the configuration
 
 [sslip.io](https://sslip.io) is a wildcard DNS service: the name `203-0-113-10.sslip.io` resolves to `203.0.113.10`, so
 you get a DNS name without owning a domain. Write your public IP with dashes and use that name wherever this guide says
-`hs.example.org`: in `server_url`, in `tls_letsencrypt_hostname`, and in the `control_url` and `headscale.url` of the
+`hs.example.org`: in `server_url`, in `tls_letsencrypt_hostname`, and in the `control_url` of the
 CAPIO servers.
 
 - sslip.io only provides the name. You still need a TLS certificate, and Headscale's built-in Let's Encrypt gets one for
@@ -81,7 +82,7 @@ answers from the terminal, so it works in a pipe.
 
 It asks for the public IP and DNS name (sslip.io if you have no domain), the names of the CAPIO workflows (each gets the
 tag `tag:<name>` in `tagOwners`), the access policy, and, with Authelia, the administrator's user name and password. At
-the end it prints the CAPIO configuration and the commands to tag a node or to create a tagged pre-auth key.
+the end it prints the CAPIO configuration and the commands to create a tagged pre-auth key or to tag a node.
 
 - Every question has an environment variable (`CAPIO_HS_*`, see `--help`), and `--yes` takes the defaults, to run it
   without asking (the password then needs `CAPIO_HS_ADMIN_PASSWORD`).
@@ -143,7 +144,9 @@ docker run --rm -v "$PWD/config:/etc/headscale:ro" -v "$PWD/lib:/var/lib/headsca
 
 ### Access policy: only CAPIO nodes talk to each other
 
-Without a policy every node can reach every other one. Create `config/policy.hujson`:
+Without a policy every node can reach every other one, and the CAPIO nodes need no tag. This policy closes the network:
+only the nodes tagged `tag:capio` reach each other, so **with it every CAPIO node must have the tag**. Create
+`config/policy.hujson`:
 
 ```jsonc
 {
@@ -222,20 +225,25 @@ create a new one before the next run. To revoke it early: `hs preauthkeys expire
 
 Reload the policy after editing it, without a restart: `docker kill -s HUP headscale`.
 
-### The nodes must be tagged
+### Tags: optional, and recommended
 
-The servers find each other **only if their nodes have the tag** `capio.discovery.config.headscale.tag`, which defaults
-to `tag:` and the name of the workflow (`CAPIO_WORKFLOW_NAME`, in lower case: `tag:capio` for `CAPIO`). Without it they
-still join, and Headscale shows them online, but each one silently ignores the other.
+Servers find each other **without tags**: each one connects to every machine that is online in the tailnet, the two tell
+each other the name of their workflow (`CAPIO_WORKFLOW_NAME`), and they stay connected only if it is the same. Machines
+that run no CAPIO server are ignored.
+
+A tag is worth having when the tailnet is not only for CAPIO:
+
+- The [access policy](#access-policy-only-capio-nodes-talk-to-each-other) can then let only the CAPIO nodes reach each
+  other. With that policy the tag is required.
+- With `capio.discovery.config.headscale.tag` set, a server contacts only the machines that have that tag. This is a
+  filter to save connections, not a protection: only the policy decides who can connect.
 
 There are two ways to give the tag:
 
-- A tagged pre-auth key (`--tags`): every node that joins with it has the tag.
+- **A tagged pre-auth key** (`--tags`, as above): every node that joins with it has the tag, with nothing to do by hand.
+  This is the simplest way.
 - By hand, after the node joined (for a node that logged in with the URL, which has no key):
   `hs nodes tag -i <node ID> -t tag:capio`. The tag stays, because a node without a key is not ephemeral.
-
-A server cannot ask for its tag itself: Headscale reads the tags that a node asks for only when it registers. For a
-tagged key, put the tag in `tagOwners` for the user that creates it.
 
 If your Headscale user is not `capio`, use its name in `tagOwners` (e.g. `"alice@"`) and its ID in the commands above.
 
@@ -247,14 +255,14 @@ versions; if the form has no tag field, use the command above):
 1. **Settings → Auth Keys → Create auth key**: choose the user, turn on **Reusable** and **Ephemeral**, and set the ACL
    tag `tag:capio`. Put this key in `auth_key` (section 3).
 2. **Access Control**, if you have a policy: check that it has the `tagOwners` and `acls` entries above.
-3. **Machines**, once the servers run: each one must show `tag:capio`. To tag a running one by hand, use its **⋯** menu,
+3. **Machines**, once the servers run: each one shows `tag:capio`. To tag a running one by hand, use its **⋯** menu,
    **Edit ACL tags**. This lasts only as long as the node, so create a tagged key for the next runs.
 
 ### Changing the key of a server that already joined
 
 A server keeps its identity in `state_dir` (default `.capio_tailnet`, in the directory it was started from), and may
-reuse it instead of registering with the new key. After replacing an untagged key, stop the server, delete that
-directory and start it again.
+reuse it instead of registering with the new key. To replace an untagged key with a tagged one, stop the server, delete
+its identity there (the subdirectory with the name of the server) and start it again.
 
 ## 2. Build CAPIO
 
@@ -269,7 +277,7 @@ cmake --build build
 
 | CMake option                     | Default | Meaning                                                                                       |
 |----------------------------------|---------|-----------------------------------------------------------------------------------------------|
-| `CAPIO_ENABLE_TAILNET`           | `OFF`   | The `tailnet` backend and the `headscale` discovery. Needs libcurl (`libcurl4-openssl-dev`). |
+| `CAPIO_ENABLE_TAILNET`           | `OFF`   | The `tailnet` backend and the `headscale` discovery.                                          |
 | `CAPIO_TAILNET_LIBTAILSCALE`     | `ON`    | With the flag above: the real network transport. `OFF` builds only the code and the tests.    |
 
 libtailscale (`tailscale.h` and `libtailscale`) is used if installed. Otherwise a pinned commit is downloaded and built, which needs
@@ -280,15 +288,17 @@ the **Go** toolchain (upstream asks for a very recent version, 1.27 at the time 
 On every node (the nodes need only outbound access to `hs.example.org`), with this configuration file:
 
 ```yaml
+capiocl:
+  workflow_name: CAPIO                    # the same on every server that must work together
 capio:
   backend:
     selected: tailnet
     config:
       - tailnet:
           control_url: https://hs.example.org
-          auth_key: "hskey-auth-..."      # the pre-auth key
+          auth_key: "hskey-auth-..."      # the pre-auth key; without it, the server prints a URL to log in
   discovery:
-    selected: headscale
+    selected: headscale                   # needed: the default discovery, mcast, does not see the tailnet
 ```
 
 ```bash
@@ -298,21 +308,24 @@ capio_server capio.yaml
 The key is a secret, and `capio_server --print-config` shows it. It can also come from the environment
 (`CAPIO_TAILNET_AUTHKEY`); when both are set, the file wins.
 
-A server finds the others by asking its own tailnet node which peers it sees, so the discovery needs no other key.
-
-#### Optional: read the node list from the REST API
-
-With an API key (`hs apikeys create --expiration 90d`) the discovery reads the node list from Headscale instead. An API
-key can administer the whole Headscale, so prefer to do without it:
+To contact only the machines with a tag, name it. It is never derived from the name of the workflow:
 
 ```yaml
   discovery:
     selected: headscale
     config:
       - headscale:
-          url: https://hs.example.org
-          api_key: "hskey-api-..."        # or CAPIO_HEADSCALE_API_KEY
+          tag: "tag:capio"
 ```
+
+### What the discovery does
+
+libtailscale gives a server its place in the network and its connections, but knows nothing of CAPIO: it does not say
+when to connect, nor to whom. The `headscale` discovery does. Every few seconds it reads the list of machines from the
+tailnet node of the server, and asks the backend to connect to those that are online. That is how a server that starts
+later, or comes back, joins the others. It works only with the `tailnet` backend.
+
+The names:
 
 The names:
 
@@ -320,8 +333,7 @@ The names:
   label, lower case, as a valid DNS name: `Node_1.cluster.org` becomes `node-1`). Set
   `capio.backend.config.tailnet.hostname` to choose another one. Names must be **unique**: Headscale renames a duplicate
   (`node1-1`), and the servers would no longer find each other by name.
-- The discovery connects to the nodes that have the tag `capio.discovery.config.headscale.tag` (default `tag:` and the
-  workflow name, in lower case): the names do not matter.
+- The discovery does not look at the names of the machines: the servers of a workflow are found whatever they are.
 - All servers listen on the same port (`capio.backend.config.tailnet.port`, default 7601).
 - `capio.backend.config.tailnet.auth_key` is optional. Without it (and without `CAPIO_TAILNET_AUTHKEY`) the server prints
   a URL and waits until you open it and add the node in Headscale: with OIDC configured in Headscale the URL asks you to
@@ -337,15 +349,16 @@ The names:
 Starting CAPIO with tailnet backend
 Tailnet backend listening as n1 on port 7601
 Server instance successfully started!
-Discovered server n2 (tailnet:n2:7601)                        <- yellow
+Discovered node n2 (tailnet:n2:7601)                          <- yellow
 Successfully connected to server n2 (outgoing)                   <- green
 ```
 
-The other server prints `Discovered server n1 ...` and `Successfully connected to server n1 (incoming)`. The
+`Discovered node` names every machine of the tailnet: one with no server is followed by `No CAPIO server answers on ...`,
+and one of another workflow by `Ignoring server ...`. The other server prints `Discovered node n1 ...` and `Successfully connected to server n1 (incoming)`. The
 server with the smaller name dials; the other waits. The lines of the embedded Go client (`tsnet running ...`) are also
 printed on startup.
 
-On the Headscale machine, `hs nodes list` shows the servers by their host name, tagged `tag:capio`, ephemeral and
+On the Headscale machine, `hs nodes list` shows the servers by their host name, with the tag of their key, ephemeral and
 connected. They disappear a few minutes after their server stops.
 
 ### Troubleshooting
@@ -353,10 +366,10 @@ connected. They disappear a few minutes after their server stops.
 | Symptom                                                         | Cause and fix                                                                                                     |
 |-----------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
 | `Tailnet backend failed: cannot join the tailnet`               | Wrong `control_url`, expired or mistyped `auth_key`, or no outbound access to Headscale.             |
-| `Headscale discovery failed: HTTP 401`                          | Wrong or expired `api_key`. The message is printed once per outage.                              |
-| `Headscale discovery failed: ...` with a TLS or connection error | `url` unreachable from this node, or the certificate is not valid yet (see the Let's Encrypt note above).         |
-| Servers are online in Headscale but never get `Discovered ...`  | A node does not have the discovery `tag`: see [the pre-auth key must be tagged](#the-pre-auth-key-must-be-tagged). Or the policy hides one from the other, or both have the same name. |
-| `Discovered ...` but no `Successfully connected`                | The policy blocks the port (check `tagOwners`, the tag on the key, and that the port is `capio.backend...tailnet.port`), or the other server is not running its backend. |
+| `Headscale discovery failed: ...`                               | The tailnet node of the server does not answer. The message is printed once, and the discovery goes on trying. |
+| Servers are online in Headscale but never get `Discovered node ...` | The policy hides one from the other: with a policy for tagged nodes, every node needs the [tag](#tags-optional-and-recommended). Or `capio.discovery.config.headscale.tag` is set, and the other node does not have it. |
+| `Ignoring server ...: it is of the workflow ...`               | The servers have different workflow names (`CAPIO_WORKFLOW_NAME`, or `capiocl.workflow_name`). With an empty name, the other server is of an older build. |
+| `Discovered node ...`, then `No CAPIO server answers on ...`   | That machine runs no CAPIO server, or the policy blocks the port (it must be `capio.backend.config.tailnet.port`). |
 | Works in the lab, not across sites                              | UDP 3478 or 443 closed on the Headscale machine, so there is no STUN and no relay. Check the firewall.            |
 | `Backend tailnet does not exist`                                | CAPIO was built without `-DCAPIO_ENABLE_TAILNET=ON`.                                                              |
 | `libtailscale support is not compiled in`                       | Built with `-DCAPIO_TAILNET_LIBTAILSCALE=OFF`.                                                                    |
@@ -380,6 +393,6 @@ docker run -d --name hs --network hsnet -v "$PWD/config:/etc/headscale:ro" -v "$
 - Use **ephemeral, tagged, short-lived** pre-auth keys and the ACL above, so that only CAPIO nodes reach each other.
 - The REST API of Headscale is served on the same public port as the nodes, and an API key gives full administration of
   it: the servers do not need one.
-- `auth_key` (and `api_key`, if used) is in the configuration file or the environment: keep the file readable only by
+- `auth_key` is in the configuration file or the environment: keep the file readable only by
   the user running the server.
 - The state directory (`state_dir`) contains the private key of the node: keep it private to the user running the server.

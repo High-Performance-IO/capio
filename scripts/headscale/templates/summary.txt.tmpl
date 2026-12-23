@@ -24,7 +24,13 @@ CAPIO server configuration (capio_server capio.yaml):
 
 {{#if AUTHELIA}}
 Without an auth_key the server prints a URL at its first start: open it, log in with Authelia, and
-the node joins. The node must then get the tag {{FIRST_TAG}}. To tag it:
+the node joins.
+{{#if ACL_CAPIO}}
+The access policy lets only the tagged servers reach each other, so tag the node {{FIRST_TAG}}:
+{{/if}}
+{{#if ACL_ALL}}
+The access policy needs no tag. To give the node the tag {{FIRST_TAG}} all the same:
+{{/if}}
 
   cd {{DIR}} && docker compose exec headscale headscale nodes list
   docker compose exec headscale headscale nodes tag -i <ID> -t {{FIRST_TAG}}

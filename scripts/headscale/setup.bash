@@ -96,7 +96,7 @@ ask_secret() {
     printf -v "$name" '%s' "$first"
 }
 
-# tag_of NAME : the Headscale tag of a workflow, as the server derives it
+# tag_of NAME : the Headscale tag for the servers of a workflow
 tag_of() {
     printf 'tag:%s' "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g')"
 }
@@ -144,13 +144,13 @@ ask BASE_DOMAIN "Name of the private network (MagicDNS), not under $HOST" "$DEFA
     '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$'
 
 step "CAPIO"
-say "The servers of a workflow find each other by the tag 'tag:<workflow name>'."
+say "Each workflow gets a tag, 'tag:<workflow name>', which the policy can use for its servers."
 ask WORKFLOWS "Names of the CAPIO workflows (CAPIO_WORKFLOW_NAME), separated by commas" \
     "$DEFAULT_WORKFLOWS" '^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*$'
 ask CAPIO_PORT "Port on which the CAPIO servers listen in the network" "$DEFAULT_CAPIO_PORT" \
     '^[0-9]{1,5}$'
 say "Access policy: 'all' lets every node reach every other, 'capio' lets only the tagged"
-say "servers reach each other, on that port."
+say "servers reach each other, on that port: every server must then have its tag."
 ask ACL "Access policy (all/capio)" "$DEFAULT_ACL" '^(all|capio)$'
 
 step "Login"

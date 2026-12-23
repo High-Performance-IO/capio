@@ -28,12 +28,12 @@ warning.
 - `capio.backend.config.tailnet.control_url`, `.auth_key`, `.hostname`, `.port`, `.state_dir`: `tailnet` options (only if built with `CAPIO_ENABLE_TAILNET`, see
   [Tailnet](tailnet.md)).
 - `capio.discovery.selected`: How servers find each other: `mcast` (default), `fs` (token files on a shared
-  filesystem) or `headscale` (the node list of a Headscale server, only if built with `CAPIO_ENABLE_TAILNET`).
+  filesystem) or `headscale` (the machines of the tailnet: only with the `tailnet` backend, if built with `CAPIO_ENABLE_TAILNET`).
 - `capio.discovery.config.mcast.address`, `.port`: Multicast discovery address and port (default `224.0.0.2`,
   `22334`).
 - `capio.discovery.config.fs.token_directory`: Token directory for `fs` discovery (default `.capio_tokens/`).
-- `capio.discovery.config.headscale.tag`, `.url`, `.api_key`: Tag of the CAPIO servers (default `tag:` and the
-  workflow name, in lower case, e.g. `tag:capio` for `CAPIO`) for `headscale` discovery; optionally, Headscale server and API key to read the node list from its REST API.
+- `capio.discovery.config.headscale.tag`: Optional tag, e.g. `tag:capio`: `headscale` discovery then connects only to the
+  machines that have it (default empty: it asks every machine of the tailnet).
 - `capio.location.query_timeout_ms`: How long a file lookup waits for the other servers to answer (default 5000).
 - `capio.location.requery_interval_ms`: How often a server waiting for a file to be created asks again (default 500).
 - `capio.polling.max_interval_ms`: Longest pause between two checks of a server waiting for a file, its data or its
@@ -90,23 +90,20 @@ ignored.
 The `tailnet` backend runs the traffic between servers on a private virtual network that only CAPIO sees: each server
 joins your [Headscale](https://github.com/juanfont/headscale) as a userspace WireGuard node (through
 [libtailscale](https://github.com/tailscale/libtailscale)), with no root, no TUN device and no system-wide Tailscale.
-Servers find each other through the node list of Headscale (`capio.discovery.selected=headscale`).
+Servers find each other among the machines of the tailnet (`capio.discovery.selected=headscale`).
 
-It is **not built by default**: configure with `-DCAPIO_ENABLE_TAILNET=ON` (needs libcurl, and Go to build
+It is **not built by default**: configure with `-DCAPIO_ENABLE_TAILNET=ON` (needs Go to build
 libtailscale). Without it, the keys of this section are accepted and ignored, and asking for the `tailnet` backend
 or the `headscale` discovery gives a warning and falls back (to `none`, and to `fs`).
 
 - `capio.backend.config.tailnet.control_url`, `.auth_key`, `.hostname`, `.port`, `.state_dir`: URL of Headscale, the
   pre-auth key to join it, name of this server in the tailnet (default: the host name of the machine, as for the other
   backends), port on which every server listens (default 7601), and where the node keeps its state.
-- `capio.discovery.config.headscale.tag`: tag of the nodes that are CAPIO servers (default `tag:` and the name of the
-  workflow, in lower case). The nodes get it from their pre-auth key, or by hand in Headscale. No key is needed for the discovery: each
-  server asks its own tailnet node for its peers.
+- `capio.discovery.config.headscale.tag`: optional. The servers of a workflow find each other without it, as they tell
+  each other its name when they connect. With a tag, only the machines that have it are contacted; they get it from their
+  pre-auth key, or by hand in Headscale.
 - `auth_key` is optional too: without it, the server prints a URL to open to add the node (see [Tailnet](tailnet.md)).
-- `capio.discovery.config.headscale.url`, `.api_key`: optional, to read the node list from the REST API of Headscale
-  instead.
-- `auth_key` and `api_key` are secrets: they can also be given as `CAPIO_TAILNET_AUTHKEY` and
-  `CAPIO_HEADSCALE_API_KEY` (the file wins), and `--print-config` shows them.
+  It is a secret: it can also be given as `CAPIO_TAILNET_AUTHKEY` (the file wins), and `--print-config` shows it.
 
 See [Tailnet](tailnet.md) for how to deploy Headscale on a machine with a public IP, and how to run the servers.
 
@@ -125,8 +122,7 @@ See [Tailnet](tailnet.md) for how to deploy Headscale on a machine with a public
 - `CAPIO_METADATA_DIR`: Counters of `on_close:N`, shared by the servers (default: the directory of `capio.root`).
 - `CAPIO_FILE_INIT_SIZE`: Bytes preallocated for each new file (default: 4GB).
 - `CAPIO_PREFETCH_DATA_SIZE`: If set, data transfers between servers are at least this many bytes.
-- `CAPIO_TAILNET_AUTHKEY`, `CAPIO_HEADSCALE_API_KEY`: Pre-auth key of the `tailnet` backend and API key of the
-  `headscale` discovery (see [Tailnet](#tailnet)).
+- `CAPIO_TAILNET_AUTHKEY`: Pre-auth key of the `tailnet` backend (see [Tailnet](#tailnet)).
 - `CAPIO_MTCL_ADVERTISE_HOST`: Address the other servers use to reach this one with the `mtcl` backend (default: the
   hostname). See [Backends](#backends).
 
