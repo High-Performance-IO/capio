@@ -511,6 +511,12 @@ bool MTCLBackend::interrupt() {
     return true;
 }
 
+/** @brief Looks for one peer, without copying the names of all of them as get_nodes() does. */
+bool MTCLBackend::isConnected(const std::string &server) {
+    const std::shared_lock lock(open_connections_lock);
+    return server == node_name || open_connections.count(server) != 0;
+}
+
 /** @brief Returns a locked snapshot containing this node and every connected peer. */
 const std::set<std::string> MTCLBackend::get_nodes() {
     std::set nodes{node_name};
