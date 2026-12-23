@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include "calf/SyscallLogger.h"
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <thread>
@@ -69,6 +71,7 @@ class CapioOpenTest : public testing::Test {
 };
 
 TEST_F(CapioOpenTest, FailedExclusiveCreateClosesThePlaceholderDescriptor) {
+    DISABLE_LOGGER();
     const auto path = PathResolver::capioDir() / "exclusive";
     ASSERT_TRUE(PathResolver::isCapioPath(path));
     const int before = descriptorCount();
@@ -76,6 +79,7 @@ TEST_F(CapioOpenTest, FailedExclusiveCreateClosesThePlaceholderDescriptor) {
 
     for (int i = 0; i < 3; ++i) {
         std::thread responder([this] {
+            DISABLE_LOGGER();
             thread_context  = context;
             cache           = &context->getCache();
             client_requests = &context->getRequests();
