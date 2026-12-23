@@ -51,6 +51,11 @@ Write a CAPIO-CL configuration file to inject streaming into your workflow. Refe
 
 Here `reader` can read `file0.dat` as soon as `writer` closes it, and `file1.dat` once `writer` terminates.
 
+A directory (`dirname`) with the rule `on_n_files` is complete when it has `n_files` entries, whatever the rule of its
+files. With `libcapio_posix.so`, one with `on_close` or `on_termination` is complete when its producer terminates, and
+has `n_files` entries if that is given. Until then, a client that lists a `no_update` directory gets the entries as
+they appear, and waits for the next one.
+
 ### Home node of a file
 
 With several nodes, every file is held by one server, its home. By default (`create`) it is the server of the first
