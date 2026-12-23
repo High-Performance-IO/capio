@@ -148,6 +148,14 @@ void ReadCache::flush(const int fd) {
     }
 }
 
+off64_t ReadCache::_serverLost(const int fd, const off64_t offset, const off64_t copied) {
+    if (copied == 0) {
+        return -EIO;
+    }
+    fd_table->setOffset(fd, offset + copied);
+    return copied;
+}
+
 off64_t ReadCache::read(int fd, void *buffer, off64_t count, bool is_getdents, bool is64bit) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, count=%ld, is_getdents=%s, is64bit=%s)", fd,
               count, is_getdents ? "true" : "false", is64bit ? "true" : "false");
@@ -206,6 +214,9 @@ off64_t ReadCache::read(int fd, void *buffer, off64_t count, bool is_getdents, b
             if (end_of_read == CAPIO_REPLY_BAD_DESCRIPTOR) {
                 return -EBADF;
             }
+            if (end_of_read == CAPIO_REPLY_SERVER_LOST) {
+                return _serverLost(fd, file_offset, remaining_bytes);
+            }
             // The server sends what follows the bytes taken from the cache, already copied
             bytes_read             = end_of_read - file_offset;
             const off64_t received = bytes_read - remaining_bytes;
@@ -219,6 +230,9 @@ off64_t ReadCache::read(int fd, void *buffer, off64_t count, bool is_getdents, b
                                       : client_requests->read(fd, _max_line_size);
             if (end_of_read == CAPIO_REPLY_BAD_DESCRIPTOR) {
                 return -EBADF;
+            }
+            if (end_of_read == CAPIO_REPLY_SERVER_LOST) {
+                return _serverLost(fd, file_offset, remaining_bytes);
             }
             LOG("request return value is %ld", end_of_read);
             const off64_t size = end_of_read - file_offset - remaining_bytes;

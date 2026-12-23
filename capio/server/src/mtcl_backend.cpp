@@ -1,5 +1,6 @@
 #include "remote/backend/mtcl.hpp"
 #include "remote/discovery.hpp"
+#include "remote/remote_replies.hpp"
 #include "utils/common.hpp"
 #include "utils/runtime_configuration.hpp"
 
@@ -215,6 +216,7 @@ RemoteRequest MTCLBackend::read_next_request() {
     pending_file.reset();
     while (continue_execution) {
         cleanup_completed_sends();
+        report_lost();
         auto handle = MTCL::Manager::getNext(std::chrono::microseconds(thread_sleep_times));
         if (!handle.isValid()) {
             continue;
@@ -423,6 +425,24 @@ void MTCLBackend::remove_connection(const std::string &hostname) {
         return;
     }
     open_connections.erase(connection);
+    lost.push_back(hostname);
+}
+
+/**
+ * @brief Tells the server of the peers removed since the last call.
+ *
+ * Only the listening thread calls it: a send may fail in a thread that holds the locks which
+ * answering the clients takes.
+ */
+void MTCLBackend::report_lost() {
+    std::vector<std::string> gone;
+    {
+        const std::unique_lock lock(open_connections_lock);
+        gone.swap(lost);
+    }
+    for (const auto &hostname : gone) {
+        remote_replies->serverLost(hostname);
+    }
 }
 
 std::string make_advertisement_token(const std::string &proto, const std::string &port,
@@ -483,6 +503,12 @@ MTCLBackend::~MTCLBackend() {
  */
 void MTCLBackend::handshake_servers() {
     discovery_service->start(advertisement_token, std::max(1, thread_sleep_times / 1000));
+}
+
+/** @brief Ends the receive loop: it looks at the flag after each wait for an event. */
+bool MTCLBackend::interrupt() {
+    continue_execution = false;
+    return true;
 }
 
 /** @brief Returns a locked snapshot containing this node and every connected peer. */

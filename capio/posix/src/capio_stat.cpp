@@ -79,6 +79,9 @@ CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat
             if (file.st_size == -1) {
                 return -ENOENT;
             }
+            if (file.st_size == CAPIO_REPLY_SERVER_LOST) {
+                return -EIO;
+            }
 
             if (file.st_size == CAPIO_REPLY_EXCLUDED) {
                 return CAPIO_TO_KERNEL;
@@ -203,6 +206,9 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
         if (file.st_size == -1) {
             return -ENOENT;
         }
+        if (file.st_size == CAPIO_REPLY_SERVER_LOST) {
+            return -EIO;
+        }
         if (file.st_size == CAPIO_REPLY_EXCLUDED) {
             return CAPIO_TO_KERNEL;
         }
@@ -225,6 +231,9 @@ CPResult_t CapioStat::fstat(int fd, struct stat *statbuf) {
             const auto file = client_requests->fstat(fd);
             if (file.st_size == -1) {
                 return -ENOENT;
+            }
+            if (file.st_size == CAPIO_REPLY_SERVER_LOST) {
+                return -EIO;
             }
             if (statbuf == nullptr) { // the file is not on disk: the kernel cannot tell
                 return -EFAULT;

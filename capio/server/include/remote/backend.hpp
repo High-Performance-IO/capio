@@ -51,9 +51,22 @@ class Backend {
     virtual const std::set<std::string> get_nodes();
 
     /**
+     * @brief Whether a request to another server can reach it now.
+     * @param server Name of the server
+     * @return Whether it is one of get_nodes() (the default)
+     */
+    [[nodiscard]] virtual bool isConnected(const std::string &server);
+
+    /**
      * Handshake the server applications
      */
     virtual void handshake_servers() = 0;
+
+    /**
+     * @brief The server stops: make read_next_request() return, now and at every later call.
+     * @return Whether the backend can do it (by default it cannot)
+     */
+    virtual bool interrupt();
 
     /**
      * Read the next message from the incoming queue

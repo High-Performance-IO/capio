@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <deque>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <typeinfo>
 
 #include "child.hpp"
@@ -74,7 +77,7 @@ TEST(SelectBackendTest, TheConfigurationNamesTheBackend) {
 TEST(RemoteListenerTest, ANoneBackendHasNoListener) {
     NoneBackend none(0, nullptr);
     ScopedTestBackend scoped(&none);
-    capio_remote_listener(); // returns at once: no other server can send anything
+    RemoteListener::run(); // returns at once: no other server can send anything
 }
 
 TEST(RemoteListenerTest, RequestsGoToTheirHandlersAndInvalidOnesAreIgnored) {
@@ -82,11 +85,46 @@ TEST(RemoteListenerTest, RequestsGoToTheirHandlersAndInvalidOnesAreIgnored) {
     ScopedTestBackend scoped(&scripted);
     scripted.script = {"9999 a code past the last one", "abcd not a code",
                        "0006 /listener/announced"};
-    EXPECT_THROW(capio_remote_listener(), std::runtime_error);
+    EXPECT_THROW(RemoteListener::run(), std::runtime_error);
     // The announce made the sender the home of the file
     EXPECT_EQ(home_node_service->getHome("/listener/announced"),
               std::optional<std::string>("peer"));
     home_node_service->forget("/listener/announced", "peer");
+}
+
+/*
+ * As the server does when it terminates. In a child: the listener is stopped for good.
+ */
+TEST(RemoteListenerTest, TheListenerEndsWhenTheServerStops) {
+    EXPECT_EQ(run_in_child([] {
+                  /// No request arrives until it is interrupted, then they all are empty
+                  class IdleBackend : public RecordingBackend {
+                      std::atomic_bool interrupted{false};
+
+                    public:
+                      std::atomic_int empty{0};
+                      RemoteRequest read_next_request() override {
+                          while (!interrupted) {
+                              std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                          }
+                          ++empty;
+                          return {std::string{}, std::string{}};
+                      }
+                      bool interrupt() override {
+                          interrupted = true;
+                          return true;
+                      }
+                  };
+                  IdleBackend idle;
+                  backend = &idle;
+                  std::thread listener(RemoteListener::run);
+                  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                  EXPECT_TRUE(RemoteListener::stop(std::chrono::seconds(5)));
+                  listener.join();
+                  EXPECT_EQ(idle.empty, 1);
+                  backend = nullptr;
+              }),
+              0);
 }
 
 TEST(StorageAllocatorTest, ARequestLargerThanTheMemoryIsCapped) {

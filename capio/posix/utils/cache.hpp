@@ -126,6 +126,18 @@ class ReadCache {
      */
     static void _read(Line &line, void *buffer, const off64_t count);
 
+    /**
+     * End a read whose data the server cannot get, because the server that holds the file is gone.
+     * What was already copied from the cache is returned as a short read: the offset must follow
+     * it, as that of the server does. The next read fails.
+     *
+     * @param fd
+     * @param offset the offset of @p fd before the read
+     * @param copied the bytes already copied
+     * @return @p copied, or -EIO if it is 0
+     */
+    static off64_t _serverLost(const int fd, const off64_t offset, const off64_t copied);
+
   protected:
     /**
      * The queue has the number and the size of lines, and the workflow name, of the configuration.

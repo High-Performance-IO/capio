@@ -8,6 +8,7 @@
 #include "handlers.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/remote_replies.hpp"
 #include "remote/requests.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -86,7 +87,8 @@ inline void remote_location_answer_handler(const RemoteRequest &request) {
     home_node_service->receiveAnswer(query_id, holds != 0, request.get_source());
 }
 
-/// Another server asks this one, the home, to unlink a file: "<tid> <path>"
+/// Another server asks this one, the home, to unlink a file: "<id> <path>", with -1 if
+/// nobody waits for the reply
 inline void remote_unlink_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
@@ -115,22 +117,26 @@ inline void remote_unlink_handler(const RemoteRequest &request) {
     backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
 
-/// The home answers an unlink: "<tid> <result> <path>"
+/// The home answers an unlink: "<id> <result> <path>"
 inline void remote_unlink_reply_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
-    int tid;
+    int id;
     long result;
-    const int fields = sscanf(request.get_content(), "%d %ld", &tid, &result);
+    const int fields = sscanf(request.get_content(), "%d %ld", &id, &result);
     if (fields < 1) {
         LOG("malformed unlink reply");
         return; // no client to answer
     }
+    const auto tid = remote_replies->arrived(id);
+    if (!tid) {
+        return;
+    }
     // Nobody confirmed the unlink: the client is told the file does not exist
-    client_manager->replyToClient(tid, fields == 2 ? result : -1);
+    client_manager->replyToClient(*tid, fields == 2 ? result : -1);
 }
 
-/// Another server asks this one, the home, to rename a file: "<tid> <old size> <old path><new
+/// Another server asks this one, the home, to rename a file: "<id> <old size> <old path><new
 /// path>", with no new path if the file leaves CAPIO_DIR
 inline void remote_rename_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
@@ -162,33 +168,37 @@ inline void remote_rename_handler(const RemoteRequest &request) {
     backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
 
-/// The home answers a rename: "<tid> <result> <old size> <old path><new path>"
+/// The home answers a rename: "<id> <result> <old size> <old path><new path>"
 inline void remote_rename_reply_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
-    int tid, path_start = 0;
+    int id, path_start = 0;
     long result;
     std::size_t old_size;
     const int fields =
-        sscanf(request.get_content(), "%d %ld %zu %n", &tid, &result, &old_size, &path_start);
+        sscanf(request.get_content(), "%d %ld %zu %n", &id, &result, &old_size, &path_start);
     if (fields < 1) {
         LOG("malformed rename reply");
         return; // no client to answer
+    }
+    const auto tid = remote_replies->arrived(id);
+    if (!tid) {
+        return;
     }
     const std::string paths(fields == 3 && path_start != 0 ? request.get_content() + path_start
                                                            : "");
     if (fields < 3 || path_start == 0 || paths.size() < old_size) {
         LOG("malformed rename reply");
         // Nobody confirmed the rename: the client is told the file does not exist
-        client_manager->replyToClient(tid, 1);
+        client_manager->replyToClient(*tid, 1);
         return;
     }
     const std::filesystem::path oldpath = paths.substr(0, old_size);
     const std::filesystem::path newpath = paths.substr(old_size);
     if (const auto c_file = storage_manager->tryGet(oldpath)) {
-        c_file->get().finishRename(tid, result, newpath);
+        c_file->get().finishRename(*tid, result, newpath);
     } else {
-        client_manager->replyToClient(tid, result); // dropped here meanwhile
+        client_manager->replyToClient(*tid, result); // dropped here meanwhile
     }
 }
 
