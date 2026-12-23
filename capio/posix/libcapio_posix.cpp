@@ -1,4 +1,5 @@
 #include <array>
+#include <cerrno>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -6,6 +7,8 @@
 
 #include <cxxabi.h>
 #include <pthread.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
 
 #include "common/syscall.hpp"
 
@@ -21,6 +24,47 @@
 #ifdef CAPIO_LOG
 #include "syscallnames.h"
 #endif
+
+// These C linkage wrappers are required because the dynamic loader calls the symbols directly.
+// Going through libc would re-enter libsyscall_intercept while CAPIO is creating its first queues.
+
+/**
+ * @brief Map memory without re-entering libsyscall_intercept.
+ *
+ * @param address the requested address, or nullptr
+ * @param length the length of the mapping
+ * @param protection the memory protection
+ * @param flags the mapping flags
+ * @param fd the backing file descriptor, or -1 for anonymous memory
+ * @param offset the offset in the backing file
+ * @return the mapped address, or MAP_FAILED with errno set
+ */
+extern "C" void *mmap(void *address, size_t length, int protection, int flags, int fd,
+                      off_t offset) noexcept {
+    const long result =
+        syscall_no_intercept(SYS_mmap, address, length, protection, flags, fd, offset);
+    if (result < 0 && result >= -4095) {
+        errno = static_cast<int>(-result);
+        return MAP_FAILED;
+    }
+    return reinterpret_cast<void *>(result);
+}
+
+/**
+ * @brief Unmap memory without re-entering libsyscall_intercept.
+ *
+ * @param address the address of the mapping
+ * @param length the length of the mapping
+ * @return zero on success, or -1 with errno set
+ */
+extern "C" int munmap(void *address, size_t length) noexcept {
+    const long result = syscall_no_intercept(SYS_munmap, address, length);
+    if (result < 0 && result >= -4095) {
+        errno = static_cast<int>(-result);
+        return -1;
+    }
+    return 0;
+}
 
 std::string Interceptor::demangledName(const std::exception &exception) {
     int status;
