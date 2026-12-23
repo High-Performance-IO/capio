@@ -43,6 +43,8 @@ MPIBackend::~MPIBackend() {
 
 const std::set<std::string> MPIBackend::get_nodes() { return nodes; }
 
+bool MPIBackend::isConnected(const std::string &server) { return nodes.count(server) != 0; }
+
 void MPIBackend::handshake_servers() {
     START_LOG(gettid(), "call()");
 

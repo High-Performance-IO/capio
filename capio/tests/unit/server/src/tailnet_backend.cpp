@@ -250,6 +250,46 @@ TEST(TailnetBackendTest, onlyTheSmallerNameDials) {
     EXPECT_EQ(a.get_nodes().size(), 2u);
 }
 
+/*
+ * The server with the larger name does not connect, but makes one short connection if the other
+ * server does not connect in time: it opens the tunnel for both.
+ */
+TEST(TailnetBackendTest, theLargerNameKnocksOnceIfThePeerDoesNotConnect) {
+    class CountingTransport : public FakeTransport {
+        std::atomic_int &dials;
+
+      public:
+        CountingTransport(FakeTailnet &network, std::atomic_int &dials_)
+            : FakeTransport(network, "capio-b"), dials(dials_) {}
+        int dial(const std::string &target, const unsigned int port) override {
+            const int fd = FakeTransport::dial(target, port);
+            ++dials;
+            return fd;
+        }
+    };
+    TestableTailnetBackend::Liveness liveness;
+    liveness.knock = std::chrono::milliseconds(200);
+    std::atomic_int dials{0};
+    FakeTailnet network;
+    NamedTailnetBackend a(network, "capio-a");
+    TestableTailnetBackend b(std::make_unique<CountingTransport>(network, dials), "capio-b", 7601,
+                             liveness);
+    Pump pump_a(a), pump_b(b);
+
+    b.connect_to("tailnet:capio-a:7601");
+    b.connect_to("tailnet:capio-a:7601");
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(dials, 0) << "it did not wait for the peer";
+    for (int i = 0; i < 20; ++i) { // as the discovery does
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        b.connect_to("tailnet:capio-a:7601");
+    }
+    EXPECT_EQ(dials, 1);
+    // It is not a connection between servers
+    EXPECT_EQ(a.get_nodes().size(), 1u);
+    EXPECT_EQ(b.get_nodes().size(), 1u);
+}
+
 TEST(TailnetBackendTest, sendingToAnUnknownPeerIsIgnoredAndBadArgumentsThrow) {
     FakeTailnet network;
     NamedTailnetBackend a(network, "capio-a");
@@ -513,12 +553,13 @@ TEST(TailnetBackendProtocolTest, aClientThatWaitsForAPeerThatLeavesGetsAnError) 
     hello(fd, "raw-peer");
     ASSERT_TRUE(wait_until([&] { return f.server.isConnected("raw-peer"); }));
 
-    ASSERT_TRUE(remote_replies->expect(client.tid, "raw-peer", RemoteReplies::Kind::VALUE));
+    ASSERT_TRUE(remote_replies->expect(client.tid, "raw-peer", RemoteReplies::ReplyFormat::NUMBER));
     EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
     close(fd);
     EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
 
-    EXPECT_FALSE(remote_replies->expect(client.tid, "raw-peer", RemoteReplies::Kind::VALUE));
+    EXPECT_FALSE(
+        remote_replies->expect(client.tid, "raw-peer", RemoteReplies::ReplyFormat::NUMBER));
     EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
 }
 

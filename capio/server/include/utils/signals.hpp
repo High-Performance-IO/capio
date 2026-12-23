@@ -35,7 +35,7 @@ inline void sig_term_handler(int signum, siginfo_t *info, void *ptr) {
             // the teardown itself raised a fault: running it again cannot succeed
             _exit(EXIT_FAILURE);
         }
-        if (signum == SIGTERM || signum == SIGINT || signum == SIGQUIT || signum == SIGPIPE) {
+        if (signum == SIGTERM || signum == SIGINT || signum == SIGQUIT) {
             return; // shutdown already in progress on another thread
         }
         // a fault on another thread while shutting down: park it until exit() ends the process
@@ -71,7 +71,7 @@ inline void sig_term_handler(int signum, siginfo_t *info, void *ptr) {
 
     // free all the memory used
     discovery_service->stop();
-    // It answers the other servers from the managers freed below
+    // The handlers of the other servers' requests use the managers that are freed below
     RemoteListener::stop(std::chrono::seconds(2));
     delete client_manager;
     delete storage_manager;
@@ -86,6 +86,8 @@ inline void sig_term_handler(int signum, siginfo_t *info, void *ptr) {
     exit(EXIT_SUCCESS);
 }
 
+/// @brief Install sig_term_handler() for the termination signals and the faults, and ignore
+/// SIGPIPE.
 inline void setup_signal_handlers() {
     START_LOG(gettid(), "call()");
     static struct sigaction sigact;
@@ -98,8 +100,13 @@ inline void setup_signal_handlers() {
     res                 = res | sigaction(SIGFPE, &sigact, nullptr);
     res                 = res | sigaction(SIGSEGV, &sigact, nullptr);
     res                 = res | sigaction(SIGQUIT, &sigact, nullptr);
-    res                 = res | sigaction(SIGPIPE, &sigact, nullptr);
     res                 = res | sigaction(SIGINT, &sigact, nullptr);
+    // A write to a connection that another server has closed must fail with EPIPE, and not end this
+    // server
+    static struct sigaction ignore;
+    memset(&ignore, 0, sizeof(ignore));
+    ignore.sa_handler = SIG_IGN;
+    res               = res | sigaction(SIGPIPE, &ignore, nullptr);
     if (res == -1) {
         ERR_EXIT("sigaction for SIGTERM");
     }

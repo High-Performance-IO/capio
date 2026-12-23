@@ -5,6 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -108,6 +109,8 @@ class TailnetBackend : public Backend {
         std::chrono::milliseconds heartbeat{3000};
         /// A peer that sent nothing, not even heartbeats, for this long is removed
         std::chrono::milliseconds timeout{15000};
+        /// How long to wait for a peer to connect before must_knock() returns true
+        std::chrono::milliseconds knock{1500};
     };
 
     /// Workflow of this server: only the servers of the same one are peers
@@ -167,6 +170,14 @@ class TailnetBackend : public Backend {
     std::vector<std::unique_ptr<Connection>> connections;
     /// Hosts that a thread is dialing
     std::set<std::string> dialing;
+    /// @brief A host that should connect to this server, and has not done so yet
+    struct Awaited {
+        std::chrono::steady_clock::time_point first; ///< When it was first seen online
+        std::chrono::steady_clock::time_point last;  ///< When it was last seen online
+        bool knocked;                                ///< Whether must_knock() returned true
+    };
+    /// The hosts that should connect to this server, by name
+    std::map<std::string, Awaited> awaited;
     /// Hosts that do not answer, and servers of other workflows, that the user was told of
     std::set<std::string> reported;
     std::deque<ReadyFrame> ready;
@@ -183,7 +194,25 @@ class TailnetBackend : public Backend {
                     size_t file_len, const std::string &target);
     Connection *find_peer(const std::string &peer);
     /// A dial of @p host ended, with the connection @p fd, or -1
-    void dialed(const std::string &host, int fd);
+    /// @param host Name of the host
+    /// @param fd The connection
+    /// @param connects false if the dial was only made to open the tunnel, see must_knock()
+    void dialed(const std::string &host, int fd, bool connects);
+    /**
+     * @brief Decide whether to open a short connection to a host that should connect to this
+     * server.
+     *
+     * When two nodes have just joined the tailnet, the first packets between them are often lost,
+     * because neither knows yet where to reach the other. WireGuard then waits 5 seconds before it
+     * tries again. Each side has its own timer, so a connection attempt from this side, made a
+     * little later, opens the tunnel for both. The attempt of the host, which is still waiting,
+     * then succeeds immediately.
+     *
+     * @param host Name of the host, which the discovery has just reported as online
+     * @return true once each time the host comes online, if it has not connected within
+     * Liveness::knock
+     */
+    bool must_knock(const std::string &host);
     void add_connection(int fd, std::string dialed_host);
     /// Only the listening thread removes connections, so that it knows of a loss before it reads
     /// the next connection of the same peer

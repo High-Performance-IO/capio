@@ -41,9 +41,10 @@ void CapioRemoteFile::close() const {
 
 void CapioRemoteFile::unlink(const int tid) const {
     START_LOG(gettid(), "call(tid=%d, path=%s)", tid, _path.c_str());
-    int id = -1; // no reply: nobody waits
+    int id = -1; // no reply is needed
     if (tid >= 0) {
-        const auto expected = remote_replies->expect(tid, _home, RemoteReplies::Kind::VALUE);
+        const auto expected =
+            remote_replies->expect(tid, _home, RemoteReplies::ReplyFormat::NUMBER);
         if (!expected) {
             return;
         }
@@ -56,7 +57,7 @@ void CapioRemoteFile::unlink(const int tid) const {
 void CapioRemoteFile::rename(const int tid, const std::filesystem::path &newpath) const {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
               newpath.c_str());
-    const auto id = remote_replies->expect(tid, _home, RemoteReplies::Kind::VALUE);
+    const auto id = remote_replies->expect(tid, _home, RemoteReplies::ReplyFormat::NUMBER);
     if (!id) {
         return;
     }

@@ -44,10 +44,10 @@ whose name sorts first. A server producing a file held elsewhere sends the home 
 <size> <path>` and the data), its closes (`CLOSE <path>`) and its commit on termination (`COMMIT <path>`). Only the home unlinks or renames a file: the other servers send it the request
 (`UNLINK <id> <path>`, `RENAME <id> <old size> <old path><new path>`), and its reply answers the client.
 
-A request that a client waits on has a number, the `<id>`, which comes back with the reply:
-`RemoteReplies` (`remote_replies.hpp`) keeps the client that waits for each. If the server that was
-asked is not connected, or the MTCL or the tailnet backend loses it, the call of the client fails with `EIO`. The
-server stays the recorded home of its files, so the next calls fail too, until it is back.
+While a client is blocked on another server, its request is identified by a number, the `<id>`, which the other server
+copies into its reply. `RemoteReplies` (`remote_replies.hpp`) maps each number to the blocked client. If the other server
+is not connected, or the MTCL or the tailnet backend loses the connection, the call of the client fails with `EIO`. That server is still
+recorded as the home of its files, so later calls also fail until it reconnects.
 
 A server waiting for a file to be created is woken by its announcement, and asks again
 every 500 ms in case the announcement was sent before it could receive it, as with MTCL, whose

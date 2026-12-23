@@ -172,6 +172,17 @@ also differ.
 - Client request handling is serialized, and an invalid code is fatal. Remote handlers use a separate
   table, and invalid codes are ignored. Blocking home lookups must not run on the remote listener
   thread.
+- A request to another server that blocks a client goes through `RemoteReplies`: `expect()` before it
+  is sent, `arrived()` when the reply comes. An error is sent in the `ReplyFormat` that the client
+  reads, or the client stays blocked. A client whose server is lost gets `CAPIO_REPLY_SERVER_LOST`,
+  and its call fails with `EIO`.
+- A new backend implements `isConnected()` and `interrupt()`, and calls `RemoteReplies::serverLost()`
+  when it loses a server. MPI cannot detect a loss nor be interrupted.
+- The server ignores `SIGPIPE`, and must not end on it: another server can close a connection at any
+  time, and libraries such as MTCL write to it from their own threads. The write fails with `EPIPE`.
+- On termination, `RemoteListener::stop()` runs before the managers and the backend are freed.
+- The servers and the client libraries of a workflow come from the same build: the requests and the
+  replies carry no version.
 - Remote requests are textual, NUL-terminated and path-last. `send_file`/`recv_file` require
   non-interleavable request/payload framing and payload association with the current request; file
   transfers respect `max_file_transfer_size()`.
@@ -183,11 +194,24 @@ also differ.
   environment-variable exception. Precedence from weakest to strongest: built-in default, `CAPIO_*`
   environment variable, YAML file, `-o key=value`.
 - MPI is optional (`CAPIO_HAS_MPI`): server changes must still compile when MPI is not installed.
+- The tailnet backend is optional too: `CAPIO_ENABLE_TAILNET` (off by default) builds the backend and
+  the `headscale` discovery, and `CAPIO_TAILNET_LIBTAILSCALE` the transport, which needs libtailscale
+  or Go to build it. The unit tests use a fake transport.
+- The `headscale` discovery works only with the tailnet backend, and is selected explicitly
+  (`capio.discovery.selected: headscale`). It reads the list of machines from the tailnet node of the
+  server, with no API key. The servers compare their workflow when they connect, so tags are only an
+  optional filter.
+- Of two tailnet servers, only the one with the smaller name connects. The other makes at most one
+  short connection, to open the tunnel (`TailnetBackend::must_knock`).
+- Each tailnet server keeps its identity in its own directory under `state_dir`, which may be on a file
+  system that the servers share: two servers never use the same identity.
 
 ## Comments
 
 - A comment is short and factual: what the code does or why, not what it might do. No long
   speculative explanations.
+- A comment is made of plain, grammatical sentences that a reader who does not know the change can
+  follow. The comment of an enumerator says what the value is for, and not only what it holds.
 
 ## Tests
 
@@ -239,6 +263,7 @@ also differ.
 - It says whether the behaviour changes. If it does, it lists the differences.
 - A claim of speed has its measurement: the commit, the machine, the number of runs, and the median
   with the range.
+  The versions are run alternately, and the base is measured twice, so that the noise is known.
 - It says what is not done and left for a follow-up.
 - It is edited when the pull request changes, so it never describes an older version.
 
@@ -248,6 +273,8 @@ also differ.
   or incomplete (a file that moves, a class that is renamed, a rule that changes), the same pull
   request edits `AGENTS.md`. A choice of the maintainers that is not written here is added here.
 - One class, or one subject, for each pull request. A big one is split before it is opened.
+- A fix that concerns every backend, found while working on one of them, goes in its own pull request
+  from `master`.
 - A follow-up to the work of an open pull request goes in that pull request. An agent asks before it
   opens another one. If a diff grows very large, the agent proposes a split instead of making it.
 - An agent never: commits scratch files (handoff notes, `local-test/`, logs, build directories),
@@ -263,6 +290,9 @@ also differ.
   (`capio_posix`, `capio_posix_fs`) and the unit-test binaries, to check that they compile. For a
   significant change (a new class, a moved subsystem, a change of behaviour) it also runs the tests
   locally before it pushes.
+- CI runs only for the pull requests whose base is `master`, and a push cancels the run in progress on
+  the same branch: related commits are pushed together. An agent does not restart a run that a
+  maintainer cancelled.
 - CI checks `scripts/code_changed.sh` first: a pull request that only touches documentation,
   comments or workflows skips the build and test jobs and runs only format, codespell and Doxygen.
   A missing base commit forces `code=true`; added/deleted C/C++ files count as code even if

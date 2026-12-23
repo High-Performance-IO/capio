@@ -15,7 +15,7 @@ void RemoteReplies::make() { remote_replies = new RemoteReplies(); }
 
 void RemoteReplies::_fail(const Awaited &awaited) {
     START_LOG(gettid(), "call(tid=%d, server=%s)", awaited.tid, awaited.server.c_str());
-    if (awaited.kind == Kind::STAT) {
+    if (awaited.format == ReplyFormat::STAT) {
         struct stat statbuf{};
         statbuf.st_size = CAPIO_REPLY_SERVER_LOST;
         client_manager->replyToClient(awaited.tid, statbuf);
@@ -25,7 +25,7 @@ void RemoteReplies::_fail(const Awaited &awaited) {
 }
 
 std::optional<int> RemoteReplies::expect(const pid_t tid, const std::string &server,
-                                         const Kind kind) {
+                                         const ReplyFormat format) {
     START_LOG(gettid(), "call(tid=%d, server=%s)", tid, server.c_str());
     int id;
     {
@@ -34,15 +34,16 @@ std::optional<int> RemoteReplies::expect(const pid_t tid, const std::string &ser
             _last = _last == INT_MAX ? 1 : _last + 1;
         } while (_awaited.count(_last) != 0);
         id = _last;
-        _awaited.emplace(id, Awaited{tid, server, kind});
+        _awaited.emplace(id, Awaited{tid, server, format});
     }
-    // Only now: a server that is lost after this check finds the client in the table
+    // Checked after the request is registered: if the server is lost after this check, serverLost()
+    // finds the request and answers the client
     if (backend->isConnected(server)) {
         return id;
     }
     LOG("server %s is not connected", server.c_str());
-    if (arrived(id)) { // else serverLost() answered
-        _fail({tid, server, kind});
+    if (arrived(id)) { // otherwise serverLost() has already answered the client
+        _fail({tid, server, format});
     }
     return {};
 }
@@ -52,7 +53,7 @@ std::optional<pid_t> RemoteReplies::arrived(const int id) {
     const std::lock_guard lock(_mutex);
     const auto awaited = _awaited.find(id);
     if (awaited == _awaited.end()) {
-        LOG("nobody waits for this reply any more");
+        LOG("the request %d is no longer registered", id);
         return {};
     }
     const pid_t tid = awaited->second.tid;
