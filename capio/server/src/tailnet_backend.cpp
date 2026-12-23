@@ -40,6 +40,12 @@
 namespace {
 constexpr size_t HEADER_SIZE = 17;
 
+/// How often the discovery looks for new servers
+constexpr unsigned int DISCOVERY_INTERVAL_MS = 1000;
+
+/// A host that was not seen online for this long is treated as a new one, see must_knock()
+constexpr std::chrono::seconds KNOCK_FORGET{10};
+
 /// Longest hello: a node name, a NUL, and the name of a workflow, which also names files
 constexpr size_t MAX_HELLO_SIZE = HOST_NAME_MAX + 1 + NAME_MAX;
 
@@ -259,6 +265,7 @@ void TailnetBackend::remove_connection(Connection *connection, const std::string
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Server %s left: %s", connection->peer.c_str(),
                          reason.c_str());
         lost.push_back(connection->peer);
+        awaited.erase(tailnet_hostname_from(connection->peer)); // it may need help to connect again
     }
     close(connection->fd);
     // Erasing lets discovery dial the peer again
@@ -481,7 +488,7 @@ RemoteRequest TailnetBackend::read_next_request() {
 
 void TailnetBackend::handshake_servers() {
     // Joining the tailnet announced this server; the discovery service looks for the others
-    discovery_service->start(advertisement_token, 2000);
+    discovery_service->start(advertisement_token, DISCOVERY_INTERVAL_MS);
 }
 
 const std::set<std::string> TailnetBackend::get_nodes() {
@@ -572,15 +579,21 @@ void TailnetBackend::connect_to(const std::string &target_token) {
     } catch (const std::exception &) {
         return;
     }
-    // Only the side with the smaller name dials, so that two servers never dial each other
-    if (host.empty() || target_port == 0 || target_port > 65535 || tailnet_hostname >= host) {
+    if (host.empty() || target_port == 0 || target_port > 65535 || host == tailnet_hostname) {
         return;
     }
+    // Only the side with the smaller name connects, so that two servers never dial each other
+    const bool connects = tailnet_hostname < host;
     {
         const std::lock_guard guard(lock);
         if (!continue_execution || dialing.count(host) != 0 ||
-            std::any_of(connections.begin(), connections.end(),
-                        [&](const auto &c) { return c->dialed_host == host; })) {
+            std::any_of(connections.begin(), connections.end(), [&](const auto &c) {
+                return c->dialed_host == host ||
+                       (!connects && tailnet_hostname_from(c->peer) == host);
+            })) {
+            return;
+        }
+        if (!connects && !must_knock(host)) {
             return;
         }
         dialing.insert(host);
@@ -588,24 +601,42 @@ void TailnetBackend::connect_to(const std::string &target_token) {
 
     // On a thread of its own, which nobody waits for: a host that does not answer must delay
     // neither the discovery of the others nor the end of the server
-    thread_manager().startWaiter(
-        "connection to " + host, [transport = transport, dials = dials, host, target_port] {
-            const int fd = transport->dial(host, static_cast<unsigned int>(target_port));
-            const std::lock_guard guard(dials->lock);
-            if (dials->owner != nullptr) {
-                dials->owner->dialed(host, fd);
-            } else if (fd >= 0) {
-                close(fd);
-            }
-        });
+    thread_manager().startWaiter("connection to " + host, [transport = transport, dials = dials,
+                                                           host, target_port, connects] {
+        int fd = transport->dial(host, static_cast<unsigned int>(target_port));
+        if (!connects && fd >= 0) {
+            close(fd); // the tunnel is open now, which is all that was needed
+            fd = -1;
+        }
+        const std::lock_guard guard(dials->lock);
+        if (dials->owner != nullptr) {
+            dials->owner->dialed(host, fd, connects);
+        } else if (fd >= 0) {
+            close(fd);
+        }
+    });
 }
 
-void TailnetBackend::dialed(const std::string &host, const int fd) {
+bool TailnetBackend::must_knock(const std::string &host) {
+    const auto now = std::chrono::steady_clock::now();
+    auto &waiting  = awaited.try_emplace(host, Awaited{now, now, false}).first->second;
+    if (now - waiting.last > KNOCK_FORGET) {
+        waiting = {now, now, false}; // it was offline, and has come back
+    }
+    waiting.last = now;
+    if (waiting.knocked || now - waiting.first < liveness.knock) {
+        return false;
+    }
+    waiting.knocked = true;
+    return true;
+}
+
+void TailnetBackend::dialed(const std::string &host, const int fd, const bool connects) {
     const std::lock_guard guard(lock);
     dialing.erase(host);
     if (fd >= 0) {
         add_connection(fd, host);
-    } else if (reported.insert(host).second) {
+    } else if (connects && reported.insert(host).second) {
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "No CAPIO server answers on %s", host.c_str());
     }
 }
