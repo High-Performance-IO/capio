@@ -68,7 +68,7 @@ void CapioFile::create() const {
     }
 }
 
-void CapioFile::close() const {
+void CapioFile::forwardClose() const {
     if (const auto home = remoteHome()) {
         CapioRemoteFile(_path, *home).close();
     }
