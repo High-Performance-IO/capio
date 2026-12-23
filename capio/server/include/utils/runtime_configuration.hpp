@@ -68,14 +68,8 @@ class RuntimeConfiguration final {
     [[nodiscard]] const std::string &getMulticastDiscoveryAddress() const;
     [[nodiscard]] unsigned int getMulticastDiscoveryPort() const;
     [[nodiscard]] const std::string &getFsDiscoveryTokenDirectory() const;
-    [[nodiscard]] const std::string &getHeadscaleUrl() const;
-    /**
-     * @brief The tag of the CAPIO servers in Headscale.
-     * @return The configured tag, or "tag:" and the name of the workflow (in lower case, with every
-     * character that is not a letter or a digit replaced by '-') when none is configured.
-     */
-    [[nodiscard]] std::string getHeadscaleTag() const;
-    [[nodiscard]] const std::string &getHeadscaleApiKey() const;
+    /// @brief The tag that the CAPIO servers have in Headscale; empty: they need none
+    [[nodiscard]] const std::string &getHeadscaleTag() const;
 
     [[nodiscard]] const std::string &getBackendName() const;
     [[nodiscard]] const std::string &getMtclProtocol() const;

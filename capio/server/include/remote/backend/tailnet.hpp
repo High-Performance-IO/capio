@@ -28,7 +28,8 @@
  * larger than the socket buffers at the same time cannot deadlock.
  *
  * Frames have the layout of the MTCL backend (see tailnet_backend.cpp), plus a hello frame that
- * each side sends first to tell the CAPIO node name of its end, and a heartbeat frame.
+ * each side sends first to tell the CAPIO node name of its end and its workflow, and a heartbeat
+ * frame. A server of another workflow is not a peer: its connection is closed.
  *
  * A peer that crashes, or loses its network, does not close its connection. So each side sends a
  * heartbeat when it has nothing else to send, and removes a peer that it hears nothing from for too
@@ -109,6 +110,9 @@ class TailnetBackend : public Backend {
         std::chrono::milliseconds timeout{15000};
     };
 
+    /// Workflow of this server: only the servers of the same one are peers
+    std::string workflow_name;
+
   private:
     /// The Transport of the server, made with libtailscale (defined in tailnet_libtailscale.cpp)
     class LibtailscaleTransport;
@@ -163,8 +167,8 @@ class TailnetBackend : public Backend {
     std::vector<std::unique_ptr<Connection>> connections;
     /// Hosts that a thread is dialing
     std::set<std::string> dialing;
-    /// Hosts whose last dial failed, so that the user is told once
-    std::set<std::string> unreachable;
+    /// Hosts that do not answer, and servers of other workflows, that the user was told of
+    std::set<std::string> reported;
     std::deque<ReadyFrame> ready;
     /// Peers whose connection was removed, until read_next_request() tells the server
     std::vector<std::string> lost;
@@ -229,9 +233,7 @@ class TailnetBackend : public Backend {
      * @param control_url URL of Headscale
      * @param auth_key Pre-auth key (never logged). Empty: the node logs in by a URL, which is
      * printed, and it is not ephemeral: it keeps its identity in @p state_dir, so that the next
-     * start does not enroll again. The node has no tag of its own: the one that the discovery
-     * looks for comes from the pre-auth key, or is given by hand in Headscale (which reads the
-     * tags that a node asks for only when it registers).
+     * start does not enroll again.
      * @param tailnet_hostname Name of this server in the tailnet, which peers dial
      * @param state_dir Directory where the node keeps its identity, in a subdirectory of its own:
      * see TailnetIdentity

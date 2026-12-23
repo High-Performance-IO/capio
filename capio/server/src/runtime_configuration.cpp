@@ -92,12 +92,8 @@ const std::vector<Option> &options() {
          65535},
         {"capio.discovery.config.fs.token_directory", std::string{CAPIO_FS_DEFAULT_TOKEN_DIRECTORY},
          CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP},
-        {"capio.discovery.config.headscale.url", std::string{},
-         CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP},
         {"capio.discovery.config.headscale.tag", std::string{},
          CAPIO_SERVER_CONFIG_HEADSCALE_TAG_HELP},
-        {"capio.discovery.config.headscale.api_key", std::string{},
-         CAPIO_SERVER_CONFIG_HEADSCALE_API_KEY_HELP, "CAPIO_HEADSCALE_API_KEY"},
         {"capio.backend.selected", std::string{"none"}, CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP},
         {"capio.backend.config.mtcl.protocol", std::string{CAPIO_MTCL_DEFAULT_PROTOCOL},
          CAPIO_SERVER_CONFIG_MTCL_PROTOCOL_HELP},
@@ -561,24 +557,8 @@ const std::string &RuntimeConfiguration::getFsDiscoveryTokenDirectory() const {
     return value<std::string>("capio.discovery.config.fs.token_directory");
 }
 
-const std::string &RuntimeConfiguration::getHeadscaleUrl() const {
-    return value<std::string>("capio.discovery.config.headscale.url");
-}
-
-std::string RuntimeConfiguration::getHeadscaleTag() const {
-    const auto &configured = value<std::string>("capio.discovery.config.headscale.tag");
-    if (!configured.empty()) {
-        return configured;
-    }
-    std::string tag = "tag:";
-    for (const unsigned char c : value<std::string>("capiocl.workflow_name")) {
-        tag += std::isalnum(c) ? static_cast<char>(std::tolower(c)) : '-';
-    }
-    return tag;
-}
-
-const std::string &RuntimeConfiguration::getHeadscaleApiKey() const {
-    return value<std::string>("capio.discovery.config.headscale.api_key");
+const std::string &RuntimeConfiguration::getHeadscaleTag() const {
+    return value<std::string>("capio.discovery.config.headscale.tag");
 }
 
 const std::string &RuntimeConfiguration::getBackendName() const {

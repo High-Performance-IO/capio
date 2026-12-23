@@ -388,7 +388,7 @@ jobs:
       - name: "Install packages"
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libcurl4-openssl-dev pkg-config
+          sudo apt-get install -y ninja-build pkg-config
           go version
       - name: "Run CMake"
         uses: nick-fields/retry@v4

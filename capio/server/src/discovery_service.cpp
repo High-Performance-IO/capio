@@ -14,14 +14,8 @@ void DiscoveryService::make(const RuntimeConfiguration &configuration) {
             configuration.getMulticastDiscoveryPort()));
 #ifdef CAPIO_HAS_TAILNET
     } else if (configuration.getDiscoveryType() == CAPIO_HEADSCALE_PROTO_FLAG) {
-        try {
-            discovery_service = new DiscoveryService(std::make_unique<HeadscaleDiscoveryInterface>(
-                configuration.getHeadscaleUrl(), configuration.getHeadscaleApiKey(),
-                configuration.getHeadscaleTag()));
-        } catch (const std::exception &error) {
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Headscale discovery failed: %s", error.what());
-            exit(EXIT_FAILURE);
-        }
+        discovery_service = new DiscoveryService(
+            std::make_unique<HeadscaleDiscoveryInterface>(configuration.getHeadscaleTag()));
 #endif
     } else {
 #ifndef CAPIO_HAS_TAILNET
