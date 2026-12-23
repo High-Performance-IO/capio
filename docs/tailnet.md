@@ -321,7 +321,7 @@ To contact only the machines with a tag, name it. It is never derived from the n
 ### What the discovery does
 
 libtailscale gives a server its place in the network and its connections, but knows nothing of CAPIO: it does not say
-when to connect, nor to whom. The `headscale` discovery does. Every few seconds it reads the list of machines from the
+when to connect, nor to whom. The `headscale` discovery does. Every second it reads the list of machines from the
 tailnet node of the server, and asks the backend to connect to those that are online. That is how a server that starts
 later, or comes back, joins the others. It works only with the `tailnet` backend.
 
