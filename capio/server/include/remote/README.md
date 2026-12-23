@@ -46,7 +46,7 @@ whose name sorts first. A server producing a file held elsewhere sends the home 
 
 A request that a client waits on has a number, the `<id>`, which comes back with the reply:
 `RemoteReplies` (`remote_replies.hpp`) keeps the client that waits for each. If the server that was
-asked is not connected, or the tailnet backend loses it, the call of the client fails with `EIO`. The
+asked is not connected, or the MTCL or the tailnet backend loses it, the call of the client fails with `EIO`. The
 server stays the recorded home of its files, so the next calls fail too, until it is back.
 
 A server waiting for a file to be created is woken by its announcement, and asks again
