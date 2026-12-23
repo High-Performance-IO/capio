@@ -34,7 +34,10 @@ void handle_close(int tid, int fd) {
         c_file.forwardClose();
     }
 
-    if (CapioCLEngine::get().getCommitRule(path) == capiocl::commitRules::ON_CLOSE &&
+    // The close of a directory says nothing about its entries: any client that lists it closes it.
+    // An on_close directory is committed by the exit of its producer.
+    if (!c_file.isDirectory() &&
+        CapioCLEngine::get().getCommitRule(path) == capiocl::commitRules::ON_CLOSE &&
         c_file.closed()) {
         LOG("Capio File %s is closed and commit rule is on_close. setting it to complete",
             path.c_str());

@@ -64,8 +64,9 @@ void StorageManager::addDirectoryEntry(const pid_t tid, const std::filesystem::p
     c_file.markModified();
     c_file.incrementDirectoryFileCount();
     client_manager->registerProducedFile(tid, dir);
-    if (c_file.getCurrentDirectoryFileCount() == c_file.getDirectoryExpectedFileCount() &&
-        CapioCLEngine::get().getCommitRule(file_path) == capiocl::commitRules::ON_N_FILES) {
+    // The rule is that of the directory: its files may have another one
+    if (c_file.getCurrentDirectoryFileCount() >= c_file.getDirectoryExpectedFileCount() &&
+        CapioCLEngine::get().getCommitRule(dir) == capiocl::commitRules::ON_N_FILES) {
         c_file.setCommitted();
     }
 }

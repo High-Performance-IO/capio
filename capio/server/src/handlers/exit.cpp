@@ -22,8 +22,12 @@ void handle_exit_group(int tid) {
     for (auto &path : files) {
 
         LOG("Handling file %s", path.c_str());
-        if (CapioCLEngine::get().getCommitRule(path) == capiocl::commitRules::ON_TERMINATION) {
-            auto c_file_opt = storage_manager->tryGet(path);
+        const auto commit_rule        = CapioCLEngine::get().getCommitRule(path);
+        auto c_file_opt               = storage_manager->tryGet(path);
+        // No close commits a directory: on_close is on_termination for it
+        const bool on_close_directory = commit_rule == capiocl::commitRules::ON_CLOSE &&
+                                        c_file_opt && c_file_opt->get().isDirectory();
+        if (commit_rule == capiocl::commitRules::ON_TERMINATION || on_close_directory) {
             if (!c_file_opt) {
                 // The FS variant produces files that are only on the file system. Any other file
                 // missing from storage was removed before exiting and has nothing left to commit.

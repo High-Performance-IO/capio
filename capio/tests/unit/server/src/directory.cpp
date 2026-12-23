@@ -10,15 +10,19 @@
 #include "common/requests.hpp"
 #include "remote/backend/none.hpp"
 #include "remote/handlers/directory.hpp"
+#include "remote/handlers/read.hpp"
 #include "remote/home_node_service.hpp"
 #include "storage/manager.hpp"
 #include "test_backend.hpp"
 #include "utils/capiocl_adapter.hpp"
 
+#include "handlers.hpp"
+
 extern StorageManager *storage_manager;
 extern ClientManager *client_manager;
 extern Backend *backend;
 extern HomeNodeService *home_node_service;
+extern capiocl::engine::Engine *capio_cl_engine;
 
 /*
  * A directory made through one server, its home, and a file created in it through another. The
@@ -263,6 +267,124 @@ TEST_F(DirectoryOfAnotherServerTest,
 
     EXPECT_FALSE(storage_manager->tryGet(dir));
     EXPECT_EQ(recording.count(), 0u);
+}
+
+/*
+ * When a directory is committed, which ends the listing of a client that reads it as it grows.
+ */
+class DirectoryCommitTest : public testing::Test {
+  protected:
+    static constexpr pid_t PRODUCER = 6164;
+    static constexpr pid_t READER   = 6165;
+    static constexpr int FD         = 12;
+    PeersBackend recording;
+    ScopedTestBackend scoped{&recording};
+    std::string dir;
+    bool had_root = false;
+
+    void SetUp() override {
+        had_root       = storage_manager->tryGet("/").has_value();
+        static int run = 0;
+        dir            = "/directory_commit_" + std::to_string(run++);
+        client_manager->registerClient(PRODUCER, "producer");
+        client_manager->registerClient(READER, "reader");
+    }
+
+    void TearDown() override {
+        storage_manager->get(dir).setCommitted(); // releases the threads still waiting on it
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        storage_manager->removeLocalDirectoryEntry(dir);
+        storage_manager->remove(dir);
+        if (!had_root) { // created with dir: later tests expect the storage as it was
+            storage_manager->remove("/");
+            home_node_service->forget("/", backend->get_node_name());
+        }
+        home_node_service->forget(dir, backend->get_node_name());
+        client_manager->removeClient(PRODUCER);
+        client_manager->removeClient(READER);
+    }
+
+    /// @brief Make the directory with @p rule and @p n_files, 0 if it is not given
+    CapioFile &make(const std::string &rule, const long n_files) const {
+        capio_cl_engine->setCommitRule(dir, rule);
+        capio_cl_engine->setFireRule(dir, capiocl::fireRules::NO_UPDATE);
+        if (n_files > 0) {
+            capio_cl_engine->setDirectoryFileCount(dir, n_files);
+        }
+        storage_manager->createDirectory(PRODUCER, dir);
+        return storage_manager->get(dir);
+    }
+
+    void add(const std::string &name) const {
+        storage_manager->updateDirectory(PRODUCER, dir + "/" + name);
+    }
+
+    /// @brief The listing that another server asks for, from the entry number @p first on
+    void listFromAnotherServer(const size_t first) const {
+        remote_read_handler(RemoteRequest(
+            PeersBackend::request(CAPIO_SERVER_REQUEST_READ,
+                                  "33 7 " + std::to_string(100 * sizeof(linux_dirent64)) + " " +
+                                      std::to_string(first * sizeof(linux_dirent64)) + " 1 " + dir),
+            NODE_A));
+    }
+
+    /// @brief How many entries the @p index-th reply to another server holds
+    size_t entriesSent(const size_t index) {
+        return recording.file(index).size() / sizeof(linux_dirent64);
+    }
+};
+
+TEST_F(DirectoryCommitTest, anOnNFilesDirectoryIsCommittedByItsLastFileWhateverTheRuleOfTheFiles) {
+    const CapioFile &c_dir = make(capiocl::commitRules::ON_N_FILES, 2);
+    capio_cl_engine->setCommitRule(dir + "/a", capiocl::commitRules::ON_CLOSE);
+    capio_cl_engine->setCommitRule(dir + "/b", capiocl::commitRules::ON_CLOSE);
+
+    add("a");
+    EXPECT_FALSE(c_dir.isCommitted());
+    add("a"); // a file is counted once
+    EXPECT_FALSE(c_dir.isCommitted());
+    add("b");
+    EXPECT_TRUE(c_dir.isCommitted());
+}
+
+TEST_F(DirectoryCommitTest, anOnCloseDirectoryIsCommittedByTheExitOfItsProducerAndNotByAReader) {
+    const CapioFile &c_dir = make(capiocl::commitRules::ON_CLOSE, 0);
+    add("a");
+
+    storage_manager->addFileToTid(READER, FD, dir, 0);
+    handle_close(READER, FD);
+    EXPECT_FALSE(c_dir.isCommitted()) << "the close of a reader committed it";
+
+    handle_exit_group(PRODUCER);
+    EXPECT_TRUE(c_dir.isCommitted());
+}
+
+TEST_F(DirectoryCommitTest, anOnCloseDirectoryThatLacksFilesIsNotCommittedByAnExit) {
+    const CapioFile &c_dir = make(capiocl::commitRules::ON_CLOSE, 2);
+    add("a");
+
+    handle_exit_group(PRODUCER);
+    EXPECT_FALSE(c_dir.isCommitted());
+}
+
+TEST_F(DirectoryCommitTest, anotherServerGetsTheEntriesThatAreThereAndThenWaitsForMore) {
+    make(capiocl::commitRules::ON_N_FILES, 2);
+    add("a");
+    const size_t before = recording.count();
+
+    listFromAnotherServer(0);
+    ASSERT_TRUE(recording.message(before).has_value());
+    EXPECT_EQ(entriesSent(0), 3U); // ".", ".." and the file
+
+    listFromAnotherServer(3);
+    EXPECT_EQ(recording.message(before + 1, std::chrono::milliseconds(100)), std::nullopt);
+    add("b");
+    ASSERT_TRUE(recording.message(before + 1).has_value());
+    EXPECT_EQ(entriesSent(1), 1U);
+
+    listFromAnotherServer(4); // the directory is committed: this is its end
+    ASSERT_TRUE(recording.message(before + 2).has_value());
+    EXPECT_EQ(entriesSent(2), 0U);
 }
 
 #endif // CAPIO_SERVER_DIRECTORY_TEST_HPP
