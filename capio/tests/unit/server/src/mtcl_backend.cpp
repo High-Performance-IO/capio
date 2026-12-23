@@ -266,8 +266,8 @@ TEST(MTCLBackendTest, MalformedHandshakesAndFramesCloseTheirConnection) {
 }
 
 /*
- * The client of a request that a server never answers, because it is gone. In a child, like every
- * MTCL backend.
+ * A client is blocked on a server that disconnects without replying. The test runs in a child
+ * process because MTCL can be initialised only once in each process.
  */
 TEST(MTCLBackendTest, AClientThatWaitsForAServerThatLeavesGetsAnError) {
     EXPECT_EQ(run_in_child([] {
@@ -285,7 +285,7 @@ TEST(MTCLBackendTest, AClientThatWaitsForAServerThatLeavesGetsAnError) {
                           let_it_arrive();
                       }
                       EXPECT_TRUE(remote_replies->expect(client.tid, "leaving",
-                                                         RemoteReplies::Kind::VALUE));
+                                                         RemoteReplies::ReplyFormat::NUMBER));
                       EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
                   }
                   EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);

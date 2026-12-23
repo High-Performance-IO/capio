@@ -87,8 +87,8 @@ TEST_F(WriteReadCacheTest, WriteToAnotherFileKeepsPrefetchedReadData) {
 }
 
 /*
- * The server that holds the file is gone, and the server of the client answers so. The bytes that
- * were in the cache are a short read, after which the offset is right; the next read fails.
+ * The server that stores the file is not connected, so the client receives an error. The first read
+ * returns the bytes that were in the cache and moves the offset after them; the next read fails.
  */
 TEST_F(WriteReadCacheTest, AReadOfAFileOfALostServerFailsAfterTheCachedBytes) {
     PrepareReadCacheWithPrefetchedInput(/*tid*/ 14, "/capio/lost.dat");

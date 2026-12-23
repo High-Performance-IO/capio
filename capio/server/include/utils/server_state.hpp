@@ -21,7 +21,7 @@ extern ClientManager *client_manager;        ///< the clients of this server, an
 extern DiscoveryService *discovery_service;  ///< how this server finds the others
 extern FsStorageManager *fs_storage_manager; ///< the files of the FS variant
 extern HomeNodeService *home_node_service;   ///< which server is the home of each file
-extern RemoteReplies *remote_replies;        ///< which clients wait for another server
+extern RemoteReplies *remote_replies;        ///< the clients blocked until another server replies
 extern StorageManager *storage_manager;      ///< the files of the memory variant
 
 #endif // CAPIO_SERVER_UTILS_SERVER_STATE_HPP

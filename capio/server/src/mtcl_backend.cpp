@@ -429,10 +429,10 @@ void MTCLBackend::remove_connection(const std::string &hostname) {
 }
 
 /**
- * @brief Tells the server of the peers removed since the last call.
+ * @brief Sends an error to the clients blocked on the peers that were removed since the last call.
  *
- * Only the listening thread calls it: a send may fail in a thread that holds the locks which
- * answering the clients takes.
+ * Only the listening thread calls this function. A connection can also be removed by a thread that
+ * failed to send a message, but that thread may hold locks that are needed to reply to the clients.
  */
 void MTCLBackend::report_lost() {
     std::vector<std::string> gone;
@@ -505,7 +505,7 @@ void MTCLBackend::handshake_servers() {
     discovery_service->start(advertisement_token, std::max(1, thread_sleep_times / 1000));
 }
 
-/** @brief Ends the receive loop: it looks at the flag after each wait for an event. */
+/** @brief Makes read_next_request() return: it checks this flag after every wait for an event. */
 bool MTCLBackend::interrupt() {
     continue_execution = false;
     return true;

@@ -118,7 +118,7 @@ class HomeNodeOperationsTest : public testing::Test {
     /// @brief The number of a request to LATER that the client waits on
     std::string expected_id() const {
         return std::to_string(
-            remote_replies->expect(TID, LATER, RemoteReplies::Kind::VALUE).value());
+            remote_replies->expect(TID, LATER, RemoteReplies::ReplyFormat::NUMBER).value());
     }
 };
 

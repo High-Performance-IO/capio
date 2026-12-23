@@ -38,7 +38,7 @@ class MTCLBackend : public Backend {
     /// Connected peers indexed by hostname and protected against discovery/send races.
     std::shared_mutex open_connections_lock;
     std::unordered_map<std::string, std::unique_ptr<MTCLConnection>> open_connections;
-    /// Peers whose connection was removed, until read_next_request() tells the server.
+    /// Peers whose connection was removed, and whose blocked clients were not yet sent an error.
     std::vector<std::string> lost;
 
     /** File payload retained between decoding a compound READ_REPLY and handling that request. */
@@ -62,7 +62,7 @@ class MTCLBackend : public Backend {
     /** Release completed sends and remove connections whose sends failed. */
     void cleanup_completed_sends();
 
-    /** Answer an error to the clients that wait for a peer whose connection was removed. */
+    /** Send an error to the clients that are blocked on a peer whose connection was removed. */
     void report_lost();
 
     /** Advance pending sends to every peer; failures are left to cleanup_completed_sends(). */
