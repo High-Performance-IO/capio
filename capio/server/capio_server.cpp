@@ -39,8 +39,10 @@ FsStorageManager *fs_storage_manager;
 Backend *backend;
 DiscoveryService *discovery_service;
 HomeNodeService *home_node_service;
+RemoteReplies *remote_replies;
 
 #include "remote/home_node_service.hpp"
+#include "remote/remote_replies.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/signals.hpp"
 
@@ -86,6 +88,7 @@ int main(int argc, char **argv) {
     select_backend(argc, argv);
 
     HomeNodeService::make(RuntimeConfiguration::get());
+    RemoteReplies::make();
 
     StorageManager::make();
     FsStorageManager::make();

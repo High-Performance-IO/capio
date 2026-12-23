@@ -25,4 +25,6 @@ Backend::Backend(const unsigned int node_name_max_length)
 
 const std::set<std::string> Backend::get_nodes() { return {node_name}; }
 
+bool Backend::isConnected(const std::string &server) { return get_nodes().count(server) != 0; }
+
 std::string Backend::status() { return {}; }

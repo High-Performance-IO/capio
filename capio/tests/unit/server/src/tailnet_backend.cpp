@@ -19,7 +19,11 @@
 #include <unistd.h>
 #include <vector>
 
+#include "common/requests.hpp"
 #include "remote/backend/tailnet.hpp"
+#include "remote/remote_replies.hpp"
+#include "test_backend.hpp"
+#include "utils/server_state.hpp"
 
 namespace {
 
@@ -464,6 +468,23 @@ TEST(TailnetBackendProtocolTest, aPeerThatGoesSilentIsRemovedAndCanComeBack) {
     EXPECT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
     close(gone);
     close(back);
+}
+
+TEST(TailnetBackendProtocolTest, aClientThatWaitsForAPeerThatLeavesGetsAnError) {
+    RawFixture f;
+    const ScopedTestBackend scoped(&f.server);
+    TestClient client(6363);
+    const int fd = f.connect();
+    hello(fd, "raw-peer");
+    ASSERT_TRUE(wait_until([&] { return f.server.isConnected("raw-peer"); }));
+
+    ASSERT_TRUE(remote_replies->expect(client.tid, "raw-peer", RemoteReplies::Kind::VALUE));
+    EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
+    close(fd);
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
+
+    EXPECT_FALSE(remote_replies->expect(client.tid, "raw-peer", RemoteReplies::Kind::VALUE));
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
 }
 
 TEST(TailnetBackendProtocolTest, aPeerThatOnlySendsHeartbeatsStays) {

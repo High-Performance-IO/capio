@@ -5,6 +5,7 @@
 
 #include "calf/StlLogger.h"
 #include "remote/backend.hpp"
+#include "remote/remote_replies.hpp"
 #include "remote/requests.hpp"
 #include "storage/manager.hpp"
 #include "utils/common.hpp"
@@ -126,7 +127,7 @@ inline void handle_remote_read_reply(const std::string &source, int tid, int fd,
     handle_read_reply(tid, fd, count, file_size, nbytes, complete, is_getdents);
 }
 
-/// "<tid> <fd> <count> <offset> <REMOTE_READ_* flags> <path>"
+/// "<id> <fd> <count> <offset> <REMOTE_READ_* flags> <path>", where the id is for the reply
 inline void remote_read_handler(const RemoteRequest &request) {
     int tid, fd, flags, path_start = 0;
     off64_t count, offset;
@@ -139,13 +140,19 @@ inline void remote_read_handler(const RemoteRequest &request) {
                        offset, flags);
 }
 
+/// "<id> <fd> <count> <bytes sent> <file size> <complete> <is getdents>", and the bytes
 inline void remote_read_reply_handler(const RemoteRequest &request) {
     const std::string &dest = request.get_source();
     off64_t count, nbytes, file_size;
-    int tid, fd, complete, is_getdents;
-    sscanf(request.get_content(), "%d %d %ld %ld %ld %d %d", &tid, &fd, &count, &nbytes, &file_size,
+    int id, fd, complete, is_getdents;
+    sscanf(request.get_content(), "%d %d %ld %ld %ld %d %d", &id, &fd, &count, &nbytes, &file_size,
            &complete, &is_getdents);
-    handle_remote_read_reply(dest, tid, fd, count, nbytes, file_size, complete, is_getdents);
+    const auto tid = remote_replies->arrived(id);
+    if (!tid) {
+        discard_file(dest, nbytes);
+        return;
+    }
+    handle_remote_read_reply(dest, *tid, fd, count, nbytes, file_size, complete, is_getdents);
 }
 
 #endif // CAPIO_SERVER_REMOTE_HANDLERS_READ_HPP

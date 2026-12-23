@@ -1,5 +1,6 @@
 #include "remote/backend/tailnet.hpp"
 #include "remote/discovery.hpp"
+#include "remote/remote_replies.hpp"
 #include "utils/common.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
@@ -263,6 +264,7 @@ void TailnetBackend::remove_connection(Connection *connection, const std::string
     if (!connection->peer.empty()) {
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Server %s left: %s", connection->peer.c_str(),
                          reason.c_str());
+        lost.push_back(connection->peer);
     }
     close(connection->fd);
     // Erasing lets discovery dial the peer again
@@ -397,6 +399,7 @@ RemoteRequest TailnetBackend::read_next_request() {
 
     while (continue_execution) {
         std::vector<pollfd> descriptors;
+        std::vector<std::string> gone;
         {
             const std::lock_guard guard(lock);
             if (!ready.empty()) {
@@ -404,6 +407,15 @@ RemoteRequest TailnetBackend::read_next_request() {
                 ready.pop_front();
                 return {pending_file->request, pending_file->source};
             }
+            // Only after the replies that arrived before the loss
+            gone.swap(lost);
+        }
+        // Not under the lock: it answers the clients
+        for (const auto &peer : gone) {
+            remote_replies->serverLost(peer);
+        }
+        {
+            const std::lock_guard guard(lock);
             descriptors.push_back({listener, POLLIN, 0});
             descriptors.push_back({wake_fd, POLLIN, 0});
             for (const auto &connection : connections) {
@@ -486,10 +498,10 @@ void TailnetBackend::send_frame(const unsigned char type, const char *message,
         return;
     }
     connection->tx.push_back(std::move(frame));
-    if (!write_to(*connection)) {
-        remove_connection(connection, "its connection failed");
-    } else if (!connection->tx.empty()) {
-        wake(); // the listening thread writes the rest when the peer accepts more
+    if (!write_to(*connection) || !connection->tx.empty()) {
+        // The listening thread writes the rest when the peer accepts more, or removes the
+        // connection if it failed
+        wake();
     }
 }
 

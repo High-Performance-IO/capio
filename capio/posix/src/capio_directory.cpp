@@ -141,6 +141,9 @@ CPResult_t CapioDirectory::unlinkAbs(const std::filesystem::path &abs_path, bool
         if (res == CAPIO_REPLY_EXCLUDED) {
             return CAPIO_TO_KERNEL;
         }
+        if (res == CAPIO_REPLY_SERVER_LOST) {
+            return -EIO;
+        }
         if (res < 0) {
             return -ENOENT;
         }
@@ -268,8 +271,14 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
         }
         if (PathResolver::isPrefix(old_path_abs, new_path_abs)) {
             // Into a directory's own subtree, or under a file, which is not a directory
-            const bool old_is_dir =
-                !old_is_capio || S_ISDIR(client_requests->stat(old_path_abs).st_mode);
+            bool old_is_dir = true;
+            if (old_is_capio) {
+                const auto file = client_requests->stat(old_path_abs);
+                if (file.st_size == CAPIO_REPLY_SERVER_LOST) {
+                    return -EIO;
+                }
+                old_is_dir = S_ISDIR(file.st_mode);
+            }
             return old_is_dir ? -EINVAL : -ENOTDIR;
         }
         if ((flags & RENAME_NOREPLACE) != 0 &&
@@ -285,6 +294,9 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
             fd_table->renamePath(old_path_abs, new_path_abs);
             // The server answers 1 if it does not have the file
             const off64_t res = client_requests->rename(old_path_abs, new_path_abs, new_is_capio);
+            if (res == CAPIO_REPLY_SERVER_LOST) {
+                return -EIO;
+            }
             return res == 0 ? 0 : -ENOENT;
         }
         std::error_code error; // moved into CAPIO_DIR from outside
@@ -400,7 +412,11 @@ CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
             if (res < 0) {
                 return -ENOENT;
             }
-            if (!S_ISDIR(client_requests->stat(path).st_mode)) {
+            const auto file = client_requests->stat(path);
+            if (file.st_size == CAPIO_REPLY_SERVER_LOST) {
+                return -EIO;
+            }
+            if (!S_ISDIR(file.st_mode)) {
                 return -ENOTDIR;
             }
             process_state->setCurrentDir(path);
