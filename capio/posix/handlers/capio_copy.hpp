@@ -113,7 +113,7 @@ class CapioCopy {
      * @param in
      * @param out
      * @param count
-     * @param error set to -EIO if the server that stores the input is not connected
+     * @param error set to -EIO when the server that holds the input is gone
      * @return the number of bytes copied
      */
     static off64_t onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,

@@ -301,8 +301,7 @@ TEST_F(RemoteHomeTest, AClientThatLeavesIsNotAnsweredWhenTheServerIsLost) {
     int id;
     {
         TestClient leaving(LEAVING);
-        const auto expected =
-            remote_replies->expect(LEAVING, PEER, RemoteReplies::ReplyFormat::NUMBER);
+        const auto expected = remote_replies->expect(LEAVING, PEER, RemoteReplies::Kind::VALUE);
         ASSERT_TRUE(expected.has_value());
         id = *expected;
     }

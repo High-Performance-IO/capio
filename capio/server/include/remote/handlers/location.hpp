@@ -87,8 +87,8 @@ inline void remote_location_answer_handler(const RemoteRequest &request) {
     home_node_service->receiveAnswer(query_id, holds != 0, request.get_source());
 }
 
-/// Another server asks this one, the home, to unlink a file: "<id> <path>", where the id is -1
-/// if no reply is needed
+/// Another server asks this one, the home, to unlink a file: "<id> <path>", with -1 if
+/// nobody waits for the reply
 inline void remote_unlink_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());

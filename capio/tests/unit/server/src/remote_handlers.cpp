@@ -115,7 +115,7 @@ TEST_F(RemoteHandlersTest, MalformedRequestsAreIgnored) {
 
 TEST_F(RemoteHandlersTest, AStatReplyGoesToTheClient) {
     TestClient client(TID);
-    const auto id = remote_replies->expect(TID, "peer", RemoteReplies::ReplyFormat::STAT);
+    const auto id = remote_replies->expect(TID, "peer", RemoteReplies::Kind::STAT);
     // 16872 is a directory rwxr-x---
     remote_stat_reply_handler(request(
         CAPIO_SERVER_REQUEST_STAT_REPLY,
@@ -212,7 +212,7 @@ TEST_F(RemoteHandlersTest, AReadReplyStoresTheDataAndAnswersTheClient) {
     recording.incoming_file = "abcdef";
 
     // count 4 of the 6 bytes sent from offset 2, of a committed file of 8 bytes
-    const auto id = remote_replies->expect(TID, "peer", RemoteReplies::ReplyFormat::NUMBER);
+    const auto id = remote_replies->expect(TID, "peer", RemoteReplies::Kind::VALUE);
     remote_read_reply_handler(
         request(CAPIO_SERVER_REQUEST_READ_REPLY,
                 std::to_string(id.value()) + " " + std::to_string(FD) + " 4 6 8 1 0"));
@@ -234,7 +234,7 @@ TEST_F(RemoteHandlersTest, AReadReplyWithFewerBytesThanAskedAnswersWithWhatItHas
     storage_manager->addFileToTid(TID, FD, path, 0);
     recording.incoming_file = "ab";
 
-    const auto id = remote_replies->expect(TID, "peer", RemoteReplies::ReplyFormat::NUMBER);
+    const auto id = remote_replies->expect(TID, "peer", RemoteReplies::Kind::VALUE);
     remote_read_reply_handler(
         request(CAPIO_SERVER_REQUEST_READ_REPLY,
                 std::to_string(id.value()) + " " + std::to_string(FD) + " 10 2 2 1 0"));

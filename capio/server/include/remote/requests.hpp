@@ -76,7 +76,7 @@ inline void serve_remote_read_request(int tid, int fd, off64_t count, long int n
 inline void handle_remote_stat_request(int tid, const std::filesystem::path &path,
                                        const std::string &dest) {
     START_LOG(gettid(), "call(tid=%d, path=%s, dest=%s)", tid, path.c_str(), dest.c_str());
-    const auto id = remote_replies->expect(tid, dest, RemoteReplies::ReplyFormat::STAT);
+    const auto id = remote_replies->expect(tid, dest, RemoteReplies::Kind::STAT);
     if (!id) {
         return;
     }
@@ -103,7 +103,7 @@ inline void handle_remote_read_request(int tid, int fd, off64_t count, bool is_g
         client_manager->isProducer(tid, path);
     const int flags =
         (is_getdents ? REMOTE_READ_GETDENTS : 0) | (by_producer ? REMOTE_READ_BY_PRODUCER : 0);
-    const auto id = remote_replies->expect(tid, dest, RemoteReplies::ReplyFormat::NUMBER);
+    const auto id = remote_replies->expect(tid, dest, RemoteReplies::Kind::VALUE);
     if (!id) {
         return;
     }
@@ -119,7 +119,7 @@ inline void handle_remote_copy_file_range_request(const int tid, const int fd_in
     START_LOG(gettid(),
               "call(tid=%d, fd_in=%d, fd_out=%d, path_in=%s, offset_in=%ld, count=%ld, dest=%s)",
               tid, fd_in, fd_out, path_in.c_str(), offset_in, count, dest.c_str());
-    const auto id = remote_replies->expect(tid, dest, RemoteReplies::ReplyFormat::NUMBER);
+    const auto id = remote_replies->expect(tid, dest, RemoteReplies::Kind::VALUE);
     if (!id) {
         return;
     }
@@ -141,9 +141,8 @@ inline void serve_remote_copy_file_range_request(const int tid, const int fd_in,
     backend->send_file(message.c_str(), static_cast<int>(message.size()), data, nbytes, dest);
 }
 
-/// @brief Receive and discard the @p nbytes of data attached to a reply from @p source, when no
-/// client is waiting for that reply. The data must still be received, because the next message from
-/// @p source comes after it.
+/// @brief Receive the @p nbytes of data that come with a reply nobody waits for any more, and drop
+/// them: the next message of @p source follows them
 inline void discard_file(const std::string &source, const off64_t nbytes) {
     if (nbytes > 0) {
         std::vector<char> dropped(static_cast<std::size_t>(nbytes));

@@ -6,7 +6,7 @@
  * stores the input for its data, which goes from server to server, and then copies it to the
  * output as for an input stored on the node of the client. The request carries the descriptors
  * and the positions of the copy, and the reply sends them back with the data: the node of the
- * client only keeps track of which client the reply is for (see RemoteReplies).
+ * client only remembers who waits for it (RemoteReplies).
  */
 
 #include <thread>

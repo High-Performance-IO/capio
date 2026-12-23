@@ -174,7 +174,7 @@ off64_t CapioCopy::onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
             break;
         }
         if (bytes_copied == CAPIO_REPLY_SERVER_LOST) {
-            LOG("the server that stores fd_in is not connected");
+            LOG("the server that holds fd_in is gone");
             error = -EIO;
             break;
         }

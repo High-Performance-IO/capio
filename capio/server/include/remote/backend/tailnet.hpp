@@ -144,6 +144,8 @@ class TailnetBackend : public Backend {
     std::mutex lock;
     std::vector<std::unique_ptr<Connection>> connections;
     std::deque<ReadyFrame> ready;
+    /// Peers whose connection was removed, until read_next_request() tells the server
+    std::vector<std::string> lost;
     std::optional<ReadyFrame> pending_file;
 
     /// Sends the heartbeats: the listening thread may be busy with a request for a while
@@ -155,6 +157,9 @@ class TailnetBackend : public Backend {
                     size_t file_len, const std::string &target);
     Connection *find_peer(const std::string &peer);
     void add_connection(int fd, std::string dialed_host);
+    /// Only the listening thread removes connections, so that it knows of a loss before it reads
+    /// the next connection of the same peer
+    /// @param connection The connection, which is destroyed
     /// @param reason Why, for the user: it is only shown for a peer that told its name
     void remove_connection(Connection *connection, const std::string &reason);
     void wake();
