@@ -12,7 +12,19 @@ void DiscoveryService::make(const RuntimeConfiguration &configuration) {
         discovery_service = new DiscoveryService(std::make_unique<MulticastDiscoveryInterface>(
             configuration.getMulticastDiscoveryAddress(),
             configuration.getMulticastDiscoveryPort()));
+#ifdef CAPIO_HAS_TAILNET
+    } else if (configuration.getDiscoveryType() == CAPIO_HEADSCALE_PROTO_FLAG) {
+        discovery_service = new DiscoveryService(
+            std::make_unique<HeadscaleDiscoveryInterface>(configuration.getHeadscaleTag()));
+#endif
     } else {
+#ifndef CAPIO_HAS_TAILNET
+        if (configuration.getDiscoveryType() == CAPIO_HEADSCALE_PROTO_FLAG) {
+            CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
+                             "Headscale discovery requested, but it is not compiled in (build with "
+                             "-DCAPIO_ENABLE_TAILNET=ON): using the 'fs' discovery");
+        }
+#endif
         discovery_service = new DiscoveryService(
             std::make_unique<FSDiscoveryInterface>(configuration.getFsDiscoveryTokenDirectory()));
     }

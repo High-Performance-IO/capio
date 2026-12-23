@@ -1,7 +1,9 @@
 #ifndef CAPIO_DISCOVERY_HPP
 #define CAPIO_DISCOVERY_HPP
 
+#include "calf/StdOutLogger.h"
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <thread>

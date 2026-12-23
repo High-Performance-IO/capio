@@ -9,5 +9,8 @@
 #endif
 #include "mtcl.hpp"
 #include "none.hpp"
+#ifdef CAPIO_HAS_TAILNET
+#include "tailnet.hpp"
+#endif
 
 #endif // CAPIO_SERVER_REMOTE_BACKEND_INCLUDE_HPP

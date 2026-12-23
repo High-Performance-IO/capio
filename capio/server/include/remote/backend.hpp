@@ -58,6 +58,15 @@ class Backend {
     [[nodiscard]] virtual bool isConnected(const std::string &server);
 
     /**
+     * The state of the virtual network that this backend runs on, which the Headscale discovery
+     * reads. Only the tailnet backend has one: the JSON of `GET /localapi/v0/status` of Tailscale.
+     *
+     * @return The status, or an empty string if the backend has none (the default).
+     * @throws std::runtime_error If the backend has a status and cannot read it.
+     */
+    virtual std::string status();
+
+    /**
      * Handshake the server applications
      */
     virtual void handshake_servers() = 0;

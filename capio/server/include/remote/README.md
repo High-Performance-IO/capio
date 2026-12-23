@@ -46,7 +46,7 @@ whose name sorts first. A server producing a file held elsewhere sends the home 
 
 While a client is blocked on another server, its request is identified by a number, the `<id>`, which the other server
 copies into its reply. `RemoteReplies` (`remote_replies.hpp`) maps each number to the blocked client. If the other server
-is not connected, or the MTCL backend loses the connection, the call of the client fails with `EIO`. That server is still
+is not connected, or the MTCL or the tailnet backend loses the connection, the call of the client fails with `EIO`. That server is still
 recorded as the home of its files, so later calls also fail until it reconnects.
 
 A server waiting for a file to be created is woken by its announcement, and asks again

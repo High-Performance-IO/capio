@@ -13,7 +13,7 @@ concurrency:
 permissions:
   contents: read
 # The stages run one after the other, and a failure stops the ones that follow:
-#   1. unit-tests, docker-check, multinode-tests
+#   1. unit-tests, docker-check, multinode-tests, tailnet-tests
 #   2. coverage
 #   3. format-check, codespell-check
 #   4. doxygen, sanitizers, memory-allocator-benchmark
@@ -375,12 +375,52 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  tailnet-tests:
+    name: "Tailnet backend and Headscale discovery"
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # The tailnet backend is not part of the other builds (CAPIO_ENABLE_TAILNET is OFF by
+      # default): this is the only job that compiles and tests it, with the libtailscale
+      # transport, which is built with the Go of the runner.
+      - name: "Install packages"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config
+          go version
+      - name: "Run CMake"
+        uses: nick-fields/retry@v4
+        with:
+          command: |
+            cmake -DCMAKE_BUILD_TYPE=Release \
+                  -DCAPIO_ENABLE_TAILNET=ON \
+                  -DCAPIO_TAILNET_LIBTAILSCALE=ON \
+                  -DCAPIO_BUILD_TESTS=ON \
+                  -G Ninja \
+                  -B ../build \
+                  -S ${GITHUB_WORKSPACE}
+            cmake --build ../build --target capio_server capio_server_unit_tests -j $(nproc)
+          max_attempts: 3
+          retry_wait_seconds: 10
+          timeout_minutes: 30
+      - name: "Run the tailnet tests"
+        timeout-minutes: 10
+        env:
+          CAPIO_DIR: ${{ github.workspace }}
+          CAPIO_LOG_LEVEL: -1
+        run: |
+          ../build/capio/tests/unit/server/capio_server_unit_tests \
+            --gtest_filter='Tailnet*:Headscale*' \
+            --gtest_print_time=1
+
   # ----------------------------------------------------------------------------
   # Stage 2: coverage
   # ----------------------------------------------------------------------------
   coverage:
     name: "Upload coverage to Codecov"
-    needs: [ unit-tests, docker-check, multinode-tests ]
+    needs: [ unit-tests, docker-check, multinode-tests, tailnet-tests ]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

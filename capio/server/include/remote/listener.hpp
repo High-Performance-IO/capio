@@ -89,6 +89,15 @@ inline void select_backend(int argc, char *argv[]) {
         return;
     }
 
+#ifdef CAPIO_HAS_TAILNET
+    if (backend_name == "tailnet") {
+        LOG("backend selected: tailnet");
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with tailnet backend");
+        TailnetBackend::make(configuration);
+        return;
+    }
+#endif
+
     if (backend_name == "mpisync") {
 #ifdef CAPIO_HAS_MPI
         LOG("backend selected: mpisync");
