@@ -177,8 +177,8 @@ class CapioFile {
     /// @brief As serve(), for the entries of a directory
     void getdents(int tid, int fd, off64_t count, bool is_prod);
 
-    /// @brief Answer client @p tid with the getStat() of the file: from the copy kept here if the
-    /// file is committed or held here, and from the home otherwise
+    /// @brief Answer client @p tid with the getStat() of the file: from the copy kept here if this
+    /// server is the home or the client produces the file, and from the home otherwise
     void stat(int tid);
 
     /// @brief Set the permissions and the owner, here and on the home if it is another server.
