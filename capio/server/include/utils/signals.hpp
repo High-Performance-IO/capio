@@ -2,6 +2,7 @@
 #define CAPIO_SERVER_HANDLERS_SIGNALS_HPP
 
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 
@@ -13,6 +14,7 @@
 #include "client-manager/request_manager.hpp"
 #include "remote/backend.hpp"
 #include "remote/discovery.hpp"
+#include "remote/listener.hpp"
 #include "utils/common.hpp"
 #include "utils/thread_manager.hpp"
 
@@ -69,6 +71,8 @@ inline void sig_term_handler(int signum, siginfo_t *info, void *ptr) {
 
     // free all the memory used
     discovery_service->stop();
+    // It answers the other servers from the managers freed below
+    RemoteListener::stop(std::chrono::seconds(2));
     delete client_manager;
     delete storage_manager;
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "data_buffers cleanup completed");

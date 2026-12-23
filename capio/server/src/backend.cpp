@@ -27,4 +27,6 @@ const std::set<std::string> Backend::get_nodes() { return {node_name}; }
 
 bool Backend::isConnected(const std::string &server) { return get_nodes().count(server) != 0; }
 
+bool Backend::interrupt() { return false; }
+
 std::string Backend::status() { return {}; }

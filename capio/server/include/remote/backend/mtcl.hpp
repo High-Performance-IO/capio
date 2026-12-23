@@ -96,6 +96,8 @@ class MTCLBackend : public Backend {
 
     const std::set<std::string> get_nodes() override;
 
+    bool interrupt() override;
+
     void send_request(const char *message, int message_len, const std::string &target) override;
 
     void send_file(const char *message, int message_len, char *shm, long int nbytes,

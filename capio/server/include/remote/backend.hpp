@@ -74,6 +74,12 @@ class Backend {
     virtual void handshake_servers() = 0;
 
     /**
+     * @brief The server stops: make read_next_request() return, now and at every later call.
+     * @return Whether the backend can do it (by default it cannot)
+     */
+    virtual bool interrupt();
+
+    /**
      * Read the next message from the incoming queue
      * @return A RemoteRequest class object containing the request contents
      */

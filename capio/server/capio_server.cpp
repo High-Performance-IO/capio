@@ -113,8 +113,8 @@ int main(int argc, char **argv) {
         // The handshake is over: the other servers can be listened to
         requests_thread = std::thread(ClientRequestManager::start);
         LOG("client requests thread started");
-        remote_listener_thread = std::thread(capio_remote_listener);
-        LOG("capio_remote_listener thread started.");
+        remote_listener_thread = std::thread(RemoteListener::run);
+        LOG("remote listener thread started");
     }
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_STATUS, "Server instance successfully started!");
     requests_thread.join();

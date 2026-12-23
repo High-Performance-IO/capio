@@ -165,8 +165,8 @@ class Pump {
 
 bool connect_and_wait(TailnetBackend &dialer, const std::string &token, const std::string &peer) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    dialer.connect_to(token);
     while (dialer.get_nodes().count(peer) == 0 && std::chrono::steady_clock::now() < deadline) {
+        dialer.connect_to(token); // as the discovery does: a dial at a time
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     return dialer.get_nodes().count(peer) != 0;
@@ -485,6 +485,60 @@ TEST(TailnetBackendProtocolTest, aClientThatWaitsForAPeerThatLeavesGetsAnError) 
 
     EXPECT_FALSE(remote_replies->expect(client.tid, "raw-peer", RemoteReplies::Kind::VALUE));
     EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
+}
+
+/*
+ * A machine that has just crashed does not refuse a connection: the dial takes minutes to fail.
+ */
+TEST(TailnetBackendTest, aDialThatDoesNotEndDelaysNeitherTheOthersNorTheEnd) {
+    struct Gate {
+        std::mutex lock;
+        std::condition_variable changed;
+        bool dialing = false, open = false, ended = false;
+    };
+    class StuckTransport : public FakeTransport {
+        std::shared_ptr<Gate> gate;
+
+      public:
+        StuckTransport(FakeTailnet &network, std::shared_ptr<Gate> gate_)
+            : FakeTransport(network, "capio-a"), gate(std::move(gate_)) {}
+        int dial(const std::string &target, const unsigned int port) override {
+            if (target != "capio-crashed") {
+                return FakeTransport::dial(target, port);
+            }
+            std::unique_lock guard(gate->lock);
+            gate->dialing = true;
+            gate->changed.notify_all();
+            gate->changed.wait(guard, [&] { return gate->open; });
+            gate->ended = true;
+            gate->changed.notify_all();
+            return -1;
+        }
+    };
+    const auto gate = std::make_shared<Gate>();
+    FakeTailnet network;
+    NamedTailnetBackend b(network, "capio-b");
+    Pump pump_b(b);
+    const auto stopped = [&] {
+        TestableTailnetBackend a(std::make_unique<StuckTransport>(network, gate), "capio-a", 7601);
+        Pump pump_a(a);
+        a.connect_to("tailnet:capio-crashed:7601");
+        {
+            std::unique_lock guard(gate->lock);
+            EXPECT_TRUE(gate->changed.wait_for(guard, std::chrono::seconds(10),
+                                               [&] { return gate->dialing; }));
+        }
+        EXPECT_TRUE(connect_and_wait(a, "tailnet:capio-b:7601", "capio-b"));
+        return std::chrono::steady_clock::now();
+    }();
+    EXPECT_LT(std::chrono::steady_clock::now() - stopped, std::chrono::seconds(5));
+
+    // The dial ends after the backend
+    std::unique_lock guard(gate->lock);
+    gate->open = true;
+    gate->changed.notify_all();
+    EXPECT_TRUE(
+        gate->changed.wait_for(guard, std::chrono::seconds(10), [&] { return gate->ended; }));
 }
 
 TEST(TailnetBackendProtocolTest, aPeerThatOnlySendsHeartbeatsStays) {

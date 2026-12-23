@@ -485,6 +485,12 @@ void MTCLBackend::handshake_servers() {
     discovery_service->start(advertisement_token, std::max(1, thread_sleep_times / 1000));
 }
 
+/** @brief Ends the receive loop: it looks at the flag after each wait for an event. */
+bool MTCLBackend::interrupt() {
+    continue_execution = false;
+    return true;
+}
+
 /** @brief Returns a locked snapshot containing this node and every connected peer. */
 const std::set<std::string> MTCLBackend::get_nodes() {
     std::set nodes{node_name};
