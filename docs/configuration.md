@@ -25,8 +25,8 @@ warning.
   `CAPIO_METADATA_DIR`).
 - `capio.backend.selected`: Communication backend (see [Backends](#backends)).
 - `capio.backend.config.mtcl.protocol`, `.port`, `.poll_interval_us`: MTCL options (see [Backends](#backends)).
-- `capio.backend.config.tailnet.control_url`, `.auth_key`, `.hostname`, `.port`, `.state_dir`: `tailnet` options (only if built with `CAPIO_ENABLE_TAILNET`, see
-  [Tailnet](tailnet.md)).
+- `capio.backend.config.tailnet.control_url`, `.auth_key`, `.hostname`, `.port`, `.state_dir`: `tailnet` options (only if
+  built with `CAPIO_ENABLE_TAILNET`, see [Tailnet](#tailnet)).
 - `capio.discovery.selected`: How servers find each other: `mcast` (default), `fs` (token files on a shared
   filesystem) or `headscale` (the machines of the tailnet: only with the `tailnet` backend, if built with `CAPIO_ENABLE_TAILNET`).
 - `capio.discovery.config.mcast.address`, `.port`: Multicast discovery address and port (default `224.0.0.2`,
@@ -102,10 +102,12 @@ or the `headscale` discovery gives a warning and falls back (to `none`, and to `
 - `capio.discovery.config.headscale.tag`: optional. The servers of a workflow find each other without it, as they tell
   each other its name when they connect. With a tag, only the machines that have it are contacted; they get it from their
   pre-auth key, or by hand in Headscale.
-- `auth_key` is optional too: without it, the server prints a URL to open to add the node (see [Tailnet](tailnet.md)).
+- `auth_key` is optional too: without it, the server prints a URL to open to add the node.
   It is a secret: it can also be given as `CAPIO_TAILNET_AUTHKEY` (the file wins), and `--print-config` shows it.
 
-See [Tailnet](tailnet.md) for how to deploy Headscale on a machine with a public IP, and how to run the servers.
+The [guide to the tailnet](https://github.com/High-Performance-IO/capio-tools/blob/master/docs/tailnet.md) of
+capio-tools explains how to deploy Headscale on a machine with a public IP, with a script that does it, and how to run
+the servers.
 
 ## Environment variables
 
