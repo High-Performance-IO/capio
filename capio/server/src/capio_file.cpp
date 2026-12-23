@@ -68,7 +68,7 @@ void CapioFile::create() const {
     }
 }
 
-void CapioFile::close() const {
+void CapioFile::forwardClose() const {
     if (const auto home = remoteHome()) {
         CapioRemoteFile(_path, *home).close();
     }
@@ -518,9 +518,10 @@ void CapioFile::getdents(const int tid, const int fd, const off64_t count, const
 
 void CapioFile::stat(const int tid) {
     const auto home = remoteHome();
-    // A producer sees the file as it wrote it, even when another server holds it
-    if (!home || isCommitted() || CapioCLEngine::get().isFirable(_path) ||
-        client_manager->isProducer(tid, _path)) {
+    // A producer sees the file as it wrote it, even when another server holds it. For any other
+    // client only the home knows the type, the size and the attributes: the copy kept here is made
+    // as an empty regular file, and a read that commits it brings only data.
+    if (!home || client_manager->isProducer(tid, _path)) {
         client_manager->replyToClient(tid, getStat());
         return;
     }
