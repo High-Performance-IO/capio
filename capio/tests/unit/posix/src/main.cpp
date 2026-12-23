@@ -4,6 +4,7 @@
 #include <string>
 
 #include "broadcast_flush.hpp"
+#include "capio_open.hpp"
 #include "capio_process.hpp"
 #include "capio_uring.hpp"
 #include "copy_file_range.hpp"

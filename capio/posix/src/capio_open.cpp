@@ -59,6 +59,7 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
                     return CAPIO_TO_KERNEL;
                 }
                 if (return_code == 1) {
+                    syscall_no_intercept(SYS_close, fd);
                     return -EEXIST;
                 }
             } else if (create) {

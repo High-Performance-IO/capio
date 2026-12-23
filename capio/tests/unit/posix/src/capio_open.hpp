@@ -1,0 +1,95 @@
+#ifndef CAPIO_TEST_UNIT_POSIX_CAPIO_OPEN_HPP
+#define CAPIO_TEST_UNIT_POSIX_CAPIO_OPEN_HPP
+
+#include <gtest/gtest.h>
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <thread>
+#include <unistd.h>
+
+#include "file_descriptor_table.hpp"
+#include "handlers/capio_open.hpp"
+#include "test_client_requests.hpp"
+#include "utils/path_resolver.hpp"
+#include "utils/process_state.hpp"
+#include "utils/thread_context.hpp"
+
+class CapioOpenTest : public testing::Test {
+  protected:
+    ProcessState *state                      = nullptr;
+    ThreadContext *context                   = nullptr;
+    ProcessState *previous_process_state     = nullptr;
+    FileDescriptorTable *previous_fd_table   = nullptr;
+    ThreadContext *previous_thread_context   = nullptr;
+    Cache *previous_cache                    = nullptr;
+    ClientRequests *previous_client_requests = nullptr;
+
+    void SetUp() override {
+        previous_process_state   = process_state;
+        previous_fd_table        = fd_table;
+        previous_thread_context  = thread_context;
+        previous_cache           = cache;
+        previous_client_requests = client_requests;
+
+        state         = new ProcessState();
+        process_state = state;
+        fd_table      = &state->getFdTable();
+
+        static long next_tid = 7000;
+        context              = new ThreadContext(next_tid++);
+        thread_context       = context;
+        cache                = &context->getCache();
+        client_requests      = &context->getRequests();
+    }
+
+    void TearDown() override {
+        delete context;
+        delete state;
+
+        process_state   = previous_process_state;
+        fd_table        = previous_fd_table;
+        thread_context  = previous_thread_context;
+        cache           = previous_cache;
+        client_requests = previous_client_requests;
+    }
+
+    static int descriptorCount() {
+        DIR *dir = opendir("/proc/self/fd");
+        if (dir == nullptr) {
+            return -1;
+        }
+        int count = 0;
+        while (readdir(dir) != nullptr) {
+            ++count;
+        }
+        closedir(dir);
+        return count;
+    }
+};
+
+TEST_F(CapioOpenTest, FailedExclusiveCreateClosesThePlaceholderDescriptor) {
+    const auto path = PathResolver::capioDir() / "exclusive";
+    ASSERT_TRUE(PathResolver::isCapioPath(path));
+    const int before = descriptorCount();
+    ASSERT_NE(before, -1);
+
+    for (int i = 0; i < 3; ++i) {
+        std::thread responder([this] {
+            thread_context  = context;
+            cache           = &context->getCache();
+            client_requests = &context->getRequests();
+            char request[CAPIO_REQ_MAX_SIZE];
+            TestClientRequests::requests().read(request);
+            off_t response = 1; // CAPIO_REPLY_FILE_EXISTS
+            TestClientRequests::responses().write(&response);
+        });
+        const auto result = CapioOpen::open(path.native(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+        responder.join();
+        EXPECT_EQ(result.value_or(-999), -EEXIST);
+    }
+
+    EXPECT_EQ(descriptorCount(), before);
+}
+
+#endif // CAPIO_TEST_UNIT_POSIX_CAPIO_OPEN_HPP
