@@ -79,14 +79,14 @@ LD_PRELOAD=libcapio_posix.so     \
 ```
 
 > [!IMPORTANT]
-> CAPIO 2.0 is not a drop-in replacement for 1.0: see [upgrading](docs/limitations.md).
+> CAPIO 2.0 is not a drop-in replacement for 1.0: see [upgrading](https://github.com/High-Performance-IO/capio-tools/blob/master/docs/limitations.md).
 
 ## Documentation
 
 - [Installation](docs/installation.md): requirements, dependencies and build options
 - [Using CAPIO](docs/usage.md): configuration, servers, applications and file system streaming
 - [Configuration](docs/configuration.md): server options, backends and environment variables
-- [Upgrading and known limitations](docs/limitations.md)
+- [Upgrading and known limitations](https://github.com/High-Performance-IO/capio-tools/blob/master/docs/limitations.md)
 - [Development](docs/development.md): tests, code style, CI and releases
 - [Citing CAPIO](docs/citing.md): BibTeX entries
 
