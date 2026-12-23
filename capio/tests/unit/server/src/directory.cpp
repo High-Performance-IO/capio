@@ -280,8 +280,10 @@ class DirectoryCommitTest : public testing::Test {
     PeersBackend recording;
     ScopedTestBackend scoped{&recording};
     std::string dir;
+    bool had_root = false;
 
     void SetUp() override {
+        had_root       = storage_manager->tryGet("/").has_value();
         static int run = 0;
         dir            = "/directory_commit_" + std::to_string(run++);
         client_manager->registerClient(PRODUCER, "producer");
@@ -293,6 +295,10 @@ class DirectoryCommitTest : public testing::Test {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         storage_manager->removeLocalDirectoryEntry(dir);
         storage_manager->remove(dir);
+        if (!had_root) { // created with dir: later tests expect the storage as it was
+            storage_manager->remove("/");
+            home_node_service->forget("/", backend->get_node_name());
+        }
         home_node_service->forget(dir, backend->get_node_name());
         client_manager->removeClient(PRODUCER);
         client_manager->removeClient(READER);
