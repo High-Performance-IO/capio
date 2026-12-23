@@ -161,11 +161,12 @@ std::unique_ptr<TailnetBackend::Transport> TailnetBackend::joinTailnet(const std
 
 TailnetBackend::TailnetBackend(std::unique_ptr<Transport> transport_, std::string tailnet_hostname_,
                                const unsigned int port_, const Liveness liveness_)
-    : Backend(HOST_NAME_MAX), transport(std::move(transport_)), port(port_),
-      tailnet_hostname(std::move(tailnet_hostname_)),
+    : Backend(HOST_NAME_MAX), transport(std::move(transport_)), dials(std::make_shared<Dials>()),
+      port(port_), tailnet_hostname(std::move(tailnet_hostname_)),
       advertisement_token("tailnet:" + tailnet_hostname + ":" + std::to_string(port_)),
       liveness(liveness_) {
-    listener = transport->listen(port);
+    dials->owner = this;
+    listener     = transport->listen(port);
     if (listener < 0) {
         throw std::runtime_error("tailnet backend cannot listen on port " + std::to_string(port));
     }
@@ -191,6 +192,11 @@ void TailnetBackend::shutdown() {
     wake();
 }
 
+bool TailnetBackend::interrupt() {
+    shutdown();
+    return true;
+}
+
 void TailnetBackend::send_heartbeats() {
     std::unique_lock guard(lock);
     while (
@@ -210,6 +216,10 @@ void TailnetBackend::send_heartbeats() {
 TailnetBackend::~TailnetBackend() {
     shutdown();
     heartbeat_thread.join();
+    {
+        const std::lock_guard guard(dials->lock);
+        dials->owner = nullptr;
+    }
     const std::lock_guard guard(lock);
     for (const auto &connection : connections) {
         close(connection->fd);
@@ -217,6 +227,7 @@ TailnetBackend::~TailnetBackend() {
     connections.clear();
     close(listener);
     close(wake_fd);
+    transport->leave();
 }
 
 void TailnetBackend::wake() {
@@ -462,6 +473,11 @@ const std::set<std::string> TailnetBackend::get_nodes() {
     return nodes;
 }
 
+bool TailnetBackend::isConnected(const std::string &server) {
+    const std::lock_guard guard(lock);
+    return server == node_name || find_peer(server) != nullptr;
+}
+
 void TailnetBackend::send_frame(const unsigned char type, const char *message,
                                 const size_t message_len, const char *file, const size_t file_len,
                                 const std::string &target) {
@@ -540,17 +556,35 @@ void TailnetBackend::connect_to(const std::string &target_token) {
     }
     {
         const std::lock_guard guard(lock);
-        if (std::any_of(connections.begin(), connections.end(),
+        if (!continue_execution || dialing.count(host) != 0 ||
+            std::any_of(connections.begin(), connections.end(),
                         [&](const auto &c) { return c->dialed_host == host; })) {
             return;
         }
+        dialing.insert(host);
     }
 
-    const int fd = transport->dial(host, static_cast<unsigned int>(target_port));
-    if (fd < 0) {
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Unable to connect to %s", host.c_str());
-        return;
-    }
+    // On a thread of its own, which nobody waits for: a host that does not answer must delay
+    // neither the discovery of the others nor the end of the server
+    thread_manager().startWaiter(
+        "connection to " + host, [transport = transport, dials = dials, host, target_port] {
+            const int fd = transport->dial(host, static_cast<unsigned int>(target_port));
+            const std::lock_guard guard(dials->lock);
+            if (dials->owner != nullptr) {
+                dials->owner->dialed(host, fd);
+            } else if (fd >= 0) {
+                close(fd);
+            }
+        });
+}
+
+void TailnetBackend::dialed(const std::string &host, const int fd) {
     const std::lock_guard guard(lock);
-    add_connection(fd, host);
+    dialing.erase(host);
+    if (fd >= 0) {
+        unreachable.erase(host);
+        add_connection(fd, host);
+    } else if (unreachable.insert(host).second) {
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Unable to connect to %s", host.c_str());
+    }
 }

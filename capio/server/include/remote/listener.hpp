@@ -137,21 +137,18 @@ inline void select_backend(int argc, char *argv[]) {
     NoneBackend::make(argc, argv);
 }
 
-/// @brief Receives the requests of the other servers, and calls the handler of each one.
+/// @brief Reads the requests of the other servers, and gives each one to its handler.
 class RemoteListener {
-    /// @brief Set by stop(), so that run() returns
+    /// @brief Set when the server stops
     static inline std::atomic_bool _stopping{false};
-    /// @brief Locked for as long as run() is running. stop() locks it and never unlocks it.
+    /// @brief Held while run() runs, and for good once the server stops
     static inline std::timed_mutex _running;
-    /// @brief Id of the thread that is executing run(), or 0
+    /// @brief The thread in run(), 0 if none
     static inline std::atomic<pid_t> _thread{0};
 
   public:
-    /**
-     * @brief Handle requests until stop() is called.
-     *
-     * With the backend `none` it returns immediately, because there are no other servers.
-     */
+    /// @brief Handle the requests until stop(). It returns at once with the backend `none`, as no
+    /// other server can send anything.
     static void run() {
         static const std::array<CComsHandler_t, CAPIO_SERVER_NR_REQUEST> server_request_handlers =
             build_server_request_handlers_table();
@@ -187,12 +184,10 @@ class RemoteListener {
     }
 
     /**
-     * @brief Make run() return. The server calls this before it frees the backend and the managers
-     * that the handlers use.
-     * @param timeout Maximum time to wait for the request that is being handled
-     * @return true if run() has returned. false if the timeout expired, if the backend cannot be
-     * interrupted (MPI), or if the calling thread is the one executing run(), which happens when a
-     * handler crashes. In the last two cases it does not wait.
+     * @brief End run(), before the backend and the managers that it uses are freed.
+     * @param timeout How long to wait for the request being handled
+     * @return Whether run() ended. It does not with a backend that cannot be interrupted (MPI), nor
+     * when it is the calling thread, after a fault in a handler: nothing is waited for then
      */
     static bool stop(const std::chrono::milliseconds timeout) {
         _stopping = true;

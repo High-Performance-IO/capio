@@ -71,7 +71,7 @@ inline void sig_term_handler(int signum, siginfo_t *info, void *ptr) {
 
     // free all the memory used
     discovery_service->stop();
-    // The handlers of the other servers' requests use the managers that are freed below
+    // It answers the other servers from the managers freed below
     RemoteListener::stop(std::chrono::seconds(2));
     delete client_manager;
     delete storage_manager;

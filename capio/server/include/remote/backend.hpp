@@ -74,9 +74,8 @@ class Backend {
     virtual void handshake_servers() = 0;
 
     /**
-     * @brief Make the current call to read_next_request(), and all later ones, return immediately.
-     * Called when the server shuts down.
-     * @return true if the backend supports this. The default implementation returns false.
+     * @brief The server stops: make read_next_request() return, now and at every later call.
+     * @return Whether the backend can do it (by default it cannot)
      */
     virtual bool interrupt();
 

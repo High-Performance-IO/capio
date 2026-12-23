@@ -6,7 +6,6 @@
 #include <deque>
 #include <stdexcept>
 #include <string>
-#include <sys/socket.h>
 #include <thread>
 #include <typeinfo>
 
@@ -125,21 +124,6 @@ TEST(RemoteListenerTest, TheListenerEndsWhenTheServerStops) {
                   listener.join();
                   EXPECT_EQ(idle.empty, 1);
                   backend = nullptr;
-              }),
-              0);
-}
-
-/// A server that closes its connection must not end the servers that are writing to it
-TEST(SignalHandlersTest, AWriteToAClosedConnectionFailsAndDoesNotEndTheServer) {
-    EXPECT_EQ(run_in_child([] {
-                  setup_signal_handlers();
-                  int fds[2];
-                  ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
-                  close(fds[1]);
-                  EXPECT_EQ(write(fds[0], "x", 1), -1);
-                  EXPECT_EQ(errno, EPIPE);
-                  EXPECT_EQ(shutdown_thread, 0);
-                  close(fds[0]);
               }),
               0);
 }

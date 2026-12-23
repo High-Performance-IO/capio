@@ -63,8 +63,10 @@ class TailnetBackend : public Backend {
      *   work. The backend makes it non-blocking and closes it, and the listener, when it stops: the
      *   transport does not keep a descriptor that it handed out.
      * - listen() is called once, by the constructor of the backend. accept() is called by the
-     *   thread that polls, while dial() and status() are called by the discovery service: an
-     *   implementation must allow them at the same time.
+     *   thread that polls, status() by the discovery service, and each dial() by a thread of its
+     *   own: an implementation must allow them at the same time.
+     * - dial() may take as long as it likes: the backend does not wait for it when it stops. It may
+     *   still be running after leave().
      * - A failure of listen(), accept() or dial() is a negative return value, not an exception: the
      *   backend retries a failed dial at the next discovery. status() throws
      *   std::runtime_error.
@@ -84,6 +86,10 @@ class TailnetBackend : public Backend {
         /// @param port Port that @p host listens on
         /// @return A connection to @p host on @p port, or -1
         virtual int dial(const std::string &host, unsigned int port) = 0;
+
+        /// Leave the network, when the backend stops. Nothing but a dial() still running uses the
+        /// transport after that
+        virtual void leave() {}
 
         /**
          * @return The status of the node of this server, as `GET /localapi/v0/status` of
@@ -130,7 +136,18 @@ class TailnetBackend : public Backend {
         std::vector<unsigned char> file;
     };
 
-    std::unique_ptr<Transport> transport;
+    /**
+     * @brief What a thread that dials shares with the backend, which may be gone when the dial
+     * ends: a machine that has just crashed takes minutes to be found unreachable.
+     */
+    struct Dials {
+        std::mutex lock;
+        TailnetBackend *owner; ///< the backend, nullptr once it is gone
+    };
+
+    /// Shared with the threads that dial
+    std::shared_ptr<Transport> transport;
+    std::shared_ptr<Dials> dials;
     const unsigned int port;
     const std::string tailnet_hostname;
     const std::string advertisement_token;
@@ -143,6 +160,10 @@ class TailnetBackend : public Backend {
     /// Protects the connections and everything below
     std::mutex lock;
     std::vector<std::unique_ptr<Connection>> connections;
+    /// Hosts that a thread is dialing
+    std::set<std::string> dialing;
+    /// Hosts whose last dial failed, so that the user is told once
+    std::set<std::string> unreachable;
     std::deque<ReadyFrame> ready;
     /// Peers whose connection was removed, until read_next_request() tells the server
     std::vector<std::string> lost;
@@ -156,6 +177,8 @@ class TailnetBackend : public Backend {
     void send_frame(unsigned char type, const char *message, size_t message_len, const char *file,
                     size_t file_len, const std::string &target);
     Connection *find_peer(const std::string &peer);
+    /// A dial of @p host ended, with the connection @p fd, or -1
+    void dialed(const std::string &host, int fd);
     void add_connection(int fd, std::string dialed_host);
     /// Only the listening thread removes connections, so that it knows of a loss before it reads
     /// the next connection of the same peer
@@ -217,12 +240,16 @@ class TailnetBackend : public Backend {
     /// Make read_next_request() return an empty request; it can be called from any thread
     void shutdown();
 
+    bool interrupt() override;
+
     RemoteRequest read_next_request() override;
 
     /// Peers are found by the discovery service, which calls connect_to()
     void handshake_servers() override;
 
     const std::set<std::string> get_nodes() override;
+
+    bool isConnected(const std::string &server) override;
 
     std::string status() override { return transport->status(); }
 
@@ -235,6 +262,7 @@ class TailnetBackend : public Backend {
 
     long int max_file_transfer_size() const override;
 
+    /// Starts the connection, and does not wait for it
     /// @param target_token "tailnet:<tailnet host>:<port>"
     void connect_to(const std::string &target_token) override;
 };

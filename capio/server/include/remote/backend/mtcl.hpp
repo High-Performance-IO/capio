@@ -101,8 +101,6 @@ class MTCLBackend : public Backend {
 
     const std::set<std::string> get_nodes() override;
 
-    bool isConnected(const std::string &server) override;
-
     bool interrupt() override;
 
     void send_request(const char *message, int message_len, const std::string &target) override;

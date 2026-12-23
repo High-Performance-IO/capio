@@ -99,6 +99,8 @@ class TailnetBackend::LibtailscaleTransport : public TailnetBackend::Transport {
     TailnetIdentity identity;
     /// Handle of the node in libtailscale (`tailscale` of tailscale.h)
     int server;
+    /// Whether the node has left the tailnet
+    std::atomic_bool closed{false};
     /// Only with no key: shows the URL that adds the node to the tailnet
     std::unique_ptr<LoginUrlWatcher> login_watcher;
     /// Address and password of the LocalAPI of this node, on the loopback interface
@@ -120,6 +122,8 @@ class TailnetBackend::LibtailscaleTransport : public TailnetBackend::Transport {
     int accept(int listener) override;
 
     int dial(const std::string &host, unsigned int port) override;
+
+    void leave() override;
 
     /// @throws std::runtime_error If the LocalAPI of the node is not available, or does not answer
     std::string status() override;
@@ -161,7 +165,13 @@ TailnetBackend::LibtailscaleTransport::LibtailscaleTransport(const std::string &
     }
 }
 
-TailnetBackend::LibtailscaleTransport::~LibtailscaleTransport() { tailscale_close(server); }
+TailnetBackend::LibtailscaleTransport::~LibtailscaleTransport() { LibtailscaleTransport::leave(); }
+
+void TailnetBackend::LibtailscaleTransport::leave() {
+    if (!closed.exchange(true)) {
+        tailscale_close(server);
+    }
+}
 
 std::string TailnetBackend::LibtailscaleTransport::last_error() const {
     char message[512] = {0};
