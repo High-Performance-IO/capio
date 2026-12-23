@@ -12,6 +12,15 @@
 #include <linux/close_range.h>
 #endif
 
+// io_uring is in the kernel headers since Linux 5.1. CAPIO serves it with those of Linux 5.18,
+// which have IORING_OP_MSG_RING: IORING_ENTER_REGISTERED_RING, a macro, comes with it
+#if __has_include(<linux/io_uring.h>)
+#include <linux/io_uring.h>
+#ifdef IORING_ENTER_REGISTERED_RING
+#define CAPIO_HAS_IO_URING 1
+#endif
+#endif
+
 #include "common/dirent.hpp"
 
 // Missing from older kernel headers and C libraries, e.g. those of RHEL 8
@@ -183,23 +192,18 @@ constexpr char CAPIO_SERVER_CONFIG_CACHE_LINE_SIZE_HELP[] =
     "CAPIO_CACHE_LINE_SIZE.";
 constexpr char CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP[] =
     "How servers find each other: 'mcast' (UDP multicast), "
-    "'fs' (token files in a shared directory) or 'headscale' (the node list of a Headscale "
-    "server, for the 'tailnet' backend). "
+    "'fs' (token files in a shared directory) or 'headscale' (the nodes of the "
+    "tailnet, only with the 'tailnet' backend). "
     "The settings of each one are in config below.";
 constexpr char CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP[] =
     "Multicast group used by the 'mcast' discovery.";
 constexpr char CAPIO_SERVER_CONFIG_MCAST_PORT_HELP[] = "UDP port used by the 'mcast' discovery.";
-constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_URL_HELP[] =
-    "Base URL of the Headscale server, e.g. https://headscale.example.org ('headscale' "
-    "discovery).";
 constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_TAG_HELP[] =
-    "Tag of the CAPIO servers in Headscale: the discovery connects only to the nodes with it, and "
-    "the nodes get it from their pre-auth key, or by hand in Headscale. Empty: 'tag:' and the name "
-    "of the workflow (CAPIO_WORKFLOW_NAME).";
-constexpr char CAPIO_SERVER_CONFIG_HEADSCALE_API_KEY_HELP[] =
-    "Optional API key of Headscale, to read its node list from it ('headscale' discovery, needs "
-    "url). Empty: the 'tailnet' backend lists the nodes, and the pre-auth key is the only key. It "
-    "is a secret: --print-config shows it.";
+    "Optional tag, e.g. 'tag:capio': the 'headscale' discovery connects only to the nodes that "
+    "have "
+    "it, from their pre-auth key or by hand in Headscale. Empty: it asks every node of the "
+    "tailnet, "
+    "and stays connected to the servers of the same workflow.";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_URL_HELP[] =
     "Base URL of the Headscale server that the 'tailnet' backend joins.";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_AUTH_KEY_HELP[] =
@@ -212,8 +216,10 @@ constexpr char CAPIO_SERVER_CONFIG_TAILNET_HOSTNAME_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_PORT_HELP[] =
     "Port on which every server listens inside the tailnet ('tailnet' backend).";
 constexpr char CAPIO_SERVER_CONFIG_TAILNET_STATE_DIR_HELP[] =
-    "Directory where the node of the 'tailnet' backend keeps its identity: with it, a server that "
-    "logged in by URL does not need to enroll again at the next start.";
+    "Directory where the servers keep their identities in the tailnet ('tailnet' backend), each in "
+    "a private subdirectory with its name, so that servers on a shared file system do not reuse "
+    "them. With its identity, a server that logged in by URL does not need to enroll again at the "
+    "next start.";
 constexpr char CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP[] =
     "Directory, shared by all nodes, where the servers leave their token files ('fs' "
     "discovery).";

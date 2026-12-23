@@ -39,8 +39,10 @@ FsStorageManager *fs_storage_manager;
 Backend *backend;
 DiscoveryService *discovery_service;
 HomeNodeService *home_node_service;
+RemoteReplies *remote_replies;
 
 #include "remote/home_node_service.hpp"
+#include "remote/remote_replies.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/signals.hpp"
 
@@ -82,16 +84,15 @@ int main(int argc, char **argv) {
 
     capio_cl_engine->print();
 
-    discovery_service = select_discovery_service();
-    backend           = select_backend(argc, argv);
+    select_discovery_service();
+    select_backend(argc, argv);
 
-    home_node_service =
-        new HomeNodeService(RuntimeConfiguration::get().getLocationQueryTimeout(),
-                            RuntimeConfiguration::get().getLocationRequeryInterval());
+    HomeNodeService::make(RuntimeConfiguration::get());
+    RemoteReplies::make();
 
-    storage_manager    = new StorageManager();
-    fs_storage_manager = new FsStorageManager();
-    client_manager     = new ClientManager();
+    StorageManager::make();
+    FsStorageManager::make();
+    ClientManager::make();
 
     setup_signal_handlers();
 
@@ -112,8 +113,8 @@ int main(int argc, char **argv) {
         // The handshake is over: the other servers can be listened to
         requests_thread = std::thread(ClientRequestManager::start);
         LOG("client requests thread started");
-        remote_listener_thread = std::thread(capio_remote_listener);
-        LOG("capio_remote_listener thread started.");
+        remote_listener_thread = std::thread(RemoteListener::run);
+        LOG("remote listener thread started");
     }
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_STATUS, "Server instance successfully started!");
     requests_thread.join();

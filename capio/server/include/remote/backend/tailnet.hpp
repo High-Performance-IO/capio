@@ -2,6 +2,8 @@
 #define CAPIO_SERVER_REMOTE_BACKEND_TAILNET_HPP
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -9,11 +11,13 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
+#include "utils/runtime_configuration.hpp"
 
 /**
  * @brief CAPIO remote backend over a private virtual network (Headscale + userspace WireGuard).
@@ -24,7 +28,12 @@
  * larger than the socket buffers at the same time cannot deadlock.
  *
  * Frames have the layout of the MTCL backend (see tailnet_backend.cpp), plus a hello frame that
- * each side sends first to tell the CAPIO node name of its end.
+ * each side sends first to tell the CAPIO node name of its end and its workflow, and a heartbeat
+ * frame. A server of another workflow is not a peer: its connection is closed.
+ *
+ * A peer that crashes, or loses its network, does not close its connection. So each side sends a
+ * heartbeat when it has nothing else to send, and removes a peer that it hears nothing from for too
+ * long. The peer connects again, if it comes back, at the next discovery.
  */
 class TailnetBackend : public Backend {
   protected:
@@ -56,8 +65,10 @@ class TailnetBackend : public Backend {
      *   work. The backend makes it non-blocking and closes it, and the listener, when it stops: the
      *   transport does not keep a descriptor that it handed out.
      * - listen() is called once, by the constructor of the backend. accept() is called by the
-     *   thread that polls, while dial() and status() are called by the discovery service: an
-     *   implementation must allow them at the same time.
+     *   thread that polls, status() by the discovery service, and each dial() by a thread of its
+     *   own: an implementation must allow them at the same time.
+     * - dial() may take as long as it likes: the backend does not wait for it when it stops. It may
+     *   still be running after leave().
      * - A failure of listen(), accept() or dial() is a negative return value, not an exception: the
      *   backend retries a failed dial at the next discovery. status() throws
      *   std::runtime_error.
@@ -74,8 +85,13 @@ class TailnetBackend : public Backend {
         virtual int accept(int listener) = 0;
 
         /// @param host Name of the peer in the tailnet
+        /// @param port Port that @p host listens on
         /// @return A connection to @p host on @p port, or -1
         virtual int dial(const std::string &host, unsigned int port) = 0;
+
+        /// Leave the network, when the backend stops. Nothing but a dial() still running uses the
+        /// transport after that
+        virtual void leave() {}
 
         /**
          * @return The status of the node of this server, as `GET /localapi/v0/status` of
@@ -85,6 +101,17 @@ class TailnetBackend : public Backend {
          */
         virtual std::string status() { throw std::runtime_error("this transport has no status"); }
     };
+
+    /// @brief How a peer that is gone without closing its connection is found out
+    struct Liveness {
+        /// A peer that got nothing for this long is sent a heartbeat
+        std::chrono::milliseconds heartbeat{3000};
+        /// A peer that sent nothing, not even heartbeats, for this long is removed
+        std::chrono::milliseconds timeout{15000};
+    };
+
+    /// Workflow of this server: only the servers of the same one are peers
+    std::string workflow_name;
 
   private:
     /// The Transport of the server, made with libtailscale (defined in tailnet_libtailscale.cpp)
@@ -101,7 +128,10 @@ class TailnetBackend : public Backend {
         std::vector<unsigned char> rx;
         size_t rx_have = 0;
         std::deque<std::vector<unsigned char>> tx;
-        size_t tx_offset = 0;
+        size_t tx_offset                            = 0;
+        /// When something was last received from the peer, and last written to it
+        std::chrono::steady_clock::time_point heard = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point told  = std::chrono::steady_clock::now();
     };
 
     /// @brief A frame that was received and not yet returned by read_next_request()
@@ -111,10 +141,22 @@ class TailnetBackend : public Backend {
         std::vector<unsigned char> file;
     };
 
-    std::unique_ptr<Transport> transport;
+    /**
+     * @brief What a thread that dials shares with the backend, which may be gone when the dial
+     * ends: a machine that has just crashed takes minutes to be found unreachable.
+     */
+    struct Dials {
+        std::mutex lock;
+        TailnetBackend *owner; ///< the backend, nullptr once it is gone
+    };
+
+    /// Shared with the threads that dial
+    std::shared_ptr<Transport> transport;
+    std::shared_ptr<Dials> dials;
     const unsigned int port;
     const std::string tailnet_hostname;
     const std::string advertisement_token;
+    const Liveness liveness;
 
     std::atomic_bool continue_execution{true};
     int listener = -1;
@@ -123,14 +165,31 @@ class TailnetBackend : public Backend {
     /// Protects the connections and everything below
     std::mutex lock;
     std::vector<std::unique_ptr<Connection>> connections;
+    /// Hosts that a thread is dialing
+    std::set<std::string> dialing;
+    /// Hosts that do not answer, and servers of other workflows, that the user was told of
+    std::set<std::string> reported;
     std::deque<ReadyFrame> ready;
+    /// Peers whose connection was removed, until read_next_request() tells the server
+    std::vector<std::string> lost;
     std::optional<ReadyFrame> pending_file;
 
+    /// Sends the heartbeats: the listening thread may be busy with a request for a while
+    std::thread heartbeat_thread;
+    std::condition_variable stopping;
+
+    void send_heartbeats();
     void send_frame(unsigned char type, const char *message, size_t message_len, const char *file,
                     size_t file_len, const std::string &target);
     Connection *find_peer(const std::string &peer);
+    /// A dial of @p host ended, with the connection @p fd, or -1
+    void dialed(const std::string &host, int fd);
     void add_connection(int fd, std::string dialed_host);
-    void remove_connection(Connection *connection);
+    /// Only the listening thread removes connections, so that it knows of a loss before it reads
+    /// the next connection of the same peer
+    /// @param connection The connection, which is destroyed
+    /// @param reason Why, for the user: it is only shown for a peer that told its name
+    void remove_connection(Connection *connection, const std::string &reason);
     void wake();
     /// @return false if the connection must be removed
     bool read_from(Connection &connection);
@@ -155,22 +214,29 @@ class TailnetBackend : public Backend {
      * @param transport Source of the connections
      * @param tailnet_hostname Name of this server in the tailnet, which peers dial
      * @param port Port on which every server listens
+     * @param liveness When a silent peer is removed
      * @throws std::runtime_error If the listener cannot be created.
      */
     TailnetBackend(std::unique_ptr<Transport> transport, std::string tailnet_hostname,
-                   unsigned int port);
+                   unsigned int port, Liveness liveness);
 
   public:
+    /**
+     * @brief Create the server backend from the server configuration. The server exits, after it
+     * says why, if the configuration has no control URL, or the node cannot join the tailnet.
+     * @param configuration Resolved server settings.
+     */
+    static void make(const RuntimeConfiguration &configuration);
+
     /**
      * @brief A backend over a node that joins a Headscale tailnet with libtailscale.
      * @param control_url URL of Headscale
      * @param auth_key Pre-auth key (never logged). Empty: the node logs in by a URL, which is
      * printed, and it is not ephemeral: it keeps its identity in @p state_dir, so that the next
-     * start does not enroll again. The node has no tag of its own: the one that the discovery
-     * looks for comes from the pre-auth key, or is given by hand in Headscale (which reads the
-     * tags that a node asks for only when it registers).
+     * start does not enroll again.
      * @param tailnet_hostname Name of this server in the tailnet, which peers dial
-     * @param state_dir Directory where the node keeps its identity
+     * @param state_dir Directory where the node keeps its identity, in a subdirectory of its own:
+     * see TailnetIdentity
      * @param port Port on which every server listens
      * @throws std::runtime_error If the node cannot join the tailnet, or libtailscale is not
      * compiled in (CAPIO_TAILNET_LIBTAILSCALE).
@@ -184,12 +250,16 @@ class TailnetBackend : public Backend {
     /// Make read_next_request() return an empty request; it can be called from any thread
     void shutdown();
 
+    bool interrupt() override;
+
     RemoteRequest read_next_request() override;
 
     /// Peers are found by the discovery service, which calls connect_to()
     void handshake_servers() override;
 
     const std::set<std::string> get_nodes() override;
+
+    bool isConnected(const std::string &server) override;
 
     std::string status() override { return transport->status(); }
 
@@ -202,6 +272,7 @@ class TailnetBackend : public Backend {
 
     long int max_file_transfer_size() const override;
 
+    /// Starts the connection, and does not wait for it
     /// @param target_token "tailnet:<tailnet host>:<port>"
     void connect_to(const std::string &target_token) override;
 };
@@ -214,5 +285,37 @@ class TailnetBackend : public Backend {
  * characters, not starting or ending with '-'. A host name that gives nothing is "capio".
  */
 std::string tailnet_hostname_from(const std::string &host_name);
+
+/**
+ * @brief The private directory where the node of one server keeps its identity.
+ *
+ * Servers often start in the same directory, on machines that share a file system. With the same
+ * identity they are one node for Headscale: they cannot see each other, and each one that starts
+ * takes the place of the one before. So each server has a subdirectory with its name in the
+ * tailnet, and holds a lock on it: another server with the same name does not start, instead of
+ * using the same identity.
+ */
+class TailnetIdentity {
+    std::string directory;
+    int lock_fd = -1;
+
+  public:
+    /**
+     * @brief Create the directory, if it is not there, and lock it.
+     * @param base Directory that the servers may share, as it is configured
+     * @param tailnet_hostname Name of the server in the tailnet, which is unique there
+     * @throws std::runtime_error If the directory cannot be created, or another server uses it.
+     */
+    TailnetIdentity(const std::string &base, const std::string &tailnet_hostname);
+
+    /// Leave the directory to the next server with this name
+    ~TailnetIdentity();
+
+    TailnetIdentity(const TailnetIdentity &)            = delete;
+    TailnetIdentity &operator=(const TailnetIdentity &) = delete;
+
+    /// @return The directory of this server, a subdirectory of the configured one
+    [[nodiscard]] const std::string &path() const { return directory; }
+};
 
 #endif // CAPIO_SERVER_REMOTE_BACKEND_TAILNET_HPP

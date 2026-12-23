@@ -43,7 +43,10 @@ const char *ProcessState::appName() {
 void ProcessState::announceInheritedDescriptorsFs() {
     START_LOG(ThreadContext::currentTid(), "call()");
     for (const int fd : fd_table->fds()) {
-        client_requests->createFs(fd_table->path(fd), fd, CAPIO_FS_NOT_PRODUCED);
+        // Another object is not a file: it has no path for the server
+        if (const auto path = fd_table->findPath(fd)) {
+            client_requests->createFs(*path, fd, CAPIO_FS_NOT_PRODUCED);
+        }
     }
 }
 
@@ -52,7 +55,8 @@ const std::filesystem::path &ProcessState::currentDir() const { return _currentD
 void ProcessState::setCurrentDir(const std::filesystem::path &cwd) { _currentDir = cwd; }
 
 long ProcessState::flushFd(const int fd) const {
-    if ((_fdTable.flags(fd) & O_ACCMODE) == O_RDONLY) {
+    // Only a file written has something to flush
+    if (!_fdTable.isFile(fd) || (_fdTable.flags(fd) & O_ACCMODE) == O_RDONLY) {
         return 0;
     }
     long res = syscall_no_intercept(SYS_dup, fd);

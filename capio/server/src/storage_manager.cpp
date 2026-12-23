@@ -69,6 +69,8 @@ void StorageManager::addDirectoryEntry(const pid_t tid, const std::filesystem::p
         c_file.setCommitted();
     }
 }
+void StorageManager::make() { storage_manager = new StorageManager(); }
+
 StorageManager::StorageManager() {
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_STATUS, "initialization completed.");
 }
@@ -121,8 +123,15 @@ CapioFile &StorageManager::get(const pid_t pid, const int fd) const {
 }
 
 const std::filesystem::path &StorageManager::getPath(const pid_t tid, const int fd) const {
+    static const std::filesystem::path unknown;
     const shared_lock_guard slg(_mutex_opened_fd_map);
-    return _opened_fd_map[tid][fd]._path;
+    // Not operator[]: it would add a descriptor that the client does not have
+    const auto client = _opened_fd_map.find(tid);
+    if (client == _opened_fd_map.end()) {
+        return unknown;
+    }
+    const auto descriptor = client->second.find(fd);
+    return descriptor == client->second.end() ? unknown : descriptor->second._path;
 }
 
 std::vector<int> StorageManager::getFileDescriptors(const pid_t tid) const {

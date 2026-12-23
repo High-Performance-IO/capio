@@ -5,6 +5,9 @@
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 #include "utils/capiocl_adapter.hpp"
+#include "utils/server_state.hpp"
+
+void NoneBackend::make(int argc, char **argv) { backend = new NoneBackend(argc, argv); }
 
 NoneBackend::NoneBackend(int argc, char **argv) : Backend(HOST_NAME_MAX) {
     START_LOG(gettid(), "call()");

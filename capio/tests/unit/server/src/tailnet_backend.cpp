@@ -4,18 +4,27 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <poll.h>
+#include <stdexcept>
 #include <string>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
 
+#include "common/requests.hpp"
 #include "remote/backend/tailnet.hpp"
+#include "remote/remote_replies.hpp"
+#include "test_backend.hpp"
+#include "utils/capiocl_adapter.hpp"
+#include "utils/server_state.hpp"
 
 namespace {
 
@@ -35,10 +44,11 @@ class FakeTailnet {
 class TestableTailnetBackend : public TailnetBackend {
   public:
     using Transport = TailnetBackend::Transport;
+    using Liveness  = TailnetBackend::Liveness;
 
     TestableTailnetBackend(std::unique_ptr<Transport> transport, std::string hostname,
-                           const unsigned int port)
-        : TailnetBackend(std::move(transport), std::move(hostname), port) {}
+                           const unsigned int port, const Liveness liveness = Liveness{})
+        : TailnetBackend(std::move(transport), std::move(hostname), port, liveness) {}
 };
 
 class FakeTransport : public TestableTailnetBackend::Transport {
@@ -93,8 +103,10 @@ class FakeTransport : public TestableTailnetBackend::Transport {
 /// Both servers of a test run on this node: give them different names
 class NamedTailnetBackend : public TestableTailnetBackend {
   public:
-    NamedTailnetBackend(FakeTailnet &network, const std::string &name)
-        : TestableTailnetBackend(std::make_unique<FakeTransport>(network, name), name, 7601) {
+    NamedTailnetBackend(FakeTailnet &network, const std::string &name,
+                        const Liveness liveness = Liveness{})
+        : TestableTailnetBackend(std::make_unique<FakeTransport>(network, name), name, 7601,
+                                 liveness) {
         node_name = name;
     }
 };
@@ -154,8 +166,8 @@ class Pump {
 
 bool connect_and_wait(TailnetBackend &dialer, const std::string &token, const std::string &peer) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    dialer.connect_to(token);
     while (dialer.get_nodes().count(peer) == 0 && std::chrono::steady_clock::now() < deadline) {
+        dialer.connect_to(token); // as the discovery does: a dial at a time
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     return dialer.get_nodes().count(peer) != 0;
@@ -271,7 +283,12 @@ void write_frame(int fd, unsigned char type, const std::string &request, uint64_
               static_cast<ssize_t>(frame.size()));
 }
 
-void hello(int fd, const std::string &name) { write_frame(fd, 3, name, name.size()); }
+/// The hello of the server @p name, of the workflow of the tests unless @p workflow names another
+void hello(int fd, const std::string &name,
+           const std::string &workflow = CapioCLEngine::get().getWorkflowName()) {
+    const std::string request = name + '\0' + workflow;
+    write_frame(fd, 3, request, request.size());
+}
 
 template <typename Condition> bool wait_until(Condition condition, int seconds = 10) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
@@ -297,7 +314,7 @@ bool closed_by_backend(int fd, int seconds = 5) {
     return false;
 }
 
-/// Reads the hello frame that the backend sends first, and returns the name in it
+/// Reads the hello frame that the backend sends first, and returns what is in it
 std::string read_hello(int fd) {
     unsigned char header[17];
     size_t have = 0;
@@ -331,7 +348,9 @@ struct RawFixture {
     Pump pump;
     FakeTransport raw_transport;
 
-    RawFixture() : server(network, "capio-b"), pump(server), raw_transport(network, "raw") {}
+    explicit RawFixture(
+        const TestableTailnetBackend::Liveness liveness = TestableTailnetBackend::Liveness{})
+        : server(network, "capio-b", liveness), pump(server), raw_transport(network, "raw") {}
     int connect() { return raw_transport.dial("capio-b", 7601); }
 };
 
@@ -341,7 +360,8 @@ TEST(TailnetBackendProtocolTest, aWellFormedPeerIsAcceptedAndItsRequestsDelivere
     RawFixture f;
     testing::internal::CaptureStdout();
     const int fd = f.connect();
-    EXPECT_EQ(read_hello(fd), "capio-b");
+    EXPECT_EQ(read_hello(fd),
+              std::string("capio-b") + '\0' + CapioCLEngine::get().getWorkflowName());
     hello(fd, "raw-peer");
     ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
     write_frame(fd, 1, "0005 ping", 9);
@@ -383,6 +403,7 @@ TEST(TailnetBackendProtocolTest, malformedFramesDropTheConnection) {
     const Case cases[] = {
         {"unknown type", 9, 4, "0005"},
         {"empty request", 1, 0, ""},
+        {"heartbeat with a request", 4, 4, "0005"},
         {"request larger than the maximum", 1, CAPIO_SERVER_REQUEST_MAX_SIZE + 1, "0005 x"},
         {"file without the file type", 1, 6, "0005 x"},
     };
@@ -435,6 +456,157 @@ TEST(TailnetBackendProtocolTest, aPeerThatDisconnectsLeavesAndCanComeBack) {
     hello(fd, "raw-peer");
     EXPECT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
     close(fd);
+}
+
+/*
+ * Every server of a tailnet may be found, whatever its workflow: the hello tells them apart.
+ */
+TEST(TailnetBackendProtocolTest, aServerOfAnotherWorkflowIsNotAPeer) {
+    RawFixture f;
+    testing::internal::CaptureStdout();
+    for (int i = 0; i < 2; ++i) { // it is found again at every poll of the discovery
+        const int other = f.connect();
+        hello(other, "other-peer", "another workflow");
+        EXPECT_TRUE(closed_by_backend(other));
+        close(other);
+    }
+    const int nameless = f.connect();
+    write_frame(nameless, 3, "old-peer", 8); // no workflow
+    EXPECT_TRUE(closed_by_backend(nameless));
+    close(nameless);
+    const std::string output = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(f.server.get_nodes().size(), 1u);
+    const auto told = output.find("Ignoring server other-peer: it is of the workflow 'another");
+    ASSERT_NE(told, std::string::npos) << output;
+    EXPECT_EQ(output.find("Ignoring server other-peer", told + 1), std::string::npos);
+
+    const int same = f.connect();
+    hello(same, "raw-peer");
+    EXPECT_TRUE(wait_until([&] { return f.server.isConnected("raw-peer"); }));
+    close(same);
+}
+
+/*
+ * A machine that crashes, or loses its network, leaves its connection open: only its silence tells
+ * that it is gone.
+ */
+TEST(TailnetBackendProtocolTest, aPeerThatGoesSilentIsRemovedAndCanComeBack) {
+    RawFixture f({std::chrono::milliseconds(50), std::chrono::milliseconds(500)});
+    const int gone = f.connect();
+    hello(gone, "raw-peer");
+    ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
+    EXPECT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") == 0; }));
+    EXPECT_TRUE(closed_by_backend(gone));
+
+    const int back = f.connect();
+    hello(back, "raw-peer");
+    EXPECT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
+    close(gone);
+    close(back);
+}
+
+TEST(TailnetBackendProtocolTest, aClientThatWaitsForAPeerThatLeavesGetsAnError) {
+    RawFixture f;
+    const ScopedTestBackend scoped(&f.server);
+    TestClient client(6363);
+    const int fd = f.connect();
+    hello(fd, "raw-peer");
+    ASSERT_TRUE(wait_until([&] { return f.server.isConnected("raw-peer"); }));
+
+    ASSERT_TRUE(remote_replies->expect(client.tid, "raw-peer", RemoteReplies::Kind::VALUE));
+    EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
+    close(fd);
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
+
+    EXPECT_FALSE(remote_replies->expect(client.tid, "raw-peer", RemoteReplies::Kind::VALUE));
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
+}
+
+/*
+ * A machine that has just crashed does not refuse a connection: the dial takes minutes to fail.
+ */
+TEST(TailnetBackendTest, aDialThatDoesNotEndDelaysNeitherTheOthersNorTheEnd) {
+    struct Gate {
+        std::mutex lock;
+        std::condition_variable changed;
+        bool dialing = false, open = false, ended = false;
+    };
+    class StuckTransport : public FakeTransport {
+        std::shared_ptr<Gate> gate;
+
+      public:
+        StuckTransport(FakeTailnet &network, std::shared_ptr<Gate> gate_)
+            : FakeTransport(network, "capio-a"), gate(std::move(gate_)) {}
+        int dial(const std::string &target, const unsigned int port) override {
+            if (target != "capio-crashed") {
+                return FakeTransport::dial(target, port);
+            }
+            std::unique_lock guard(gate->lock);
+            gate->dialing = true;
+            gate->changed.notify_all();
+            gate->changed.wait(guard, [&] { return gate->open; });
+            gate->ended = true;
+            gate->changed.notify_all();
+            return -1;
+        }
+    };
+    const auto gate = std::make_shared<Gate>();
+    FakeTailnet network;
+    NamedTailnetBackend b(network, "capio-b");
+    Pump pump_b(b);
+    const auto stopped = [&] {
+        TestableTailnetBackend a(std::make_unique<StuckTransport>(network, gate), "capio-a", 7601);
+        Pump pump_a(a);
+        a.connect_to("tailnet:capio-crashed:7601");
+        {
+            std::unique_lock guard(gate->lock);
+            EXPECT_TRUE(gate->changed.wait_for(guard, std::chrono::seconds(10),
+                                               [&] { return gate->dialing; }));
+        }
+        EXPECT_TRUE(connect_and_wait(a, "tailnet:capio-b:7601", "capio-b"));
+        return std::chrono::steady_clock::now();
+    }();
+    EXPECT_LT(std::chrono::steady_clock::now() - stopped, std::chrono::seconds(5));
+
+    // The dial ends after the backend
+    std::unique_lock guard(gate->lock);
+    gate->open = true;
+    gate->changed.notify_all();
+    EXPECT_TRUE(
+        gate->changed.wait_for(guard, std::chrono::seconds(10), [&] { return gate->ended; }));
+}
+
+TEST(TailnetBackendProtocolTest, aPeerThatOnlySendsHeartbeatsStays) {
+    RawFixture f({std::chrono::milliseconds(50), std::chrono::milliseconds(1000)});
+    const int fd = f.connect();
+    hello(fd, "raw-peer");
+    ASSERT_TRUE(wait_until([&] { return f.server.get_nodes().count("raw-peer") != 0; }));
+    for (int i = 0; i < 25; ++i) {
+        write_frame(fd, 4, "", 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        ASSERT_EQ(f.server.get_nodes().count("raw-peer"), 1u) << i;
+    }
+    // Requests are read right after them
+    write_frame(fd, 1, "0005 ping", 9);
+    Received got;
+    ASSERT_TRUE(f.pump.next(got));
+    EXPECT_EQ(got.content, "ping");
+    close(fd);
+}
+
+TEST(TailnetBackendTest, idleServersStayConnected) {
+    const TestableTailnetBackend::Liveness liveness{std::chrono::milliseconds(50),
+                                                    std::chrono::milliseconds(1000)};
+    FakeTailnet network;
+    NamedTailnetBackend a(network, "capio-a", liveness), b(network, "capio-b", liveness);
+    Pump pump_a(a), pump_b(b);
+    ASSERT_TRUE(connect_and_wait(a, "tailnet:capio-b:7601", "capio-b"));
+    ASSERT_TRUE(wait_until([&] { return b.get_nodes().count("capio-a") != 0; }));
+    for (int i = 0; i < 25; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        ASSERT_EQ(a.get_nodes().count("capio-b"), 1u) << i;
+        ASSERT_EQ(b.get_nodes().count("capio-a"), 1u) << i;
+    }
 }
 
 TEST(TailnetBackendProtocolTest, aPeerThatStopsReadingDoesNotBlockTheServer) {
@@ -506,5 +678,51 @@ TEST(TailnetHostnameTest, theNameDefaultsToTheHostNameAsADnsLabel) {
     EXPECT_EQ(tailnet_hostname_from(""), "capio");
     EXPECT_EQ(tailnet_hostname_from("..."), "capio");
     EXPECT_EQ(tailnet_hostname_from("___"), "capio");
+}
+
+/*
+ * Servers that share the configured directory, as on machines with the same home, do not share the
+ * identity of their node: with one identity they would be a single node of the tailnet.
+ */
+class TailnetIdentityTest : public testing::Test {
+  protected:
+    std::filesystem::path base;
+
+    void SetUp() override {
+        std::string name = (std::filesystem::temp_directory_path() / "capio-id-XXXXXX").string();
+        ASSERT_NE(mkdtemp(name.data()), nullptr);
+        base = name;
+    }
+
+    void TearDown() override { std::filesystem::remove_all(base); }
+};
+
+TEST_F(TailnetIdentityTest, everyServerHasItsOwnPrivateDirectory) {
+    const TailnetIdentity first(base / "state", "node-0");
+    const TailnetIdentity second(base / "state", "node-1");
+    EXPECT_EQ(first.path(), (base / "state" / "node-0").string());
+    EXPECT_EQ(second.path(), (base / "state" / "node-1").string());
+    EXPECT_EQ(std::filesystem::status(first.path()).permissions(),
+              std::filesystem::perms::owner_all);
+}
+
+TEST_F(TailnetIdentityTest, anIdentityIsUsedByOneServerAtATime) {
+    {
+        const TailnetIdentity running(base, "node-0");
+        EXPECT_THROW(TailnetIdentity(base, "node-0"), std::runtime_error);
+    }
+    // the same server starts again, and finds what it left
+    std::ofstream(base / "node-0" / "tailscaled.state") << "key";
+    const TailnetIdentity again(base, "node-0");
+    EXPECT_TRUE(std::filesystem::exists(again.path() + "/tailscaled.state"));
+}
+
+TEST_F(TailnetIdentityTest, aConfiguredNameDoesNotLeaveTheDirectory) {
+    EXPECT_EQ(TailnetIdentity(base, "../node").path(), (base / "capio").string());
+}
+
+TEST_F(TailnetIdentityTest, aDirectoryThatCannotBeMadeIsAnError) {
+    std::ofstream(base / "file") << "x";
+    EXPECT_THROW(TailnetIdentity(base / "file", "node-0"), std::runtime_error);
 }
 #endif // CAPIO_HAS_TAILNET

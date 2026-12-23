@@ -79,6 +79,9 @@ CPResult_t CapioStat::statResolved(const std::string_view &pathname, struct stat
             if (file.st_size == -1) {
                 return -ENOENT;
             }
+            if (file.st_size == CAPIO_REPLY_SERVER_LOST) {
+                return -EIO;
+            }
 
             if (file.st_size == CAPIO_REPLY_EXCLUDED) {
                 return CAPIO_TO_KERNEL;
@@ -166,7 +169,7 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
             LOG("dirfd is AT_FDCWD");
             path = process_state->currentDir();
         } else { // operate on dirfd. in this case dirfd can refer to any type of file
-            if (fd_table->contains(dirfd)) {
+            if (fd_table->isFile(dirfd)) {
                 path = fd_table->path(dirfd);
             } else {
                 LOG("dirfd is not a CAPIO descriptor");
@@ -203,6 +206,9 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
         if (file.st_size == -1) {
             return -ENOENT;
         }
+        if (file.st_size == CAPIO_REPLY_SERVER_LOST) {
+            return -EIO;
+        }
         if (file.st_size == CAPIO_REPLY_EXCLUDED) {
             return CAPIO_TO_KERNEL;
         }
@@ -219,12 +225,15 @@ CPResult_t CapioStat::statxAt(int dirfd, const std::string_view &pathname, int f
 CPResult_t CapioStat::fstat(int fd, struct stat *statbuf) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, statbuf=0x%08x)", fd, statbuf);
 
-    if (fd_table->contains(fd)) {
+    if (fd_table->isFile(fd)) {
         MEMORY_MODE({
             cache->flushWrites();
             const auto file = client_requests->fstat(fd);
             if (file.st_size == -1) {
                 return -ENOENT;
+            }
+            if (file.st_size == CAPIO_REPLY_SERVER_LOST) {
+                return -EIO;
             }
             if (statbuf == nullptr) { // the file is not on disk: the kernel cannot tell
                 return -EFAULT;
@@ -333,7 +342,7 @@ CPResult_t CapioStat::statx(int dirfd, const char *path, int flags, int mask, st
 CPResult_t CapioStat::fstatfs(int fd, [[maybe_unused]] struct statfs *buf) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, buf=0x%08x)", fd, buf);
 
-    if (!fd_table->contains(fd)) {
+    if (!fd_table->isFile(fd)) {
         return CAPIO_TO_KERNEL;
     }
     MEMORY_MODE({ return syscall_no_intercept(SYS_statfs, PathResolver::capioDir().c_str(), buf); })

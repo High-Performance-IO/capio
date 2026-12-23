@@ -14,6 +14,7 @@
 #include "common/requests.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/remote_replies.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
@@ -79,6 +80,7 @@ class RecordingBackend : public Backend {
         targets.push_back(target);
     }
     void connect_to(const std::string &) override {}
+    bool isConnected(const std::string &) override { return true; }
 };
 
 } // namespace
@@ -252,13 +254,19 @@ TEST_F(CopyFileRangeTest, copyOfARemoteInputAsksItsNodeForTheData) {
     ASSERT_EQ(test_backend.requests.size(), 1);
     EXPECT_EQ(test_backend.targets[0], REMOTE_NODE);
     char expected[CAPIO_REQ_MAX_SIZE];
-    sprintf(expected, "%04d %d %d %d %ld %ld %ld %s", CAPIO_SERVER_REQUEST_COPY_FILE_RANGE,
-            COPIER_TID, FD_IN, FD_OUT, 2L, 0L, 4L, path_in.c_str());
+    int id = 0;
+    ASSERT_EQ(sscanf(test_backend.requests[0].c_str(), "%*d %d", &id), 1);
+    sprintf(expected, "%04d %d %d %d %ld %ld %ld %s", CAPIO_SERVER_REQUEST_COPY_FILE_RANGE, id,
+            FD_IN, FD_OUT, 2L, 0L, 4L, path_in.c_str());
     EXPECT_EQ(test_backend.requests[0], expected);
 
     // The client waits for the data, and no file offset moved.
     EXPECT_EQ(next_response(std::chrono::milliseconds(200)), std::nullopt);
     EXPECT_EQ(storage_manager->getFileOffset(COPIER_TID, FD_IN), 3);
+
+    // The node is lost: the copy fails
+    remote_replies->serverLost(REMOTE_NODE);
+    EXPECT_EQ(next_response(std::chrono::seconds(2)), CAPIO_REPLY_SERVER_LOST);
 }
 
 TEST_F(CopyFileRangeTest, copyOfARemoteInputCopiesTheDataItsNodeSends) {

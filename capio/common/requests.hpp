@@ -53,7 +53,11 @@ constexpr const long long CAPIO_REPLY_VARIANT_REFUSED = -0x7ff000000000CA10LL;
 constexpr const long long CAPIO_REPLY_ROOT_REFUSED    = -0x7ff000000000CA11LL;
 
 /* REPLY ABOUT A PATH EXCLUDED FROM CAPIO: THE CLIENT LEAVES THE CALL TO THE KERNEL */
-constexpr const long long CAPIO_REPLY_EXCLUDED = -0x7ff000000000CA12LL;
+constexpr const long long CAPIO_REPLY_EXCLUDED       = -0x7ff000000000CA12LL;
+/// @brief Answer to a read or getdents of a descriptor that the server does not know
+constexpr const long long CAPIO_REPLY_BAD_DESCRIPTOR = -0x7ff000000000CA13LL;
+/// @brief Answer to a request that needs another server, which is gone: the call fails with EIO
+constexpr const long long CAPIO_REPLY_SERVER_LOST    = -0x7ff000000000CA14LL;
 
 /*REQUESTS FOR SERVER TO SERVER COMMUNICATION*/
 

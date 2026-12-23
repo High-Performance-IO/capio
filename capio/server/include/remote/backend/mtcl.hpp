@@ -17,6 +17,7 @@ class HandleUser;
 #include "remote/backend.hpp"
 
 class MTCLConnection;
+class RuntimeConfiguration;
 
 /**
  * CAPIO remote backend using MTCL for dynamic point-to-point communication.
@@ -37,6 +38,8 @@ class MTCLBackend : public Backend {
     /// Connected peers indexed by hostname and protected against discovery/send races.
     std::shared_mutex open_connections_lock;
     std::unordered_map<std::string, std::unique_ptr<MTCLConnection>> open_connections;
+    /// Peers whose connection was removed, until read_next_request() tells the server.
+    std::vector<std::string> lost;
 
     /** File payload retained between decoding a compound READ_REPLY and handling that request. */
     struct PendingFile {
@@ -59,6 +62,9 @@ class MTCLBackend : public Backend {
     /** Release completed sends and remove connections whose sends failed. */
     void cleanup_completed_sends();
 
+    /** Answer an error to the clients that wait for a peer whose connection was removed. */
+    void report_lost();
+
     /** Advance pending sends to every peer; failures are left to cleanup_completed_sends(). */
     void progress_sends();
 
@@ -79,6 +85,12 @@ class MTCLBackend : public Backend {
     void remove_connection(const std::string &hostname);
 
   public:
+    /**
+     * @brief Create the server backend from the server configuration.
+     * @param configuration Resolved server settings.
+     */
+    static void make(const RuntimeConfiguration &configuration);
+
     explicit MTCLBackend(const std::string &proto, const std::string &port, int sleep_time);
 
     ~MTCLBackend() override;
@@ -88,6 +100,8 @@ class MTCLBackend : public Backend {
     void handshake_servers() override;
 
     const std::set<std::string> get_nodes() override;
+
+    bool interrupt() override;
 
     void send_request(const char *message, int message_len, const std::string &target) override;
 

@@ -72,6 +72,9 @@ class ClientManager {
     bool _reply(pid_t tid, const void *reply, size_t size);
 
   public:
+    /// @brief Create the server client manager.
+    static void make();
+
     ClientManager();
 
     ~ClientManager();

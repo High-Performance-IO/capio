@@ -25,6 +25,10 @@ void rmdir_handler(const char *const str) {
         client_manager->replyToClient(tid, CAPIO_REPLY_EXCLUDED);
         return;
     }
+    if (!storage_manager->resolve(dir_to_remove)) {
+        client_manager->replyToClient(tid, 2); // no server holds it
+        return;
+    }
     storage_manager->remove(dir_to_remove);
     storage_manager->removeFromDirectory(dir_to_remove);
     int res = home_node_service->remove(dir_to_remove);

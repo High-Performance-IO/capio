@@ -94,6 +94,15 @@ TEST_F(ClientRequestDispatchTest, ARequestGoesToItsHandler) {
     EXPECT_EQ(client.reply(), -1);
 }
 
+TEST_F(ClientRequestDispatchTest, RmdirOfAMissingDirectoryAnswersTwo) {
+    TestClient client(6103);
+    const std::string directory = "/request_manager_missing_directory";
+
+    EXPECT_TRUE(
+        ClientRequestManager::handle(CAPIO_REQUEST_RMDIR, request(client.tid, directory).c_str()));
+    EXPECT_EQ(client.reply(), 2);
+}
+
 TEST_F(ClientRequestDispatchTest, TheBeginningOfALongPathComesInPathParts) {
     TestClient client(6102);
     // The path of the access is "/request_manager_" + "long_path": the part arrives first

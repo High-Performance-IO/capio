@@ -31,7 +31,7 @@ CPResult_t CapioRead::pread(const int fd, [[maybe_unused]] const off64_t count,
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, count=%ld, offset=%ld)", fd, count, offset);
 
     MEMORY_MODE({
-        if (fd_table->contains(fd)) {
+        if (fd_table->isFile(fd)) {
             throw CapioUnimplementedException("pread");
         }
     })
@@ -51,7 +51,7 @@ CPResult_t CapioRead::preadv(const int fd, [[maybe_unused]] const struct iovec *
               offset);
 
     MEMORY_MODE({
-        if (fd_table->contains(fd)) {
+        if (fd_table->isFile(fd)) {
             throw CapioUnimplementedException("preadv");
         }
     })
@@ -66,7 +66,7 @@ CPResult_t CapioRead::preadv(const int fd, [[maybe_unused]] const struct iovec *
 CPResult_t CapioRead::readMemory(int fd, void *buffer, off64_t count) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, buf=0x%08x, count=%ld)", fd, buffer, count);
 
-    if (fd_table->contains(fd)) {
+    if (fd_table->isFile(fd)) {
         return cache->read(fd, buffer, count);
     } else {
         return CAPIO_TO_KERNEL;
@@ -78,13 +78,17 @@ CPResult_t CapioRead::readvMemory(int fd, const struct iovec *iov, int iovcnt) {
               "call(fd=%d, iov.iov_base=0x%08x, iov.iov_len=%ld, iovcnt=%d)", fd, iov->iov_base,
               iov->iov_len, iovcnt);
 
-    if (fd_table->contains(fd)) {
+    if (fd_table->isFile(fd)) {
         LOG("fd %d exists and is a capio fd", fd);
         ssize_t tot_bytes = 0;
         LOG("iov setup completed. starting read request loop");
         for (int i = 0; i < iovcnt; ++i) {
             if (iov[i].iov_len != 0) {
-                tot_bytes += cache->read(fd, iov[i].iov_base, iov[i].iov_len);
+                const off64_t bytes = cache->read(fd, iov[i].iov_base, iov[i].iov_len);
+                if (bytes < 0) {
+                    return tot_bytes > 0 ? tot_bytes : bytes;
+                }
+                tot_bytes += bytes;
             }
         }
         return tot_bytes;
@@ -97,7 +101,7 @@ CPResult_t CapioRead::readvMemory(int fd, const struct iovec *iov, int iovcnt) {
 void CapioRead::waitForDataFs(int fd, off64_t offset, off64_t count) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, offset=%ld, count=%ld)", fd, offset, count);
 
-    if (!fd_table->contains(fd) || (fd_table->flags(fd) & O_ACCMODE) == O_WRONLY) {
+    if (!fd_table->isFile(fd) || (fd_table->flags(fd) & O_ACCMODE) == O_WRONLY) {
         return; // not CAPIO, or a writer (fopen(..., "a") seeks to the end)
     }
     if (offset < 0) {

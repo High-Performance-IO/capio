@@ -51,6 +51,13 @@ class Backend {
     virtual const std::set<std::string> get_nodes();
 
     /**
+     * @brief Whether a request to another server can reach it now.
+     * @param server Name of the server
+     * @return Whether it is one of get_nodes() (the default)
+     */
+    [[nodiscard]] virtual bool isConnected(const std::string &server);
+
+    /**
      * The state of the network that this backend runs on, as the network describes it. Only a
      * backend over a virtual network has one (the tailnet backend: the status of its node, in
      * the JSON of `GET /localapi/v0/status` of Tailscale, which the Headscale discovery reads to
@@ -65,6 +72,12 @@ class Backend {
      * Handshake the server applications
      */
     virtual void handshake_servers() = 0;
+
+    /**
+     * @brief The server stops: make read_next_request() return, now and at every later call.
+     * @return Whether the backend can do it (by default it cannot)
+     */
+    virtual bool interrupt();
 
     /**
      * Read the next message from the incoming queue

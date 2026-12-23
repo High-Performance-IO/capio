@@ -7,10 +7,12 @@
 #include "calf/StlLogger.h"
 #include "common/constants.hpp"
 #include "common/queue.hpp"
+#include "remote/remote_replies.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/runtime_configuration.hpp"
+#include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 
 ClientManager::ClientDataBuffers::ClientDataBuffers(const std::string &clientToServerName,
@@ -20,6 +22,8 @@ ClientManager::ClientDataBuffers::ClientDataBuffers(const std::string &clientToS
                      RuntimeConfiguration::get().getCacheLineSize(), wf_name),
       ServerToClient(serverToClientName, RuntimeConfiguration::get().getCacheLines(),
                      RuntimeConfiguration::get().getCacheLineSize(), wf_name) {}
+
+void ClientManager::make() { client_manager = new ClientManager(); }
 
 ClientManager::ClientManager()
     : requests{SHM_COMM_CHAN_NAME, CAPIO_REQ_BUFF_CNT, CAPIO_REQ_MAX_SIZE,
@@ -84,8 +88,17 @@ void ClientManager::removeClient(const pid_t tid) {
     if (const auto it_resp = data_buffers.find(tid); it_resp != data_buffers.end()) {
         data_buffers.erase(it_resp);
     }
+    {
+        // Its parent also announces a child that execed and did not wait: the next client with this
+        // id must not find that
+        const std::lock_guard lock(mutex_thread_allowed_to_continue);
+        thread_allowed_to_continue.erase(
+            std::remove(thread_allowed_to_continue.begin(), thread_allowed_to_continue.end(), tid),
+            thread_allowed_to_continue.end());
+    }
     const std::string &app_name = this->getAppName(tid);
     pids.erase(tid);
+    remote_replies->forgetClient(tid);
     files_created_by_producer.erase(tid);
     // The app keeps producing while one of its clients is alive
     if (std::none_of(files_created_by_producer.begin(), files_created_by_producer.end(),

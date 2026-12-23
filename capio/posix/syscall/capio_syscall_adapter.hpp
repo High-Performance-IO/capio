@@ -4,6 +4,7 @@
 #include <array>
 #include <string_view>
 
+#include <linux/sched.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/syscall.h>
@@ -20,6 +21,7 @@
 #include "handlers/capio_read.hpp"
 #include "handlers/capio_seek.hpp"
 #include "handlers/capio_stat.hpp"
+#include "handlers/capio_uring.hpp"
 #include "handlers/capio_write.hpp"
 
 #include "utils/thread_context.hpp"
@@ -52,6 +54,12 @@ class CapioSyscallAdapter {
     }
 
   public:
+    /**
+     * @param handler an entry of the table
+     * @return whether it is the one of a system call that CAPIO leaves to the kernel
+     */
+    static constexpr bool isNotHandled(const CPHandler_t handler) { return handler == notHandled; }
+
     /// @brief The size of the syscall table: one past the largest system call number of the kernel
     /// headers. CMake reads it from them
     static constexpr long tableSize = CAPIO_SYSCALL_TABLE_SIZE;
@@ -279,6 +287,34 @@ class CapioSyscallAdapter {
     }
 
     /**
+     * clone(flags, stack, parent_tid, child_tid, tls).
+     *
+     * @return CAPIO_TO_KERNEL
+     */
+    static CPResult_t clone(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
+        return CapioProcess::clone(static_cast<unsigned long>(arg0));
+    }
+
+    /**
+     * clone3(args, size).
+     *
+     * @return CAPIO_TO_KERNEL
+     */
+    static CPResult_t clone3(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
+        const auto *args = reinterpret_cast<const struct clone_args *>(arg0);
+        return args != nullptr ? CapioProcess::clone(args->flags) : CAPIO_TO_KERNEL;
+    }
+
+    /**
+     * vfork().
+     *
+     * @return CAPIO_TO_KERNEL
+     */
+    static CPResult_t vfork(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
+        return CapioProcess::clone(CLONE_VM);
+    }
+
+    /**
      * ioctl(fd, request, arg).
      *
      * @return the result of the call, or CAPIO_TO_KERNEL
@@ -286,6 +322,41 @@ class CapioSyscallAdapter {
     static CPResult_t ioctl(long arg0, long arg1, long arg2, long arg3, long arg4, long arg5) {
         return CapioProcess::ioctl(static_cast<int>(arg0), static_cast<unsigned long>(arg1), arg2);
     }
+
+#ifdef CAPIO_HAS_IO_URING
+    /**
+     * io_uring_setup(entries, params).
+     *
+     * @return the result of the call, or CAPIO_TO_KERNEL
+     */
+    static CPResult_t ioUringSetup(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                   long arg5) {
+        return CapioUring::ioUringSetup(static_cast<unsigned>(arg0),
+                                        reinterpret_cast<io_uring_params *>(arg1));
+    }
+
+    /**
+     * io_uring_enter(fd, to_submit, min_complete, flags, arg, argsz).
+     *
+     * @return the result of the call, or CAPIO_TO_KERNEL
+     */
+    static CPResult_t ioUringEnter(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                   long arg5) {
+        return CapioUring::ioUringEnter(static_cast<int>(arg0), static_cast<unsigned>(arg1),
+                                        static_cast<unsigned>(arg2), static_cast<unsigned>(arg3),
+                                        arg4, arg5);
+    }
+
+    /**
+     * io_uring_register(fd, opcode, arg, nr_args).
+     *
+     * @return the result of the call, or CAPIO_TO_KERNEL
+     */
+    static CPResult_t ioUringRegister(long arg0, long arg1, long arg2, long arg3, long arg4,
+                                      long arg5) {
+        return CapioUring::ioUringRegister(static_cast<int>(arg0), static_cast<unsigned>(arg1));
+    }
+#endif // CAPIO_HAS_IO_URING
 
     /**
      * sync_file_range and sync_file_range2, which both take the descriptor first.
@@ -701,6 +772,15 @@ class CapioSyscallAdapter {
 #ifdef SYS_flistxattr
         table[SYS_flistxattr] = flistxattr;
 #endif
+#ifdef SYS_clone
+        table[SYS_clone] = clone;
+#endif
+#ifdef SYS_clone3
+        table[SYS_clone3] = clone3;
+#endif
+#ifdef SYS_vfork
+        table[SYS_vfork] = vfork;
+#endif
 #ifdef SYS_fork
         table[SYS_fork] = fork;
 #endif
@@ -724,6 +804,11 @@ class CapioSyscallAdapter {
 #endif
 #ifdef SYS_ioctl
         table[SYS_ioctl] = ioctl;
+#endif
+#ifdef CAPIO_HAS_IO_URING
+        table[SYS_io_uring_setup]    = ioUringSetup;
+        table[SYS_io_uring_enter]    = ioUringEnter;
+        table[SYS_io_uring_register] = ioUringRegister;
 #endif
 #ifdef SYS_lgetxattr
         table[SYS_lgetxattr] = lgetxattr;

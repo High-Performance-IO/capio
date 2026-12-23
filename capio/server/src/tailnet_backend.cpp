@@ -1,18 +1,27 @@
 #include "remote/backend/tailnet.hpp"
 #include "remote/discovery.hpp"
+#include "remote/remote_replies.hpp"
+#include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
 #include "utils/server_state.hpp"
+#include "utils/thread_manager.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cerrno>
+#include <climits>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <stdexcept>
+#include <system_error>
 
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/eventfd.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -25,11 +34,16 @@
  * | 1 byte   | 8 bytes             | 8 bytes          | request size    | file size      |
  * +----------+---------------------+------------------+-----------------+----------------+
  *
- * Types: 1 request, 2 request with file, 3 hello. A hello is the first frame that each side sends
- * on a connection: its request bytes are the CAPIO node name of the sender.
+ * Types: 1 request, 2 request with file, 3 hello, 4 heartbeat. A hello is the first frame that each
+ * side sends on a connection: its request bytes are the CAPIO node name of the sender, a NUL, and
+ * the name of its workflow, as a tailnet may have the servers of several. A heartbeat is a header
+ * alone, with both sizes 0: it only tells that the sender is there.
  */
 namespace {
 constexpr size_t HEADER_SIZE = 17;
+
+/// Longest hello: a node name, a NUL, and the name of a workflow, which also names files
+constexpr size_t MAX_HELLO_SIZE = HOST_NAME_MAX + 1 + NAME_MAX;
 
 /// Maximum file payload of one frame: 4GB, as for the MTCL backend
 constexpr std::uint64_t MAX_FILE_TRANSFER_SIZE = 4ULL * 1024 * 1024 * 1024;
@@ -37,6 +51,7 @@ constexpr std::uint64_t MAX_FILE_TRANSFER_SIZE = 4ULL * 1024 * 1024 * 1024;
 constexpr unsigned char TYPE_REQUEST           = 1;
 constexpr unsigned char TYPE_REQUEST_WITH_FILE = 2;
 constexpr unsigned char TYPE_HELLO             = 3;
+constexpr unsigned char TYPE_HEARTBEAT         = 4;
 
 /// Longest wait for something to happen, so that a shutdown is noticed
 constexpr int POLL_TIMEOUT_MS = 200;
@@ -62,7 +77,9 @@ std::vector<unsigned char> make_frame(unsigned char type, const char *message, s
     frame[0] = type;
     write_u64(frame.data() + 1, message_len);
     write_u64(frame.data() + 9, file_len);
-    std::memcpy(frame.data() + HEADER_SIZE, message, message_len);
+    if (message_len != 0) {
+        std::memcpy(frame.data() + HEADER_SIZE, message, message_len);
+    }
     if (file_len != 0) {
         std::memcpy(frame.data() + HEADER_SIZE + message_len, file, file_len);
     }
@@ -101,11 +118,66 @@ std::string tailnet_hostname_from(const std::string &host_name) {
     return label;
 }
 
+TailnetIdentity::TailnetIdentity(const std::string &base, const std::string &tailnet_hostname)
+    // The name may be configured: made a DNS label, it is always a single path component
+    : directory((std::filesystem::path(base) / tailnet_hostname_from(tailnet_hostname)).string()) {
+    std::error_code error;
+    std::filesystem::create_directories(directory, error);
+    if (error) {
+        throw std::runtime_error("cannot create " + directory + ": " + error.message());
+    }
+    // It holds the private key of the node
+    std::filesystem::permissions(directory, std::filesystem::perms::owner_all, error);
+
+    const std::string lock_path = directory + "/capio.lock";
+    lock_fd = open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    if (lock_fd < 0) {
+        throw std::runtime_error("cannot write in " + directory + ": " + std::strerror(errno));
+    }
+    if (flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
+        const int reason = errno;
+        if (reason == EWOULDBLOCK) {
+            close(lock_fd);
+            throw std::runtime_error("another server named " + tailnet_hostname + " uses " +
+                                     directory +
+                                     ": every server needs its own "
+                                     "capio.backend.config.tailnet.hostname");
+        }
+        // Some distributed file systems have no locks: the name alone keeps the servers apart
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Cannot lock %s (%s): no other server may be %s",
+                         directory.c_str(), std::strerror(reason), tailnet_hostname.c_str());
+    }
+}
+
+TailnetIdentity::~TailnetIdentity() { close(lock_fd); }
+
+void TailnetBackend::make(const RuntimeConfiguration &configuration) {
+    if (configuration.getTailnetControlUrl().empty()) {
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
+                         "The tailnet backend needs capio.backend.config.tailnet.control_url");
+        exit(EXIT_FAILURE);
+    }
+    // Like the node name of the other backends, the name defaults to the host name
+    std::array<char, HOST_NAME_MAX + 1> host{};
+    gethostname(host.data(), HOST_NAME_MAX);
+    const std::string tailnet_hostname = configuration.getTailnetHostname().empty()
+                                             ? tailnet_hostname_from(host.data())
+                                             : configuration.getTailnetHostname();
+    try {
+        backend = new TailnetBackend(
+            configuration.getTailnetControlUrl(), configuration.getTailnetAuthKey(),
+            tailnet_hostname, configuration.getTailnetStateDir(), configuration.getTailnetPort());
+    } catch (const std::exception &error) {
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Tailnet backend failed: %s", error.what());
+        exit(EXIT_FAILURE);
+    }
+}
+
 TailnetBackend::TailnetBackend(const std::string &control_url, const std::string &auth_key,
                                const std::string &tailnet_hostname_, const std::string &state_dir,
                                const unsigned int port_)
     : TailnetBackend(joinTailnet(control_url, auth_key, tailnet_hostname_, state_dir),
-                     tailnet_hostname_, port_) {}
+                     tailnet_hostname_, port_, Liveness{}) {}
 
 #ifndef CAPIO_HAS_LIBTAILSCALE
 std::unique_ptr<TailnetBackend::Transport> TailnetBackend::joinTailnet(const std::string &,
@@ -118,11 +190,14 @@ std::unique_ptr<TailnetBackend::Transport> TailnetBackend::joinTailnet(const std
 #endif
 
 TailnetBackend::TailnetBackend(std::unique_ptr<Transport> transport_, std::string tailnet_hostname_,
-                               const unsigned int port_)
-    : Backend(HOST_NAME_MAX), transport(std::move(transport_)), port(port_),
+                               const unsigned int port_, const Liveness liveness_)
+    : Backend(HOST_NAME_MAX), workflow_name(CapioCLEngine::get().getWorkflowName()),
+      transport(std::move(transport_)), dials(std::make_shared<Dials>()), port(port_),
       tailnet_hostname(std::move(tailnet_hostname_)),
-      advertisement_token("tailnet:" + tailnet_hostname + ":" + std::to_string(port_)) {
-    listener = transport->listen(port);
+      advertisement_token("tailnet:" + tailnet_hostname + ":" + std::to_string(port_)),
+      liveness(liveness_) {
+    dials->owner = this;
+    listener     = transport->listen(port);
     if (listener < 0) {
         throw std::runtime_error("tailnet backend cannot listen on port " + std::to_string(port));
     }
@@ -133,15 +208,49 @@ TailnetBackend::TailnetBackend(std::unique_ptr<Transport> transport_, std::strin
     }
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Tailnet backend listening as %s on port %u",
                      tailnet_hostname.c_str(), port);
+    // The server shuts down in its signal handler, which joins this thread: another one must get
+    // the signals
+    const TerminationSignalMasker masker;
+    heartbeat_thread = std::thread([this] { send_heartbeats(); });
 }
 
 void TailnetBackend::shutdown() {
-    continue_execution = false;
+    {
+        const std::lock_guard guard(lock); // so that no thread is about to wait for it
+        continue_execution = false;
+    }
+    stopping.notify_all();
     wake();
+}
+
+bool TailnetBackend::interrupt() {
+    shutdown();
+    return true;
+}
+
+void TailnetBackend::send_heartbeats() {
+    std::unique_lock guard(lock);
+    while (
+        !stopping.wait_for(guard, liveness.heartbeat / 2, [this] { return !continue_execution; })) {
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto &connection : connections) {
+            // A peer with frames in its queue is told enough by them
+            if (connection->tx.empty() && now - connection->told >= liveness.heartbeat) {
+                connection->tx.push_back(make_frame(TYPE_HEARTBEAT, nullptr, 0, nullptr, 0));
+                // The listening thread finds out by itself if the connection is closed
+                write_to(*connection);
+            }
+        }
+    }
 }
 
 TailnetBackend::~TailnetBackend() {
     shutdown();
+    heartbeat_thread.join();
+    {
+        const std::lock_guard guard(dials->lock);
+        dials->owner = nullptr;
+    }
     const std::lock_guard guard(lock);
     for (const auto &connection : connections) {
         close(connection->fd);
@@ -149,6 +258,7 @@ TailnetBackend::~TailnetBackend() {
     connections.clear();
     close(listener);
     close(wake_fd);
+    transport->leave();
 }
 
 void TailnetBackend::wake() {
@@ -162,13 +272,18 @@ void TailnetBackend::add_connection(const int fd, std::string dialed_host) {
     connection->fd          = fd;
     connection->dialed_host = std::move(dialed_host);
     connection->rx.resize(HEADER_SIZE);
-    connection->tx.push_back(
-        make_frame(TYPE_HELLO, node_name.data(), node_name.size(), nullptr, 0));
+    const std::string hello = node_name + '\0' + workflow_name;
+    connection->tx.push_back(make_frame(TYPE_HELLO, hello.data(), hello.size(), nullptr, 0));
     connections.push_back(std::move(connection));
     wake();
 }
 
-void TailnetBackend::remove_connection(Connection *connection) {
+void TailnetBackend::remove_connection(Connection *connection, const std::string &reason) {
+    if (!connection->peer.empty()) {
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Server %s left: %s", connection->peer.c_str(),
+                         reason.c_str());
+        lost.push_back(connection->peer);
+    }
     close(connection->fd);
     // Erasing lets discovery dial the peer again
     connections.erase(std::find_if(connections.begin(), connections.end(),
@@ -195,6 +310,7 @@ bool TailnetBackend::write_to(Connection &connection) {
             }
             return errno == EAGAIN || errno == EWOULDBLOCK;
         }
+        connection.told = std::chrono::steady_clock::now();
         connection.tx_offset += static_cast<size_t>(written);
         if (connection.tx_offset == frame.size()) {
             connection.tx.pop_front();
@@ -217,6 +333,7 @@ bool TailnetBackend::read_from(Connection &connection) {
         if (received == 0) {
             return false; // closed by the peer
         }
+        connection.heard = std::chrono::steady_clock::now();
         connection.rx_have += static_cast<size_t>(received);
         if (!decode_frames(connection)) {
             return false;
@@ -225,6 +342,7 @@ bool TailnetBackend::read_from(Connection &connection) {
 }
 
 bool TailnetBackend::decode_frames(Connection &connection) {
+    START_LOG(gettid(), "call(peer=%s)", connection.peer.c_str());
     auto &rx = connection.rx;
     while (connection.rx_have == rx.size()) {
         if (rx.size() == HEADER_SIZE) {
@@ -232,8 +350,12 @@ bool TailnetBackend::decode_frames(Connection &connection) {
             const unsigned char type    = rx[0];
             const uint64_t request_size = read_u64(rx.data() + 1);
             const uint64_t file_size    = read_u64(rx.data() + 9);
+            if (type == TYPE_HEARTBEAT && request_size == 0 && file_size == 0) {
+                connection.rx_have = 0; // reading it was all there is to do
+                return true;
+            }
             const size_t max_request =
-                type == TYPE_HELLO ? HOST_NAME_MAX : CAPIO_SERVER_REQUEST_MAX_SIZE;
+                type == TYPE_HELLO ? MAX_HELLO_SIZE : CAPIO_SERVER_REQUEST_MAX_SIZE;
             if (type != TYPE_REQUEST && type != TYPE_REQUEST_WITH_FILE && type != TYPE_HELLO) {
                 LOG("Rejecting tailnet frame: invalid message type %u", type);
                 return false;
@@ -258,6 +380,19 @@ bool TailnetBackend::decode_frames(Connection &connection) {
         std::string request(request_begin, file_begin);
 
         if (type == TYPE_HELLO) {
+            const auto name_end = request.find('\0');
+            const std::string workflow =
+                name_end == std::string::npos ? std::string{} : request.substr(name_end + 1);
+            request.resize(std::min(name_end, request.size()));
+            if (workflow != workflow_name) {
+                // Discovery connects again at every poll
+                if (reported.insert(request).second) {
+                    CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
+                                     "Ignoring server %s: it is of the workflow '%s', not '%s'",
+                                     request.c_str(), workflow.c_str(), workflow_name.c_str());
+                }
+                return false;
+            }
             if (!connection.peer.empty() || find_peer(request) != nullptr) {
                 CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
                                  "Rejecting tailnet connection: duplicate hello from %s",
@@ -265,6 +400,8 @@ bool TailnetBackend::decode_frames(Connection &connection) {
                 return false;
             }
             connection.peer = std::move(request);
+            reported.erase(connection.peer);
+            reported.erase(connection.dialed_host);
             // INFO is green: the connection is established in both directions
             CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Successfully connected to server %s (%s)",
                              connection.peer.c_str(),
@@ -295,6 +432,7 @@ RemoteRequest TailnetBackend::read_next_request() {
 
     while (continue_execution) {
         std::vector<pollfd> descriptors;
+        std::vector<std::string> gone;
         {
             const std::lock_guard guard(lock);
             if (!ready.empty()) {
@@ -302,6 +440,15 @@ RemoteRequest TailnetBackend::read_next_request() {
                 ready.pop_front();
                 return {pending_file->request, pending_file->source};
             }
+            // Only after the replies that arrived before the loss
+            gone.swap(lost);
+        }
+        // Not under the lock: it answers the clients
+        for (const auto &peer : gone) {
+            remote_replies->serverLost(peer);
+        }
+        {
+            const std::lock_guard guard(lock);
             descriptors.push_back({listener, POLLIN, 0});
             descriptors.push_back({wake_fd, POLLIN, 0});
             for (const auto &connection : connections) {
@@ -314,6 +461,9 @@ RemoteRequest TailnetBackend::read_next_request() {
         if (poll(descriptors.data(), descriptors.size(), POLL_TIMEOUT_MS) < 0) {
             continue; // EINTR
         }
+        // Before anything is read, which may take long: a peer with nothing to read was silent
+        // until now
+        const auto polled = std::chrono::steady_clock::now();
 
         const std::lock_guard guard(lock);
         if (descriptors[1].revents & POLLIN) {
@@ -326,9 +476,6 @@ RemoteRequest TailnetBackend::read_next_request() {
             }
         }
         for (size_t i = 2; i < descriptors.size(); ++i) {
-            if (descriptors[i].revents == 0) {
-                continue;
-            }
             // Look the connection up again: it may have been removed since the poll
             const auto found = std::find_if(connections.begin(), connections.end(),
                                             [&](auto &c) { return c->fd == descriptors[i].fd; });
@@ -339,13 +486,17 @@ RemoteRequest TailnetBackend::read_next_request() {
             bool alive             = true;
             if (descriptors[i].revents & (POLLIN | POLLHUP | POLLERR)) {
                 alive = read_from(*connection);
+            } else if (polled - connection->heard > liveness.timeout) {
+                remove_connection(connection, "nothing was heard from it for " +
+                                                  std::to_string(liveness.timeout.count()) + " ms");
+                continue;
             }
             if (alive && (descriptors[i].revents & POLLOUT)) {
                 alive = write_to(*connection);
             }
             if (!alive) {
                 LOG("Tailnet connection to %s closed", connection->peer.c_str());
-                remove_connection(connection);
+                remove_connection(connection, "its connection closed");
             }
         }
     }
@@ -368,6 +519,11 @@ const std::set<std::string> TailnetBackend::get_nodes() {
     return nodes;
 }
 
+bool TailnetBackend::isConnected(const std::string &server) {
+    const std::lock_guard guard(lock);
+    return server == node_name || find_peer(server) != nullptr;
+}
+
 void TailnetBackend::send_frame(const unsigned char type, const char *message,
                                 const size_t message_len, const char *file, const size_t file_len,
                                 const std::string &target) {
@@ -380,11 +536,10 @@ void TailnetBackend::send_frame(const unsigned char type, const char *message,
         return;
     }
     connection->tx.push_back(std::move(frame));
-    if (!write_to(*connection)) {
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Tailnet connection to %s failed", target.c_str());
-        remove_connection(connection);
-    } else if (!connection->tx.empty()) {
-        wake(); // the listening thread writes the rest when the peer accepts more
+    if (!write_to(*connection) || !connection->tx.empty()) {
+        // The listening thread writes the rest when the peer accepts more, or removes the
+        // connection if it failed
+        wake();
     }
 }
 
@@ -447,17 +602,34 @@ void TailnetBackend::connect_to(const std::string &target_token) {
     }
     {
         const std::lock_guard guard(lock);
-        if (std::any_of(connections.begin(), connections.end(),
+        if (!continue_execution || dialing.count(host) != 0 ||
+            std::any_of(connections.begin(), connections.end(),
                         [&](const auto &c) { return c->dialed_host == host; })) {
             return;
         }
+        dialing.insert(host);
     }
 
-    const int fd = transport->dial(host, static_cast<unsigned int>(target_port));
-    if (fd < 0) {
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Unable to connect to %s", host.c_str());
-        return;
-    }
+    // On a thread of its own, which nobody waits for: a host that does not answer must delay
+    // neither the discovery of the others nor the end of the server
+    thread_manager().startWaiter(
+        "connection to " + host, [transport = transport, dials = dials, host, target_port] {
+            const int fd = transport->dial(host, static_cast<unsigned int>(target_port));
+            const std::lock_guard guard(dials->lock);
+            if (dials->owner != nullptr) {
+                dials->owner->dialed(host, fd);
+            } else if (fd >= 0) {
+                close(fd);
+            }
+        });
+}
+
+void TailnetBackend::dialed(const std::string &host, const int fd) {
     const std::lock_guard guard(lock);
-    add_connection(fd, host);
+    dialing.erase(host);
+    if (fd >= 0) {
+        add_connection(fd, host);
+    } else if (reported.insert(host).second) {
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "No CAPIO server answers on %s", host.c_str());
+    }
 }

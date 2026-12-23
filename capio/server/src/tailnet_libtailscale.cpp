@@ -1,6 +1,8 @@
 #include "remote/backend/tailnet.hpp"
 
 #include <atomic>
+#include <cstdlib>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -11,7 +13,6 @@
 #include <tailscale.h>
 
 #include "utils/common.hpp"
-#include "utils/http_client.hpp"
 
 namespace {
 /**
@@ -95,13 +96,14 @@ class LoginUrlWatcher {
  * leaves in the destructor.
  */
 class TailnetBackend::LibtailscaleTransport : public TailnetBackend::Transport {
+    /// Where the node keeps its keys: locked until the node has left the tailnet
+    TailnetIdentity identity;
     /// Handle of the node in libtailscale (`tailscale` of tailscale.h)
     int server;
+    /// Whether the node has left the tailnet
+    std::atomic_bool closed{false};
     /// Only with no key: shows the URL that adds the node to the tailnet
     std::unique_ptr<LoginUrlWatcher> login_watcher;
-    /// Address and password of the LocalAPI of this node, on the loopback interface
-    std::string local_api_address;
-    std::string local_api_password;
 
     /// @return The last error that libtailscale reported for the node
     std::string last_error() const;
@@ -119,7 +121,9 @@ class TailnetBackend::LibtailscaleTransport : public TailnetBackend::Transport {
 
     int dial(const std::string &host, unsigned int port) override;
 
-    /// @throws std::runtime_error If the LocalAPI of the node is not available, or does not answer
+    void leave() override;
+
+    /// @throws std::runtime_error If the node does not answer
     std::string status() override;
 };
 
@@ -127,7 +131,7 @@ TailnetBackend::LibtailscaleTransport::LibtailscaleTransport(const std::string &
                                                              const std::string &auth_key,
                                                              const std::string &hostname,
                                                              const std::string &state_dir)
-    : server(tailscale_new()) {
+    : identity(state_dir, hostname), server(tailscale_new()) {
     // Without a key the node logs in by a URL, which libtailscale writes in its log
     int log_fd = -1;
     if (auth_key.empty()) {
@@ -135,12 +139,12 @@ TailnetBackend::LibtailscaleTransport::LibtailscaleTransport(const std::string &
         log_fd        = login_watcher->start();
     }
     // The messages of the failures below never contain the key
-    if (tailscale_set_dir(server, state_dir.c_str()) != 0 ||
+    if (tailscale_set_dir(server, identity.path().c_str()) != 0 ||
         tailscale_set_hostname(server, hostname.c_str()) != 0 ||
         (!auth_key.empty() && tailscale_set_authkey(server, auth_key.c_str()) != 0) ||
         tailscale_set_control_url(server, control_url.c_str()) != 0 ||
         // With a key the node disappears from Headscale when the server stops. Without one it
-        // stays, with its identity in state_dir, so that the next start does not enroll again
+        // stays, with its identity, so that the next start does not enroll again
         tailscale_set_ephemeral(server, auth_key.empty() ? 0 : 1) != 0 ||
         tailscale_set_logfd(server, log_fd) != 0) {
         const auto error = last_error();
@@ -152,14 +156,15 @@ TailnetBackend::LibtailscaleTransport::LibtailscaleTransport(const std::string &
         tailscale_close(server);
         throw std::runtime_error("cannot join the tailnet: " + error);
     }
-    char address[64] = {0}, proxy_password[33] = {0}, api_password[33] = {0};
-    if (tailscale_loopback(server, address, sizeof(address), proxy_password, api_password) == 0) {
-        local_api_address  = address;
-        local_api_password = api_password;
-    }
 }
 
-TailnetBackend::LibtailscaleTransport::~LibtailscaleTransport() { tailscale_close(server); }
+TailnetBackend::LibtailscaleTransport::~LibtailscaleTransport() { LibtailscaleTransport::leave(); }
+
+void TailnetBackend::LibtailscaleTransport::leave() {
+    if (!closed.exchange(true)) {
+        tailscale_close(server);
+    }
+}
 
 std::string TailnetBackend::LibtailscaleTransport::last_error() const {
     char message[512] = {0};
@@ -187,12 +192,12 @@ int TailnetBackend::LibtailscaleTransport::dial(const std::string &host, const u
 }
 
 std::string TailnetBackend::LibtailscaleTransport::status() {
-    if (local_api_address.empty()) {
-        throw std::runtime_error("the local API of the tailnet node is not available");
+    char *json = nullptr;
+    if (tailscale_status_json(server, &json) != 0) {
+        throw std::runtime_error("cannot read the status of the tailnet node: " + last_error());
     }
-    // The node is in this process: never through a proxy
-    return HttpClient::get("http://" + local_api_address + "/localapi/v0/status",
-                           "Sec-Tailscale: localapi", ":" + local_api_password, false);
+    const std::unique_ptr<char, decltype(&std::free)> owner(json, &std::free);
+    return json;
 }
 
 std::unique_ptr<TailnetBackend::Transport>
