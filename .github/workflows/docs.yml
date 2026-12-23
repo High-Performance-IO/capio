@@ -1,0 +1,17 @@
+name: Documentation
+
+# A pull request that changes the code links the pull request of capio-tools that documents it, or has
+# the label `no-docs`.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  docs:
+    uses: High-Performance-IO/capio-tools/.github/workflows/check-docs.yml@master
+    with:
+      code: ^capio/(common|posix|server)/.*\.(cpp|hpp|h)$
