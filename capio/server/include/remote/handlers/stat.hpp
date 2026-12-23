@@ -4,6 +4,7 @@
 #include "calf/StlLogger.h"
 #include "client-manager/client_manager.hpp"
 #include "remote/backend.hpp"
+#include "remote/remote_replies.hpp"
 #include "remote/requests.hpp"
 #include "storage/manager.hpp"
 #include "utils/common.hpp"
@@ -69,7 +70,7 @@ inline void handle_remote_stat_reply(const std::filesystem::path &path, int sour
     client_manager->replyToClient(source_tid, statbuf);
 }
 
-/// "<tid> <path>"
+/// "<id> <path>", where the id is for the reply
 inline void remote_stat_handler(const RemoteRequest &request) {
     int tid, path_start = 0;
     if (sscanf(request.get_content(), "%d %n", &tid, &path_start) < 1 || path_start == 0) {
@@ -78,15 +79,19 @@ inline void remote_stat_handler(const RemoteRequest &request) {
     handle_remote_stat(tid, request.get_content() + path_start, request.get_source());
 }
 
-/// "<tid> <size> <mode> <uid> <gid> <access time> <modification time> <change time> <path>"
+/// "<id> <size> <mode> <uid> <gid> <access time> <modification time> <change time> <path>"
 inline void remote_stat_reply_handler(const RemoteRequest &request) {
     off64_t size;
     unsigned int mode, uid, gid;
     long long atime, mtime, ctime;
-    int source_tid, path_start = 0;
-    if (sscanf(request.get_content(), "%d %ld %u %u %u %lld %lld %lld %n", &source_tid, &size,
-               &mode, &uid, &gid, &atime, &mtime, &ctime, &path_start) < 8 ||
+    int id, path_start = 0;
+    if (sscanf(request.get_content(), "%d %ld %u %u %u %lld %lld %lld %n", &id, &size, &mode, &uid,
+               &gid, &atime, &mtime, &ctime, &path_start) < 8 ||
         path_start == 0) {
+        return;
+    }
+    const auto source_tid = remote_replies->arrived(id);
+    if (!source_tid) {
         return;
     }
     struct stat statbuf{};
@@ -97,7 +102,7 @@ inline void remote_stat_reply_handler(const RemoteRequest &request) {
     statbuf.st_atim = from_nanoseconds(atime);
     statbuf.st_mtim = from_nanoseconds(mtime);
     statbuf.st_ctim = from_nanoseconds(ctime);
-    handle_remote_stat_reply(request.get_content() + path_start, source_tid, statbuf);
+    handle_remote_stat_reply(request.get_content() + path_start, *source_tid, statbuf);
 }
 
 /// Another server changed the permissions or the owner of a file this one holds: "<mode> <uid>

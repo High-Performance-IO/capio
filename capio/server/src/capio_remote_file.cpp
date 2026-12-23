@@ -5,6 +5,7 @@
 #include "handlers.hpp"
 #include "remote/backend.hpp"
 #include "remote/handlers/copy_file_range.hpp"
+#include "remote/remote_replies.hpp"
 #include "remote/requests.hpp"
 #include "storage/capio_file.hpp"
 #include "storage/capio_remote_file.hpp"
@@ -40,16 +41,29 @@ void CapioRemoteFile::close() const {
 
 void CapioRemoteFile::unlink(const int tid) const {
     START_LOG(gettid(), "call(tid=%d, path=%s)", tid, _path.c_str());
-    const std::string message = server_request(CAPIO_SERVER_REQUEST_UNLINK, _path, tid);
+    int id = -1; // no reply is needed
+    if (tid >= 0) {
+        const auto expected =
+            remote_replies->expect(tid, _home, RemoteReplies::ReplyFormat::NUMBER);
+        if (!expected) {
+            return;
+        }
+        id = *expected;
+    }
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_UNLINK, _path, id);
     backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
 }
 
 void CapioRemoteFile::rename(const int tid, const std::filesystem::path &newpath) const {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
               newpath.c_str());
+    const auto id = remote_replies->expect(tid, _home, RemoteReplies::ReplyFormat::NUMBER);
+    if (!id) {
+        return;
+    }
     // The two names are written one after the other, so that either may hold spaces
     const std::string message = server_request(
-        CAPIO_SERVER_REQUEST_RENAME, _path.native() + newpath.native(), tid, _path.native().size());
+        CAPIO_SERVER_REQUEST_RENAME, _path.native() + newpath.native(), *id, _path.native().size());
     backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
 }
 

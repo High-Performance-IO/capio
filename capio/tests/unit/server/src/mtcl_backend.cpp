@@ -14,6 +14,9 @@
 #include "child.hpp"
 #include "common/requests.hpp"
 #include "remote/backend/mtcl.hpp"
+#include "remote/remote_replies.hpp"
+#include "test_backend.hpp"
+#include "utils/server_state.hpp"
 
 /*
  * Peers connect to the address in the token a server advertises. When CAPIO_MTCL_ADVERTISE_HOST
@@ -260,4 +263,35 @@ TEST(MTCLBackendTest, MalformedHandshakesAndFramesCloseTheirConnection) {
     EXPECT_EQ(client, 0);
 
     EXPECT_EQ(wait_child(listener), 0);
+}
+
+/*
+ * A client is blocked on a server that disconnects without replying. The test runs in a child
+ * process because MTCL can be initialised only once in each process.
+ */
+TEST(MTCLBackendTest, AClientThatWaitsForAServerThatLeavesGetsAnError) {
+    EXPECT_EQ(run_in_child([] {
+                  const std::string port = free_tcp_port();
+                  MTCLBackend mtcl_backend("TCP", port, 1000);
+                  const ScopedTestBackend scoped(&mtcl_backend);
+                  TestClient client(6464);
+                  std::thread listener([&] { mtcl_backend.read_next_request(); });
+                  {
+                      const RawConnection leaving(port, "leaving");
+                      const auto deadline =
+                          std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                      while (!mtcl_backend.isConnected("leaving") &&
+                             std::chrono::steady_clock::now() < deadline) {
+                          let_it_arrive();
+                      }
+                      EXPECT_TRUE(remote_replies->expect(client.tid, "leaving",
+                                                         RemoteReplies::ReplyFormat::NUMBER));
+                      EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
+                  }
+                  EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
+                  EXPECT_FALSE(mtcl_backend.isConnected("leaving"));
+                  EXPECT_TRUE(mtcl_backend.interrupt());
+                  listener.join();
+              }),
+              0);
 }

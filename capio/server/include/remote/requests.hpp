@@ -5,10 +5,12 @@
 #include <filesystem>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "client-manager/client_manager.hpp"
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/remote_replies.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/runtime_configuration.hpp"
@@ -74,7 +76,11 @@ inline void serve_remote_read_request(int tid, int fd, off64_t count, long int n
 inline void handle_remote_stat_request(int tid, const std::filesystem::path &path,
                                        const std::string &dest) {
     START_LOG(gettid(), "call(tid=%d, path=%s, dest=%s)", tid, path.c_str(), dest.c_str());
-    const std::string message = server_request(CAPIO_SERVER_REQUEST_STAT, path, tid);
+    const auto id = remote_replies->expect(tid, dest, RemoteReplies::ReplyFormat::STAT);
+    if (!id) {
+        return;
+    }
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_STAT, path, *id);
     backend->send_request(message.c_str(), static_cast<int>(message.size()), dest);
 }
 
@@ -97,8 +103,12 @@ inline void handle_remote_read_request(int tid, int fd, off64_t count, bool is_g
         client_manager->isProducer(tid, path);
     const int flags =
         (is_getdents ? REMOTE_READ_GETDENTS : 0) | (by_producer ? REMOTE_READ_BY_PRODUCER : 0);
+    const auto id = remote_replies->expect(tid, dest, RemoteReplies::ReplyFormat::NUMBER);
+    if (!id) {
+        return;
+    }
     const std::string message =
-        server_request(CAPIO_SERVER_REQUEST_READ, path, tid, fd, count, offset, flags);
+        server_request(CAPIO_SERVER_REQUEST_READ, path, *id, fd, count, offset, flags);
     backend->send_request(message.c_str(), static_cast<int>(message.size()), dest);
 }
 
@@ -109,7 +119,11 @@ inline void handle_remote_copy_file_range_request(const int tid, const int fd_in
     START_LOG(gettid(),
               "call(tid=%d, fd_in=%d, fd_out=%d, path_in=%s, offset_in=%ld, count=%ld, dest=%s)",
               tid, fd_in, fd_out, path_in.c_str(), offset_in, count, dest.c_str());
-    const std::string message = server_request(CAPIO_SERVER_REQUEST_COPY_FILE_RANGE, path_in, tid,
+    const auto id = remote_replies->expect(tid, dest, RemoteReplies::ReplyFormat::NUMBER);
+    if (!id) {
+        return;
+    }
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_COPY_FILE_RANGE, path_in, *id,
                                                fd_in, fd_out, offset_in, offset_out, count);
     backend->send_request(message.c_str(), static_cast<int>(message.size()), dest);
 }
@@ -125,6 +139,16 @@ inline void serve_remote_copy_file_range_request(const int tid, const int fd_in,
         server_request(CAPIO_SERVER_REQUEST_COPY_FILE_RANGE_REPLY, "", tid, fd_in, fd_out,
                        offset_in, offset_out, count, nbytes, file_size, complete);
     backend->send_file(message.c_str(), static_cast<int>(message.size()), data, nbytes, dest);
+}
+
+/// @brief Receive and discard the @p nbytes of data attached to a reply from @p source, when no
+/// client is waiting for that reply. The data must still be received, because the next message from
+/// @p source comes after it.
+inline void discard_file(const std::string &source, const off64_t nbytes) {
+    if (nbytes > 0) {
+        std::vector<char> dropped(static_cast<std::size_t>(nbytes));
+        backend->recv_file(dropped.data(), nbytes, source);
+    }
 }
 
 #endif // CAPIO_REMOTE_REQUESTS_HPP

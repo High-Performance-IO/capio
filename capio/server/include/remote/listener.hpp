@@ -14,7 +14,11 @@
 #include "remote/handlers/stat.hpp"
 #include "utils/runtime_configuration.hpp"
 
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 
 typedef void (*CComsHandler_t)(const RemoteRequest &);
@@ -106,31 +110,70 @@ inline void select_backend(int argc, char *argv[]) {
     NoneBackend::make(argc, argv);
 }
 
-inline void capio_remote_listener() {
-    static const std::array<CComsHandler_t, CAPIO_SERVER_NR_REQUEST> server_request_handlers =
-        build_server_request_handlers_table();
+/// @brief Receives the requests of the other servers, and calls the handler of each one.
+class RemoteListener {
+    /// @brief Set by stop(), so that run() returns
+    static inline std::atomic_bool _stopping{false};
+    /// @brief Locked for as long as run() is running. stop() locks it and never unlocks it.
+    static inline std::timed_mutex _running;
+    /// @brief Id of the thread that is executing run(), or 0
+    static inline std::atomic<pid_t> _thread{0};
 
-    if (typeid(*backend) == typeid(NoneBackend)) {
+  public:
+    /**
+     * @brief Handle requests until stop() is called.
+     *
+     * With the backend `none` it returns immediately, because there are no other servers.
+     */
+    static void run() {
+        static const std::array<CComsHandler_t, CAPIO_SERVER_NR_REQUEST> server_request_handlers =
+            build_server_request_handlers_table();
 
-        CALF_PRINT_COLOR(
-            CALF_CLI_LEVEL_INFO,
-            "backend is of type NoneBackend. Stopping capio_remote_listener() execution.");
-        return;
-    }
+        if (typeid(*backend) == typeid(NoneBackend)) {
 
-    START_LOG(gettid(), "call()");
-
-    while (true) {
-        auto request   = backend->read_next_request();
-        const int code = request.get_code();
-        if (code < 0 || code >= CAPIO_SERVER_NR_REQUEST ||
-            server_request_handlers[code] == nullptr) {
-            std::string err_msg = "Ignoring invalid remote request code: " + std::to_string(code);
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "%s", err_msg.c_str());
-            continue;
+            CALF_PRINT_COLOR(
+                CALF_CLI_LEVEL_INFO,
+                "backend is of type NoneBackend. Stopping the listener of the other servers.");
+            return;
         }
-        server_request_handlers[code](request);
+
+        START_LOG(gettid(), "call()");
+        const std::lock_guard running(_running);
+        _thread = gettid();
+
+        while (true) {
+            auto request = backend->read_next_request();
+            if (_stopping) {
+                _thread = 0;
+                return; // what the request needs is about to be freed
+            }
+            const int code = request.get_code();
+            if (code < 0 || code >= CAPIO_SERVER_NR_REQUEST ||
+                server_request_handlers[code] == nullptr) {
+                std::string err_msg =
+                    "Ignoring invalid remote request code: " + std::to_string(code);
+                CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "%s", err_msg.c_str());
+                continue;
+            }
+            server_request_handlers[code](request);
+        }
     }
-}
+
+    /**
+     * @brief Make run() return. The server calls this before it frees the backend and the managers
+     * that the handlers use.
+     * @param timeout Maximum time to wait for the request that is being handled
+     * @return true if run() has returned. false if the timeout expired, if the backend cannot be
+     * interrupted (MPI), or if the calling thread is the one executing run(), which happens when a
+     * handler crashes. In the last two cases it does not wait.
+     */
+    static bool stop(const std::chrono::milliseconds timeout) {
+        _stopping = true;
+        if (!backend->interrupt() || _thread == gettid()) {
+            return false;
+        }
+        return _running.try_lock_for(timeout); // never unlocked: the server exits
+    }
+};
 
 #endif // CAPIO_SERVER_REMOTE_LISTENER_HPP

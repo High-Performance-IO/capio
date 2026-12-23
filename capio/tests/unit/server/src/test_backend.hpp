@@ -33,6 +33,8 @@ class RecordingBackend : public Backend {
 
   public:
     std::string incoming_file;
+    int received = 0;        ///< how many times recv_file was called
+    std::string lost_server; ///< the one server that is not connected
 
     RecordingBackend() : Backend(256) {}
 
@@ -52,9 +54,11 @@ class RecordingBackend : public Backend {
     }
     void recv_file(char *data, long int nbytes, const std::string &) override {
         ASSERT_EQ(nbytes, static_cast<long int>(incoming_file.size()));
+        ++received;
         std::memcpy(data, incoming_file.data(), nbytes);
     }
     void connect_to(const std::string &) override {}
+    bool isConnected(const std::string &server) override { return server != lost_server; }
 
     /// @brief The message sent @p index-th, waiting for it up to @p timeout
     std::optional<std::pair<std::string, std::string>>
@@ -77,6 +81,12 @@ class RecordingBackend : public Backend {
         return messages.size();
     }
 };
+
+/// @brief The number of the request @p message, "<code> <id> ...", which its reply carries
+inline std::string request_number(const std::string &message) {
+    const auto start = message.find(' ') + 1;
+    return message.substr(start, message.find(' ', start) - start);
+}
 
 /// @brief Makes @p replacement the server's backend for the scope
 class ScopedTestBackend {

@@ -7,6 +7,7 @@
 #include "calf/StlLogger.h"
 #include "common/constants.hpp"
 #include "common/queue.hpp"
+#include "remote/remote_replies.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
@@ -97,6 +98,7 @@ void ClientManager::removeClient(const pid_t tid) {
     }
     const std::string &app_name = this->getAppName(tid);
     pids.erase(tid);
+    remote_replies->forgetClient(tid);
     files_created_by_producer.erase(tid);
     // The app keeps producing while one of its clients is alive
     if (std::none_of(files_created_by_producer.begin(), files_created_by_producer.end(),

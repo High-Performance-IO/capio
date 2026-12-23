@@ -36,6 +36,8 @@ class MPIBackend : public Backend {
 
     ~MPIBackend() override;
     const std::set<std::string> get_nodes() override;
+
+    bool isConnected(const std::string &server) override;
     void handshake_servers() override;
     RemoteRequest read_next_request() override;
     void send_file(const char *message, int message_len, char *shm, long int nbytes,

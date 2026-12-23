@@ -59,7 +59,11 @@ CPResult_t CapioSeek::lseekMemory(int fd, off64_t offset, int whence) {
         }
     } else if (whence == SEEK_END) {
         LOG("whence %d is SEEK_END", whence);
-        off64_t new_offset = seekTarget(client_requests->seekEnd(fd), offset);
+        const off64_t end = client_requests->seekEnd(fd);
+        if (end == CAPIO_REPLY_SERVER_LOST) {
+            return -EIO;
+        }
+        off64_t new_offset = seekTarget(end, offset);
         if (new_offset < 0) {
             return -EINVAL;
         }

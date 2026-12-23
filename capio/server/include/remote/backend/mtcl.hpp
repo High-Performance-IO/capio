@@ -38,6 +38,8 @@ class MTCLBackend : public Backend {
     /// Connected peers indexed by hostname and protected against discovery/send races.
     std::shared_mutex open_connections_lock;
     std::unordered_map<std::string, std::unique_ptr<MTCLConnection>> open_connections;
+    /// Peers whose connection was removed, and whose blocked clients were not yet sent an error.
+    std::vector<std::string> lost;
 
     /** File payload retained between decoding a compound READ_REPLY and handling that request. */
     struct PendingFile {
@@ -59,6 +61,9 @@ class MTCLBackend : public Backend {
 
     /** Release completed sends and remove connections whose sends failed. */
     void cleanup_completed_sends();
+
+    /** Send an error to the clients that are blocked on a peer whose connection was removed. */
+    void report_lost();
 
     /** Advance pending sends to every peer; failures are left to cleanup_completed_sends(). */
     void progress_sends();
@@ -95,6 +100,10 @@ class MTCLBackend : public Backend {
     void handshake_servers() override;
 
     const std::set<std::string> get_nodes() override;
+
+    bool isConnected(const std::string &server) override;
+
+    bool interrupt() override;
 
     void send_request(const char *message, int message_len, const std::string &target) override;
 

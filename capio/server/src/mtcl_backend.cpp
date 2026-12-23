@@ -1,5 +1,6 @@
 #include "remote/backend/mtcl.hpp"
 #include "remote/discovery.hpp"
+#include "remote/remote_replies.hpp"
 #include "utils/common.hpp"
 #include "utils/runtime_configuration.hpp"
 
@@ -215,6 +216,7 @@ RemoteRequest MTCLBackend::read_next_request() {
     pending_file.reset();
     while (continue_execution) {
         cleanup_completed_sends();
+        report_lost();
         auto handle = MTCL::Manager::getNext(std::chrono::microseconds(thread_sleep_times));
         if (!handle.isValid()) {
             continue;
@@ -423,6 +425,24 @@ void MTCLBackend::remove_connection(const std::string &hostname) {
         return;
     }
     open_connections.erase(connection);
+    lost.push_back(hostname);
+}
+
+/**
+ * @brief Sends an error to the clients blocked on the peers that were removed since the last call.
+ *
+ * Only the listening thread calls this function. A connection can also be removed by a thread that
+ * failed to send a message, but that thread may hold locks that are needed to reply to the clients.
+ */
+void MTCLBackend::report_lost() {
+    std::vector<std::string> gone;
+    {
+        const std::unique_lock lock(open_connections_lock);
+        gone.swap(lost);
+    }
+    for (const auto &hostname : gone) {
+        remote_replies->serverLost(hostname);
+    }
 }
 
 std::string make_advertisement_token(const std::string &proto, const std::string &port,
@@ -483,6 +503,18 @@ MTCLBackend::~MTCLBackend() {
  */
 void MTCLBackend::handshake_servers() {
     discovery_service->start(advertisement_token, std::max(1, thread_sleep_times / 1000));
+}
+
+/** @brief Makes read_next_request() return: it checks this flag after every wait for an event. */
+bool MTCLBackend::interrupt() {
+    continue_execution = false;
+    return true;
+}
+
+/** @brief Looks for one peer, without copying the names of all of them as get_nodes() does. */
+bool MTCLBackend::isConnected(const std::string &server) {
+    const std::shared_lock lock(open_connections_lock);
+    return server == node_name || open_connections.count(server) != 0;
 }
 
 /** @brief Returns a locked snapshot containing this node and every connected peer. */

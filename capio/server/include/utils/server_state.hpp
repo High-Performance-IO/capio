@@ -13,6 +13,7 @@ class ClientManager;
 class DiscoveryService;
 class FsStorageManager;
 class HomeNodeService;
+class RemoteReplies;
 class StorageManager;
 
 extern Backend *backend;                     ///< the connection to the other servers
@@ -20,6 +21,7 @@ extern ClientManager *client_manager;        ///< the clients of this server, an
 extern DiscoveryService *discovery_service;  ///< how this server finds the others
 extern FsStorageManager *fs_storage_manager; ///< the files of the FS variant
 extern HomeNodeService *home_node_service;   ///< which server is the home of each file
+extern RemoteReplies *remote_replies;        ///< the clients blocked until another server replies
 extern StorageManager *storage_manager;      ///< the files of the memory variant
 
 #endif // CAPIO_SERVER_UTILS_SERVER_STATE_HPP

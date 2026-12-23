@@ -42,7 +42,12 @@ answered. A file has one home, chosen by its CAPIO-CL home node policy: the serv
 named node (manual). If two servers announce a file they both created, the designated one keeps it, or else the one
 whose name sorts first. A server producing a file held elsewhere sends the home what it writes (`WRITE <offset>
 <size> <path>` and the data), its closes (`CLOSE <path>`) and its commit on termination (`COMMIT <path>`). Only the home unlinks or renames a file: the other servers send it the request
-(`UNLINK <tid> <path>`, `RENAME <tid> <old size> <old path><new path>`), and its reply answers the client.
+(`UNLINK <id> <path>`, `RENAME <id> <old size> <old path><new path>`), and its reply answers the client.
+
+While a client is blocked on another server, its request is identified by a number, the `<id>`, which the other server
+copies into its reply. `RemoteReplies` (`remote_replies.hpp`) maps each number to the blocked client. If the other server
+is not connected, or the MTCL backend loses the connection, the call of the client fails with `EIO`. That server is still
+recorded as the home of its files, so later calls also fail until it reconnects.
 
 A server waiting for a file to be created is woken by its announcement, and asks again
 every 500 ms in case the announcement was sent before it could receive it, as with MTCL, whose

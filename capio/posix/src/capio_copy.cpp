@@ -156,7 +156,7 @@ void CapioCopy::finishEnd(CPCopyFileRangeEnd_t &end, const off64_t copied) {
 }
 
 off64_t CapioCopy::onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
-                            const off64_t count) {
+                            const off64_t count, off64_t &error) {
     START_LOG(ThreadContext::currentTid(), "call(fd_in=%d, fd_out=%d, count=%ld)", in.fd, out.fd,
               count);
 
@@ -171,6 +171,11 @@ off64_t CapioCopy::onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
                                                                     out.position, count - copied);
         if (bytes_copied == 0) {
             LOG("end of fd_in reached");
+            break;
+        }
+        if (bytes_copied == CAPIO_REPLY_SERVER_LOST) {
+            LOG("the server that stores fd_in is not connected");
+            error = -EIO;
             break;
         }
         copied += bytes_copied;
@@ -341,7 +346,7 @@ CPResult_t CapioCopy::copyFileRange(int fd_in, loff_t *off_in, int fd_out, loff_
     const auto count = static_cast<off64_t>(std::min<size_t>(len, maxRwCount()));
 
     off64_t error        = 0;
-    const off64_t copied = in.is_capio && out.is_capio ? onServer(in, out, count)
+    const off64_t copied = in.is_capio && out.is_capio ? onServer(in, out, count, error)
                                                        : throughBuffer(in, out, count, error);
     LOG("copied %ld bytes", copied);
 
