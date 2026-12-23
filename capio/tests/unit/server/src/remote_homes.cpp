@@ -128,17 +128,53 @@ TEST_F(RemoteHomeTest, AReadOfAFileThatTurnsOutToBeHereIsALocalRead) {
     EXPECT_EQ(recording.count(), 0);
 }
 
-TEST_F(RemoteHomeTest, AStatOfACommittedFileOfThePeerIsAnsweredHere) {
+/// A read commits the copy kept here, but brings neither the type nor the attributes of the file
+TEST_F(RemoteHomeTest, AStatOfACommittedFileOfThePeerIsAskedOfThePeer) {
     CapioFile &c_file = open_file("0123", 0, false);
     c_file.setCommitted();
     home_node_service->learn(path, PEER);
     reply_stat(TID, path);
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->first, "0002 " + request_number(sent->first) + " " + path);
+    EXPECT_EQ(sent->second, PEER);
+
+    const std::string mode = std::to_string(S_IFREG | 0755);
+    remote_stat_reply_handler(
+        {"0003 " + request_number(sent->first) + " 9 " + mode + " 7 8 0 0 0 " + path,
+         std::string(PEER)});
+    const auto statbuf = client.statReply();
+    ASSERT_TRUE(statbuf.has_value());
+    EXPECT_EQ(statbuf->st_size, 9);
+    EXPECT_EQ(statbuf->st_mode, static_cast<mode_t>(S_IFREG | 0755));
+}
+
+/// A path that is read while it is written is a directory for the clients of every server
+TEST_F(RemoteHomeTest, AStatOfAFirableDirectoryOfThePeerIsAskedOfThePeer) {
+    capio_cl_engine->setFireRule(path, capiocl::fireRules::NO_UPDATE);
+    home_node_service->learn(path, PEER);
+    reply_stat(TID, path);
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->second, PEER);
+
+    const std::string mode = std::to_string(S_IFDIR | 0700);
+    remote_stat_reply_handler(
+        {"0003 " + request_number(sent->first) + " 4096 " + mode + " 7 8 0 0 0 " + path,
+         std::string(PEER)});
+    const auto statbuf = client.statReply();
+    ASSERT_TRUE(statbuf.has_value());
+    EXPECT_EQ(statbuf->st_mode, static_cast<mode_t>(S_IFDIR | 0700));
+}
+
+TEST_F(RemoteHomeTest, AStatByAProducerOfAFileOfThePeerIsAnsweredHere) {
+    open_file("0123", 0, false);
+    home_node_service->learn(path, PEER);
+    client_manager->registerProducedFile(TID, path);
+    reply_stat(TID, path);
     const auto statbuf = client.statReply();
     ASSERT_TRUE(statbuf.has_value());
     EXPECT_EQ(statbuf->st_size, 4);
-    EXPECT_EQ(statbuf->st_mode, static_cast<mode_t>(S_IFREG | 0644)); // never changed
-    EXPECT_EQ(statbuf->st_uid, getuid());
-    EXPECT_EQ(statbuf->st_gid, getgid());
     EXPECT_EQ(recording.count(), 0);
 }
 
