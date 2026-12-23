@@ -198,8 +198,7 @@ TEST(TailnetBackendTest, requestsGoInBothDirections) {
 }
 
 /*
- * Two servers send each other frames far larger than the socket buffers at the same time. A
- * transport that blocks while sending would leave each one waiting for the other to read.
+ * Two servers send each other frames larger than the socket buffers at once: neither may block.
  */
 TEST(TailnetBackendTest, simultaneousLargeFilesDoNotDeadlock) {
     constexpr size_t SIZE = 64UL * 1024 * 1024;
@@ -251,8 +250,7 @@ TEST(TailnetBackendTest, onlyTheSmallerNameDials) {
 }
 
 /*
- * The server with the larger name does not connect, but makes one short connection if the other
- * server does not connect in time: it opens the tunnel for both.
+ * The server with the larger name only makes a short connection, if the other one is late.
  */
 TEST(TailnetBackendTest, theLargerNameKnocksOnceIfThePeerDoesNotConnect) {
     class CountingTransport : public FakeTransport {
@@ -301,8 +299,7 @@ TEST(TailnetBackendTest, sendingToAnUnknownPeerIsIgnoredAndBadArgumentsThrow) {
 }
 
 /*
- * Protocol tests: a raw socket plays the peer, so that frames the backend itself never sends
- * (malformed, out of order, duplicated) can be written.
+ * A raw socket plays the peer, to send frames that the backend never sends.
  */
 namespace {
 
@@ -527,8 +524,7 @@ TEST(TailnetBackendProtocolTest, aServerOfAnotherWorkflowIsNotAPeer) {
 }
 
 /*
- * A machine that crashes, or loses its network, leaves its connection open: only its silence tells
- * that it is gone.
+ * Only the silence of a machine that crashed tells that it is gone.
  */
 TEST(TailnetBackendProtocolTest, aPeerThatGoesSilentIsRemovedAndCanComeBack) {
     RawFixture f({std::chrono::milliseconds(50), std::chrono::milliseconds(500)});
@@ -706,8 +702,7 @@ TEST(TailnetBackendProtocolTest, aFailedDialIsReportedAndRetriedAtTheNextDiscove
 }
 
 /*
- * With no configured name, a server takes the name of its machine, as the node name of the other
- * backends does, made into a valid DNS label.
+ * With no configured name, a server takes the name of its machine as a valid DNS label.
  */
 TEST(TailnetHostnameTest, theNameDefaultsToTheHostNameAsADnsLabel) {
     EXPECT_EQ(tailnet_hostname_from("node1"), "node1");
@@ -722,8 +717,7 @@ TEST(TailnetHostnameTest, theNameDefaultsToTheHostNameAsADnsLabel) {
 }
 
 /*
- * Servers that share the configured directory, as on machines with the same home, do not share the
- * identity of their node: with one identity they would be a single node of the tailnet.
+ * Servers that share the configured directory do not share the identity of their node.
  */
 class TailnetIdentityTest : public testing::Test {
   protected:

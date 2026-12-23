@@ -16,8 +16,8 @@
 
 namespace {
 /**
- * @brief Reads the log of libtailscale and shows the login URL that it prints when the node has no
- * key. The log is read until the end, so that libtailscale never blocks on a full pipe.
+ * @brief Shows the login URL that libtailscale logs when the node has no key. The log is read until
+ * its end, so that libtailscale never blocks on a full pipe.
  */
 class LoginUrlWatcher {
     int read_fd = -1;
@@ -91,9 +91,8 @@ class LoginUrlWatcher {
 } // namespace
 
 /**
- * @brief The Transport of the server: a userspace WireGuard node, made with libtailscale, that
- * joins a Headscale tailnet without root and without a TUN device. It joins in the constructor and
- * leaves in the destructor.
+ * @brief The Transport of the server: a node made with libtailscale, without root or a TUN device.
+ * It joins the tailnet in the constructor and leaves it in the destructor.
  */
 class TailnetBackend::LibtailscaleTransport : public TailnetBackend::Transport {
     /// Where the node keeps its keys: locked until the node has left the tailnet
@@ -143,8 +142,7 @@ TailnetBackend::LibtailscaleTransport::LibtailscaleTransport(const std::string &
         tailscale_set_hostname(server, hostname.c_str()) != 0 ||
         (!auth_key.empty() && tailscale_set_authkey(server, auth_key.c_str()) != 0) ||
         tailscale_set_control_url(server, control_url.c_str()) != 0 ||
-        // With a key the node disappears from Headscale when the server stops. Without one it
-        // stays, with its identity, so that the next start does not enroll again
+        // With a key the node is ephemeral; without one it stays, for the next start
         tailscale_set_ephemeral(server, auth_key.empty() ? 0 : 1) != 0 ||
         tailscale_set_logfd(server, log_fd) != 0) {
         const auto error = last_error();

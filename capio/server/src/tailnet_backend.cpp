@@ -34,10 +34,8 @@
  * | 1 byte   | 8 bytes             | 8 bytes          | request size    | file size      |
  * +----------+---------------------+------------------+-----------------+----------------+
  *
- * Types: 1 request, 2 request with file, 3 hello, 4 heartbeat. A hello is the first frame that each
- * side sends on a connection: its request bytes are the CAPIO node name of the sender, a NUL, and
- * the name of its workflow, as a tailnet may have the servers of several. A heartbeat is a header
- * alone, with both sizes 0: it only tells that the sender is there.
+ * Types: 1 request, 2 request with file, 3 hello, 4 heartbeat. A hello is the first frame of each
+ * side, with its node name, a NUL and its workflow. A heartbeat is a header with both sizes 0.
  */
 namespace {
 constexpr size_t HEADER_SIZE = 17;
@@ -468,8 +466,7 @@ RemoteRequest TailnetBackend::read_next_request() {
         if (poll(descriptors.data(), descriptors.size(), POLL_TIMEOUT_MS) < 0) {
             continue; // EINTR
         }
-        // Before anything is read, which may take long: a peer with nothing to read was silent
-        // until now
+        // Before anything is read, which may take long
         const auto polled = std::chrono::steady_clock::now();
 
         const std::lock_guard guard(lock);
@@ -623,8 +620,7 @@ void TailnetBackend::connect_to(const std::string &target_token) {
         dialing.insert(host);
     }
 
-    // On a thread of its own, which nobody waits for: a host that does not answer must delay
-    // neither the discovery of the others nor the end of the server
+    // Nobody waits for this thread: a host that does not answer must not delay anything
     thread_manager().startWaiter("connection to " + host, [transport = transport, dials = dials,
                                                            host, target_port, connects] {
         int fd = transport->dial(host, static_cast<unsigned int>(target_port));

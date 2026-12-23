@@ -16,8 +16,7 @@ struct HeadscalePeer {
 };
 
 /**
- * @brief Decode the status of a tailnet node: the other nodes that it sees. The name is the first
- * label of the `DNSName` of the node, or its `HostName` when there is none.
+ * @brief Read the other nodes from the status of a tailnet node.
  *
  * @param json The status, as Backend::status() returns it
  * @param tag Tag of the nodes of interest, e.g. "tag:capio"; empty accepts every node
@@ -30,20 +29,16 @@ std::vector<HeadscalePeer> parse_tailnet_status(const std::string &json, const s
  * @brief Build the token that the tailnet backend accepts in connect_to().
  * @param own_token Token advertised by this server: "tailnet:<host>:<port>".
  * @param peer_name Headscale name of the peer.
- * @return "tailnet:<peer_name>:<port>", as all servers listen on the same port; an empty string if
- * @p own_token is malformed.
+ * @return "tailnet:<peer_name>:<port>", or an empty string if @p own_token is malformed.
  */
 std::string headscale_peer_token(const std::string &own_token, const std::string &peer_name);
 
 /**
- * @brief Discovers the CAPIO servers among the nodes of a Headscale tailnet, for the tailnet
- * backend.
+ * @brief Finds the servers for the tailnet backend, among the nodes of its tailnet.
  *
- * Nothing is advertised, and no key is needed: joining the tailnet is what announces a server. The
- * tailnet node of the backend lists the others (Backend::status()) at every interval, and each one
- * that is online is handed to Backend::connect_to(). The tailnet may have other machines, and
- * servers of other workflows: the backend tells them apart when it connects. A tag, if one is
- * configured, leaves them out before that.
+ * Nothing is advertised and no key is needed: the node of the backend lists the others, and each
+ * one that is online is given to Backend::connect_to(), which refuses the servers of other
+ * workflows. A tag, if one is configured, leaves out the other machines.
  */
 class HeadscaleDiscoveryInterface : public DiscoveryInterface {
     std::string tag;
@@ -57,8 +52,7 @@ class HeadscaleDiscoveryInterface : public DiscoveryInterface {
 
     /**
      * @brief Start listing the nodes of the tailnet, and connecting to them.
-     * @param token Connection token of this server: the tokens of the peers are made from it with
-     * their names
+     * @param token Connection token of this server, which gives the port of the peers
      * @param adv_delay Delay in milliseconds between two reads of the list
      * @throws std::runtime_error If the backend is not the tailnet one.
      */
