@@ -194,6 +194,17 @@ also differ.
   environment-variable exception. Precedence from weakest to strongest: built-in default, `CAPIO_*`
   environment variable, YAML file, `-o key=value`.
 - MPI is optional (`CAPIO_HAS_MPI`): server changes must still compile when MPI is not installed.
+- The tailnet backend is optional too: `CAPIO_ENABLE_TAILNET` (off by default) builds the backend and
+  the `headscale` discovery, and `CAPIO_TAILNET_LIBTAILSCALE` the transport, which needs libtailscale
+  or Go to build it. The unit tests use a fake transport.
+- The `headscale` discovery works only with the tailnet backend, and is selected explicitly
+  (`capio.discovery.selected: headscale`). It reads the list of machines from the tailnet node of the
+  server, with no API key. The servers compare their workflow when they connect, so tags are only an
+  optional filter.
+- Of two tailnet servers, only the one with the smaller name connects. The other makes at most one
+  short connection, to open the tunnel (`TailnetBackend::must_knock`).
+- Each tailnet server keeps its identity in its own directory under `state_dir`, which may be on a file
+  system that the servers share: two servers never use the same identity.
 
 ## Comments
 
