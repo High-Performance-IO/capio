@@ -11,7 +11,8 @@
  *
  * A request is "<code> <target> <arguments>" (see common/control.hpp). There is one public member
  * for each, named after it, which returns the JSON of the reply. They read the state of the server
- * with the getters of its managers, which copy it under their locks. Only COMMIT changes it.
+ * with the getters of its managers, which copy it under their locks. Only COMMIT and
+ * RELEASE change it.
  */
 class ControlRequests {
     /// When the server started, for its uptime
@@ -65,6 +66,14 @@ class ControlRequests {
      * @return the reply
      */
     static std::string commit(const std::string &path);
+    /// @brief WAITERS: the threads that wait or work here, with their client @return the reply
+    static std::string waiters();
+    /**
+     * @brief RELEASE: answer the client of a waiter now
+     * @param args the number of the waiter
+     * @return the reply
+     */
+    static std::string release(const std::string &args);
     /**
      * @brief PING: how long requests to another server take
      * @param args "[<node> [<rounds>]]"; without a node, this server only answers

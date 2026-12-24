@@ -1,16 +1,24 @@
 #include "utils/thread_manager.hpp"
 
+#include <stdexcept>
+#include <utility>
+
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
-std::uint64_t ThreadManager::enter(const Kind kind, std::string name) {
+std::uint64_t ThreadManager::enter(const Kind kind, ThreadLabel label,
+                                   std::function<void()> on_release) {
     const std::lock_guard lock(_mutex);
     if (_stopped) {
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Shutting down: not starting %s", name.c_str());
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Shutting down: not starting %s",
+                         label.name.c_str());
         return 0;
     }
     const std::uint64_t id = _next_id++;
-    _running.emplace(id, Running{kind, std::move(name), std::chrono::steady_clock::now()});
+    const bool releasable  = static_cast<bool>(on_release);
+    _running.emplace(id, Thread{{kind, std::move(label.name), std::chrono::steady_clock::now(), id,
+                                 label.client, releasable, false},
+                                std::move(on_release)});
     if (kind == Kind::TASK) {
         ++_tasks;
     }
@@ -66,6 +74,47 @@ std::vector<ThreadManager::Running> ThreadManager::running() const {
         threads.push_back(thread);
     }
     return threads;
+}
+
+bool ThreadManager::startReleasable(ThreadLabel label, std::function<void()> released,
+                                    std::function<void()> wait, std::function<void()> answer) {
+    return start(Kind::WAITER, std::move(label), std::move(released),
+                 [this, wait = std::move(wait), answer = std::move(answer)] {
+                     wait();
+                     if (claimAnswer()) {
+                         answer();
+                     }
+                 });
+}
+
+bool ThreadManager::claimAnswer() {
+    const std::lock_guard lock(_mutex);
+    auto &thread      = _running.at(_current);
+    thread.releasable = false;
+    thread.on_release = nullptr;
+    return !thread.released;
+}
+
+void ThreadManager::release(const std::uint64_t id) {
+    START_LOG(gettid(), "call(id=%lu)", id);
+    std::function<void()> answer;
+    {
+        const std::lock_guard lock(_mutex);
+        const auto thread = _running.find(id);
+        if (thread == _running.end()) {
+            throw std::runtime_error("no thread has this number: it may have ended");
+        }
+        if (thread->second.released) {
+            throw std::runtime_error("it was released already");
+        }
+        if (!thread->second.releasable) {
+            throw std::runtime_error("this wait cannot be released");
+        }
+        thread->second.releasable = false;
+        thread->second.released   = true;
+        answer                    = std::exchange(thread->second.on_release, nullptr);
+    }
+    answer(); // without the lock: it may wait for the client to read its last reply
 }
 
 ThreadManager &thread_manager() {

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <iostream>
 #include <map>
 #include <string>
 #include <sys/socket.h>
@@ -27,6 +28,8 @@
 #include "control/control_service.hpp"
 #include "handlers.hpp"
 #include "remote/handlers/control.hpp"
+#include "remote/home_node_service.hpp"
+#include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "test_backend.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -150,7 +153,7 @@ class ControlRequestsTest : public testing::Test {
 
 TEST_F(ControlRequestsTest, AnInvalidRequestIsAnError) {
     for (const std::string request :
-         {"", " ", "99 .", "x .", "-1 .", "1x .", "5 .", "9 . 1", "13 ."}) {
+         {"", " ", "99 .", "x .", "-1 .", "1x .", "13 .", "-3 .", "3x ."}) {
         const auto reply = run(request);
         EXPECT_FALSE(reply["ok"].as<bool>()) << request;
         EXPECT_EQ(reply["error"].as<std::string>(), "invalid request code") << request;
@@ -404,6 +407,148 @@ TEST_F(ControlRequestsTest, CommitWakesTheClientsThatWait) {
     EXPECT_TRUE(open.file.isCommitted());
     EXPECT_EQ(run("8 . /missing")["error"].as<std::string>(), "this server does not have /missing");
     EXPECT_FALSE(run("8 .")["ok"].as<bool>());
+}
+
+/// @brief The waiter of @p client, null if none
+json waiter_of(const json &waiters, const int client) {
+    for (const auto &waiter : waiters["data"].array_range()) {
+        if (waiter["client"].as<int>() == client) {
+            return waiter;
+        }
+    }
+    return json::null();
+}
+
+TEST_F(ControlRequestsTest, AnOpenThatWaitsIsReleasedAsAMissingFile) {
+    TestClient client(6181);
+    handle_open(client.tid, 5, "/nobody creates it");
+    const auto waiter = waiter_of(run("5 ."), client.tid);
+    EXPECT_EQ(waiter["kind"].as<std::string>(), "waiter");
+    EXPECT_EQ(waiter["name"].as<std::string>(), "open of /nobody creates it by 6181: its creation");
+    EXPECT_EQ(waiter["app"].as<std::string>(), "test-client");
+    EXPECT_GE(waiter["seconds"].as<double>(), 0);
+    EXPECT_TRUE(waiter["releasable"].as<bool>());
+    EXPECT_GE(run("1 .")["data"]["threads"].as<int>(), 1);
+    EXPECT_EQ(client.reply(50ms), std::nullopt);
+
+    const auto id = waiter["id"].as<std::string>();
+    EXPECT_EQ(run("9 . " + id)["data"]["released"].as<std::string>(), id);
+    EXPECT_EQ(client.reply(), 1); // ENOENT
+    EXPECT_EQ(run("9 . " + id)["error"].as<std::string>(), "it was released already");
+    EXPECT_TRUE(waiter_of(run("5 ."), client.tid)["released"].as<bool>());
+
+    // The file comes later: the client has no such descriptor, and gets no other answer
+    home_node_service->setHome("/nobody creates it");
+    EXPECT_EQ(client.reply(100ms), std::nullopt);
+    EXPECT_TRUE(waiter_of(run("5 ."), client.tid).is_null());
+    EXPECT_TRUE(storage_manager->getFileDescriptors(client.tid).empty());
+}
+
+TEST_F(ControlRequestsTest, AReadThatWaitsIsReleasedAsTheEndOfTheFile) {
+    const std::string path = "/never complete";
+    TestClient client(6182);
+    {
+        const ScopedFile open(path);
+        storage_manager->addFileToTid(client.tid, 5, path, 0);
+        storage_manager->setFileOffset(client.tid, 5, 3);
+        handle_local_read(client.tid, 5, 10, false);
+        const auto id = waiter_of(run("5 ."), client.tid)["id"].as<std::string>();
+        EXPECT_TRUE(run("9 . " + id)["ok"].as<bool>());
+        EXPECT_EQ(client.reply(), 3); // where it was: 0 bytes
+
+        open.file.read(std::string_view("0123456789abcdef"), 0);
+        open.file.setCommitted();
+        EXPECT_EQ(client.reply(100ms), std::nullopt);
+        EXPECT_EQ(storage_manager->getFileOffset(client.tid, 5), 3); // the next read starts there
+        storage_manager->removeFromTid(client.tid, 5);
+    }
+}
+
+/*
+ * In a child: the root of the server is set once.
+ */
+TEST(ControlDiskTest, TheWaitsOfTheFsVariantAreReleased) {
+    EXPECT_EQ(run_in_child([] {
+                  namespace fs = std::filesystem;
+                  const fs::path root =
+                      fs::temp_directory_path() / ("capio-release-" + std::to_string(getpid()));
+                  fs::create_directories(root);
+                  std::ofstream(root / "partial") << "abc";
+                  ASSERT_TRUE(fs_root().set(root));
+                  capio_cl_engine->startFileSystemMonitor(root, root);
+                  capio_cl_engine->setCommitRule("/partial", capiocl::commitRules::ON_CLOSE);
+                  FsStorageManager files;
+                  fs_storage_manager = &files;
+
+                  ControlRelay relay{100ms};
+                  const ControlRequests requests(relay);
+                  const auto run = [&requests](const std::string &request) {
+                      return json::parse(requests.execute(request));
+                  };
+                  TestClient client(6191);
+                  const int tid      = client.tid;
+                  const auto release = [&run, tid] {
+                      const auto waiter = waiter_of(run("5 ."), tid);
+                      ASSERT_FALSE(waiter.is_null());
+                      EXPECT_TRUE(waiter["releasable"].as<bool>()) << waiter;
+                      EXPECT_TRUE(run("9 . " + waiter["id"].as<std::string>())["ok"].as<bool>());
+                  };
+                  consent_handler((std::to_string(tid) + " /partial").c_str());
+                  EXPECT_EQ(client.reply(50ms), std::nullopt);
+                  release();
+                  EXPECT_EQ(client.reply(), 0); // for this call only
+                  EXPECT_TRUE(run("8 . /partial")["ok"].as<bool>());
+                  EXPECT_EQ(client.reply(300ms), std::nullopt);
+                  const auto deadline = std::chrono::steady_clock::now() + 5s;
+                  while (!waiter_of(run("5 ."), tid).is_null() &&
+                         std::chrono::steady_clock::now() < deadline) {
+                      std::this_thread::sleep_for(5ms);
+                  }
+
+                  std::ofstream(root / "more") << "abc";
+                  capio_cl_engine->setCommitRule("/more", capiocl::commitRules::ON_CLOSE);
+                  fs_storage_manager->addFileToPid(client_manager->getPid(tid), 5, "/more");
+                  read_fs_handler((std::to_string(tid) + " 5 10").c_str());
+                  EXPECT_EQ(client.reply(50ms), std::nullopt);
+                  release();
+                  EXPECT_EQ(client.reply(), 0); // it reads the 3 bytes, and asks again
+                  fs::remove_all(root);
+              }),
+              0);
+}
+
+/// @brief A released client may close the file and remove it: the thread that still waits for it
+/// ends
+TEST_F(ControlRequestsTest, AFileIsRemovedWhileAReleasedReadWaitsForIt) {
+    const std::string path = "/removed after the release";
+    for (const std::string fire : {capiocl::fireRules::UPDATE, capiocl::fireRules::NO_UPDATE}) {
+        capio_cl_engine->setFireRule(path, fire);
+        TestClient client(6183);
+        storage_manager->addFile(path, 0).createBuffer(path, true);
+        storage_manager->addFileToTid(client.tid, 5, path, 0);
+        handle_local_read(client.tid, 5, 10, false);
+        const auto id = waiter_of(run("5 ."), client.tid)["id"].as<std::string>();
+        EXPECT_TRUE(run("9 . " + id)["ok"].as<bool>());
+        EXPECT_EQ(client.reply(), 0);
+
+        auto removal = std::async(std::launch::async, [&path] { storage_manager->remove(path); });
+        if (removal.wait_for(5s) != std::future_status::ready) {
+            std::cerr << "the removal waits for ever" << std::endl;
+            std::_Exit(1); // nothing can wake it
+        }
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (!waiter_of(run("5 ."), client.tid).is_null()) {
+            ASSERT_LT(std::chrono::steady_clock::now(), deadline) << "the thread still waits";
+            std::this_thread::sleep_for(1ms);
+        }
+        EXPECT_EQ(client.reply(50ms), std::nullopt);
+    }
+}
+
+TEST_F(ControlRequestsTest, ReleaseNeedsAWaiter) {
+    EXPECT_EQ(run("9 .")["error"].as<std::string>(), "expected the number of a waiter");
+    EXPECT_EQ(run("9 . x")["error"].as<std::string>(), "expected the number of a waiter");
+    EXPECT_FALSE(run("9 . 999999999")["ok"].as<bool>());
 }
 
 /*

@@ -86,6 +86,9 @@ class CapioFile {
     mutable std::mutex _mutex;                      ///< Synchronization primitive for thread safety
     mutable std::condition_variable _committed_cv;  ///< Wait for commitment
     mutable std::condition_variable _data_avail_cv; ///< Wait for data at specific offsets
+    mutable std::condition_variable _no_waiters_cv; ///< Wait for the end of every Waiter
+    mutable int _waiters = 0;                       ///< How many Waiter there are
+    bool _removed        = false;                   ///< The file is being destroyed
 
     /**
      * @brief Internal helper to calculate stored size without locking.
@@ -146,7 +149,28 @@ class CapioFile {
     CapioFile &operator=(const CapioFile &) = delete;
 
     /** @brief Destructor. Cleans up allocated buffers and file descriptors. */
+    /// @brief It ends the waits of every Waiter, and waits until none is left
     ~CapioFile();
+
+    /**
+     * @brief A wait that ends also when the file is removed. A client that waits has the file open,
+     * so that it is not removed, but one that was released (ThreadManager::release()) may close it.
+     */
+    class Waiter {
+        const CapioFile &_file;
+
+      public:
+        /// @param file the file: it is not destroyed before this object
+        explicit Waiter(const CapioFile &file);
+        ~Waiter();
+        Waiter(const Waiter &)            = delete;
+        Waiter &operator=(const Waiter &) = delete;
+
+        /// @brief Wait until the file is committed, or removed
+        void waitForCommit() const;
+        /// @brief Wait until the file has data up to @p offset, or is committed, or removed
+        void waitForData(off64_t offset) const;
+    };
 
     /// @brief The path of the file, empty if it is not stored by a StorageManager
     [[nodiscard]] const std::filesystem::path &path() const;

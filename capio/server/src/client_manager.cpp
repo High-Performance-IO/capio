@@ -69,20 +69,21 @@ void ClientManager::registerClient(pid_t tid, const std::string &app_name, const
     }(tid, app_name));
 
     if (wait) {
-        thread_manager().startWaiter(
-            "clone of " + std::to_string(tid) + ": its parent lets it continue",
-            [&, target_tid = tid]() {
+        const auto answer = [this, tid] { replyToClient(tid, 1); };
+        thread_manager().startReleasable(
+            {"clone of " + std::to_string(tid) + ": its parent lets it continue", tid}, answer,
+            [this, target_tid = tid] {
                 std::unique_lock<std::mutex> lock(mutex_thread_allowed_to_continue);
                 cv_thread_allowed_to_continue.wait(lock, [&, target_tid]() {
                     return std::find(thread_allowed_to_continue.begin(),
                                      thread_allowed_to_continue.end(),
                                      target_tid) != thread_allowed_to_continue.end();
                 });
-                this->replyToClient(target_tid, 1);
                 const auto it = std::find(thread_allowed_to_continue.begin(),
                                           thread_allowed_to_continue.end(), target_tid);
                 thread_allowed_to_continue.erase(it);
-            });
+            },
+            answer);
     }
 }
 

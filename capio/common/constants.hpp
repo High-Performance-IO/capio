@@ -180,9 +180,9 @@ constexpr char CAPIO_SERVER_CONFIG_METADATA_DIR_HELP[] =
     "of a workflow must see the same directory. Leave empty to use capio.root.";
 constexpr char CAPIO_SERVER_CONFIG_CONTROL_ENABLED_HELP[] =
     "Start the control service, which a monitor (capio-tools) connects to, to see the server, its "
-    "clients, its peers and its configuration. It connects over the 'mtcl' or the 'tailnet' "
-    "backend, whichever is selected, and needs capio.control.token. Off: the server lets no "
-    "monitor in and starts no thread for it.";
+    "clients, its files, its peers and its configuration, to commit files, and to release clients "
+    "that wait. It connects over the 'mtcl' or the 'tailnet' backend, whichever is selected, and "
+    "needs capio.control.token. Off: the server lets no monitor in and starts no thread for it.";
 constexpr char CAPIO_SERVER_CONFIG_CONTROL_TAILNET_PORT_HELP[] =
     "Port on which the control service listens inside the tailnet ('tailnet' backend), so that "
     "only the nodes of the tailnet reach it. The other backends do not use it.";

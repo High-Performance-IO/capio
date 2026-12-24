@@ -27,6 +27,8 @@ constexpr int CAPIO_CONTROL_REQUEST_PEERS   = 2;
 constexpr int CAPIO_CONTROL_REQUEST_CLIENTS = 3;
 /// "[<prefix>]": the files that the server holds, and the ones on its file system
 constexpr int CAPIO_CONTROL_REQUEST_FILES   = 4;
+/// The threads of the server that wait for something or do some work, with their client
+constexpr int CAPIO_CONTROL_REQUEST_WAITERS = 5;
 /// "[<node> [<rounds>]]": the time of some requests to another server and back
 constexpr int CAPIO_CONTROL_REQUEST_PING    = 6;
 
@@ -35,6 +37,9 @@ constexpr int CAPIO_CONTROL_REQUEST_PROBE = 7;
 
 /// "<path>": commit a file that the server has, whose producer does not
 constexpr int CAPIO_CONTROL_REQUEST_COMMIT = 8;
+
+/// "<id>": answer the client of a waiter now, as if there were nothing to wait for
+constexpr int CAPIO_CONTROL_REQUEST_RELEASE = 9;
 
 /// The clients that connected to the server, also the ones that left, oldest first
 constexpr int CAPIO_CONTROL_REQUEST_HISTORY = 10;

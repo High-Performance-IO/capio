@@ -8,6 +8,7 @@
 #include <csignal>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <pthread.h>
@@ -70,6 +71,16 @@ class TerminationSignalMasker {
     TerminationSignalMasker &operator=(const TerminationSignalMasker &) = delete;
 };
 
+/// @brief The name of a thread, for the log and the monitors (see thread_name()), and its client
+struct ThreadLabel {
+    std::string name;
+    pid_t client = -1; ///< the client that the thread answers, -1 if none
+
+    ThreadLabel(std::string name, const pid_t client = -1) // NOLINT: a name is a label
+        : name(std::move(name)), client(client) {}
+    ThreadLabel(const char *name) : name(name) {} // NOLINT: a name is a label
+};
+
 /**
  * @brief Owns the threads the server starts besides its two main ones (the request loop and the
  * remote listener): every one of them starts here.
@@ -83,8 +94,11 @@ class TerminationSignalMasker {
  *     waits for it, for a bounded time.
  *
  * Each thread starts inside a TerminationSignalMasker, so it never runs the handler of the
- * termination signals. Each has a name, only for the log: stop() prints the names of the threads
- * still running, to tell which wait is stuck.
+ * termination signals. Each has a name: stop() prints the names of the threads still running, to
+ * tell which wait is stuck, and the control service lists them.
+ *
+ * A waiter started with startReleasable() can be released: its client gets an answer now, and what
+ * the thread waits for does not matter any more.
  *
  * One thread per wait, not a pool: a waiter can wait forever, so a bounded pool would make the
  * other waits queue behind it, and hang clients that have nothing to do with it.
@@ -93,11 +107,15 @@ class ThreadManager {
   public:
     enum class Kind { WAITER, TASK };
 
-    /// @brief A thread running, as stop() logs it
+    /// @brief A thread running
     struct Running {
         Kind kind;
-        std::string name; ///< only for the log: see thread_name()
+        std::string name; ///< see thread_name()
         std::chrono::steady_clock::time_point since;
+        std::uint64_t id; ///< its number, for release()
+        pid_t client;     ///< the client that it answers, -1 if none
+        bool releasable;  ///< whether release() can answer its client
+        bool released;    ///< whether release() did
     };
 
     /**
@@ -129,16 +147,29 @@ class ThreadManager {
     /**
      * @brief Run @p body(@p args...) on a thread that waits for something before it answers a
      * client.
-     * @param name the name of the thread, only for the log of stop(): see thread_name()
+     * @param label the name of the thread, and its client: see thread_name()
      * @param body what the thread runs
      * @param args the arguments of @p body
      * @return false if the manager is stopped, and the thread is not started
      */
     template <typename Body, typename... Args>
-    bool startWaiter(std::string name, Body &&body, Args &&...args) {
-        return start(Kind::WAITER, std::move(name), std::forward<Body>(body),
+    bool startWaiter(ThreadLabel label, Body &&body, Args &&...args) {
+        return start(Kind::WAITER, std::move(label), {}, std::forward<Body>(body),
                      std::forward<Args>(args)...);
     }
+
+    /**
+     * @brief Run @p wait, then @p answer, on a thread. release() can answer the client before:
+     * then @p answer never runs, so that the client gets one answer.
+     * @param label the name of the thread, and its client: see thread_name()
+     * @param released answers the client when the thread is released, as the server does when there
+     * is nothing to wait for. It does not wait
+     * @param wait waits, and changes nothing that the client sees
+     * @param answer answers the client
+     * @return false if the manager is stopped, and the thread is not started
+     */
+    bool startReleasable(ThreadLabel label, std::function<void()> released,
+                         std::function<void()> wait, std::function<void()> answer);
 
     /**
      * @brief Run @p body(@p args...) on a thread doing work that must be done before the server
@@ -150,7 +181,7 @@ class ThreadManager {
      */
     template <typename Body, typename... Args>
     bool startTask(std::string name, Body &&body, Args &&...args) {
-        return start(Kind::TASK, std::move(name), std::forward<Body>(body),
+        return start(Kind::TASK, std::move(name), {}, std::forward<Body>(body),
                      std::forward<Args>(args)...);
     }
 
@@ -174,10 +205,21 @@ class ThreadManager {
     /// @brief The threads running now, oldest first
     [[nodiscard]] std::vector<Running> running() const;
 
+    /**
+     * @brief Answer the client of a waiter now. The thread still waits, and then ends.
+     * @param id the number of the waiter, from running()
+     * @throws std::runtime_error If it cannot be released: the message tells why.
+     */
+    void release(std::uint64_t id);
+
   private:
     mutable std::mutex _mutex;
     std::condition_variable _task_ended;
-    std::map<std::uint64_t, Running> _running;
+    /// @brief A thread running, and how to release it
+    struct Thread : Running {
+        std::function<void()> on_release; ///< empty if it cannot be released, or not any more
+    };
+    std::map<std::uint64_t, Thread> _running;
     std::uint64_t _next_id = 1;
     int _tasks             = 0;
     bool _stopped          = false;
@@ -187,15 +229,23 @@ class ThreadManager {
     /// @brief Whether the calling thread is a task of a manager: stop() does not wait for itself
     static inline thread_local bool _in_task = false;
 
+    /// @brief The number of the calling thread, 0 if no manager started it
+    static inline thread_local std::uint64_t _current = 0;
+
     /// @brief Register a thread about to start. @return its id, or 0 if the manager is stopped
-    std::uint64_t enter(Kind kind, std::string name);
+    std::uint64_t enter(Kind kind, ThreadLabel label, std::function<void()> on_release);
+
+    /// @brief Called by a waiter before it answers: from now on it cannot be released
+    /// @return false if it was released, and must not answer
+    bool claimAnswer();
 
     /// @brief Forget the thread @p id: it ended, or it could not start
     void leave(std::uint64_t id);
 
     template <typename Body, typename... Args>
-    bool start(const Kind kind, std::string name, Body &&body, Args &&...args) {
-        const std::uint64_t id = enter(kind, std::move(name));
+    bool start(const Kind kind, ThreadLabel label, std::function<void()> on_release, Body &&body,
+               Args &&...args) {
+        const std::uint64_t id = enter(kind, std::move(label), std::move(on_release));
         if (id == 0) {
             return false;
         }
@@ -206,6 +256,7 @@ class ThreadManager {
             std::thread([this, id, kind, body = std::decay_t<Body>(std::forward<Body>(body)),
                          arguments = std::make_tuple(std::forward<Args>(args)...)]() mutable {
                 _in_task = kind == Kind::TASK;
+                _current = id;
                 const Leave leave{*this, id};
                 std::apply(std::move(body), std::move(arguments));
             }).detach();
@@ -225,15 +276,16 @@ class ThreadManager {
 };
 
 /**
- * @brief The name of a waiter, which ThreadManager::stop() prints if the thread is still running at
- * shutdown. Only a name: nothing else reads it. All the waiters are named so, to read alike in the
- * log: "<request> of <path> by <client>: <what it waits for>", e.g.
+ * @brief The label of a waiter, which ThreadManager::stop() prints if the thread is still running
+ * at shutdown, and the control service lists. All the waiters are named so, as a monitor reads the
+ * parts of the name: "<request> of <path> by <client>: <what it waits for>", e.g.
  * "open of /a/b by 1234: its creation".
  */
-inline std::string thread_name(const char *request, const std::filesystem::path &path,
+inline ThreadLabel thread_name(const char *request, const std::filesystem::path &path,
                                const pid_t client, const char *waits_for) {
-    return std::string(request) + " of " + path.string() + " by " + std::to_string(client) + ": " +
-           waits_for;
+    return {std::string(request) + " of " + path.string() + " by " + std::to_string(client) + ": " +
+                waits_for,
+            client};
 }
 
 /// @brief As thread_name() for a waiter of a request of the server @p server: "<request> of <path>

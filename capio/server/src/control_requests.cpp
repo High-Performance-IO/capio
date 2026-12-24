@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <optional>
 #include <sstream>
@@ -37,6 +38,7 @@
 #include "utils/fs_root.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
+#include "utils/thread_manager.hpp"
 
 namespace {
 
@@ -262,6 +264,12 @@ std::string ControlRequests::execute(const std::string &request, const long payl
         if (code == std::to_string(CAPIO_CONTROL_REQUEST_COMMIT)) {
             return commit(args);
         }
+        if (code == std::to_string(CAPIO_CONTROL_REQUEST_WAITERS)) {
+            return waiters();
+        }
+        if (code == std::to_string(CAPIO_CONTROL_REQUEST_RELEASE)) {
+            return release(args);
+        }
         if (code == std::to_string(CAPIO_CONTROL_REQUEST_HISTORY)) {
             return history();
         }
@@ -300,6 +308,7 @@ std::string ControlRequests::info() const {
     data["root"]      = fs_root().known() ? fs_root().real("/").string() : std::string{};
     data["uptime_s"]  = uptime.count();
     data["clients"]   = client_manager->getConnectedPosixClients();
+    data["threads"]   = thread_manager().running().size();
     data["files"]     = storage_manager == nullptr ? 0 : storage_manager->getPaths().size();
     return reply(std::move(data));
 }
@@ -430,6 +439,43 @@ std::string ControlRequests::commit(const std::string &path) {
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "control: %s committed by a monitor", path.c_str());
     jsoncons::json data;
     data["path"] = path;
+    return reply(std::move(data));
+}
+
+std::string ControlRequests::waiters() {
+    std::map<pid_t, std::string> apps;
+    for (auto &client : client_manager->clients()) {
+        apps.emplace(client.tid, std::move(client.app_name));
+    }
+    const auto now = std::chrono::steady_clock::now();
+    jsoncons::json data(jsoncons::json_array_arg);
+    for (const auto &thread : thread_manager().running()) {
+        const std::chrono::duration<double> since = now - thread.since;
+        const auto app                            = apps.find(thread.client);
+        jsoncons::json json;
+        json["id"]      = thread.id;
+        json["kind"]    = thread.kind == ThreadManager::Kind::WAITER ? "waiter" : "task";
+        json["name"]    = thread.name;
+        json["seconds"] = since.count();
+        json["client"]  = thread.client;
+        json["app"]     = app == apps.end() ? jsoncons::json::null() : jsoncons::json(app->second);
+        json["releasable"] = thread.releasable;
+        json["released"]   = thread.released;
+        data.push_back(std::move(json));
+    }
+    return reply(std::move(data));
+}
+
+std::string ControlRequests::release(const std::string &args) {
+    std::uint64_t id = 0;
+    if (!(std::istringstream(args) >> id)) {
+        throw std::runtime_error("expected the number of a waiter");
+    }
+    thread_manager().release(id);
+    CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "control: waiter %s released by a monitor",
+                     std::to_string(id).c_str());
+    jsoncons::json data;
+    data["released"] = id;
     return reply(std::move(data));
 }
 

@@ -74,10 +74,13 @@ void handle_open(int tid, int fd, const std::filesystem::path &path) {
         client_manager->replyToClient(tid, 1);
     } else {
         LOG("File does not exist yet. Halting execution of POSIX client.");
-        after_home_is_known("open", path, tid, "its creation", [path, tid, fd] {
-            update_file_metadata(path, tid, fd, false, 0);
-            client_manager->replyToClient(tid, 0);
-        });
+        after_home_is_known(
+            "open", path, tid, "its creation",
+            [path, tid, fd] {
+                update_file_metadata(path, tid, fd, false, 0);
+                client_manager->replyToClient(tid, 0);
+            },
+            [tid] { client_manager->replyToClient(tid, 1); }); // released: ENOENT
     }
 }
 
@@ -100,10 +103,11 @@ void handle_open_fs(const int tid, const std::filesystem::path &path) {
         client_manager->replyToClient(tid, 1); // if it is missing, the kernel answers ENOENT
         return;
     }
-    thread_manager().startWaiter(thread_name("open", path, tid, "its creation"), [path, tid] {
-        fs_storage_manager->waitForCreation(path);
-        client_manager->replyToClient(tid, 1);
-    });
+    // Released, the kernel opens the file, and answers ENOENT if it is still missing
+    const auto answer = [tid] { client_manager->replyToClient(tid, 1); };
+    thread_manager().startReleasable(
+        thread_name("open", path, tid, "its creation"), answer,
+        [path] { fs_storage_manager->waitForCreation(path); }, answer);
 }
 
 void create_handler(const char *const str) {
