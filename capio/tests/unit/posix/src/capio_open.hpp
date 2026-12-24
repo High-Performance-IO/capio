@@ -7,11 +7,14 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/uio.h>
 #include <thread>
 #include <unistd.h>
 
 #include "file_descriptor_table.hpp"
 #include "handlers/capio_open.hpp"
+#include "handlers/capio_read.hpp"
+#include "handlers/capio_write.hpp"
 #include "test_client_requests.hpp"
 #include "utils/path_resolver.hpp"
 #include "utils/process_state.hpp"
@@ -94,6 +97,41 @@ TEST_F(CapioOpenTest, FailedExclusiveCreateClosesThePlaceholderDescriptor) {
     }
 
     EXPECT_EQ(descriptorCount(), before);
+}
+
+TEST_F(CapioOpenTest, ReadWriteAccessModesAreEnforced) {
+    DISABLE_LOGGER();
+    const auto path = PathResolver::capioDir() / "access";
+    ASSERT_TRUE(PathResolver::isCapioPath(path));
+
+    fd_table->add(3, path.native(), 0, 0, O_RDONLY, false);
+    EXPECT_EQ(CapioWrite::write(3, "x", 1).value_or(-999), -EBADF);
+
+    char byte = 0;
+    fd_table->add(4, path.native(), 0, 0, O_WRONLY, false);
+    EXPECT_EQ(CapioRead::read(4, &byte, 0).value_or(-999), -EBADF);
+
+    iovec iov{&byte, 0};
+    fd_table->add(5, path.native(), 0, 0, O_RDONLY, false);
+    EXPECT_EQ(CapioWrite::writev(5, &iov, 1).value_or(-999), -EBADF);
+
+    fd_table->add(6, path.native(), 0, 0, O_WRONLY, false);
+    EXPECT_EQ(CapioRead::readv(6, &iov, 1).value_or(-999), -EBADF);
+}
+
+TEST_F(CapioOpenTest, ReadWriteRejectUnsupportedAccessModes) {
+    DISABLE_LOGGER();
+    const auto path = PathResolver::capioDir() / "access";
+    char byte       = 0;
+    iovec iov{&byte, 0};
+
+    fd_table->add(7, path.native(), 0, 0, O_ACCMODE, false);
+    EXPECT_EQ(CapioRead::read(7, &byte, 0).value_or(-999), -EBADF);
+    EXPECT_EQ(CapioWrite::write(7, "x", 0).value_or(-999), -EBADF);
+
+    fd_table->add(8, path.native(), 0, 0, O_PATH, false);
+    EXPECT_EQ(CapioRead::readv(8, &iov, 1).value_or(-999), -EBADF);
+    EXPECT_EQ(CapioWrite::writev(8, &iov, 1).value_or(-999), -EBADF);
 }
 
 #endif // CAPIO_TEST_UNIT_POSIX_CAPIO_OPEN_HPP

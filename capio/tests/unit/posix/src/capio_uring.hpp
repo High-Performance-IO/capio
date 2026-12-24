@@ -552,6 +552,7 @@ TEST_F(FakeRingTest, AnOffsetThatCannotBeReachedIsTheErrorOfTheSqe) {
 
 TEST_F(FakeRingTest, AReadOfNothingReadsNothing) {
     openRing();
+    fd_table->setFlags(open_fd, O_RDONLY);
     iovec iov{nullptr, 0};
     io_uring_sqe vectored = sqeOf(IORING_OP_READV, open_fd, 3);
     vectored.addr         = reinterpret_cast<uintptr_t>(&iov);
