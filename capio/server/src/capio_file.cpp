@@ -427,6 +427,16 @@ bool CapioFile::bufferToAllocate() const {
     return std::visit([](const auto &buf) { return buf.empty(); }, _buffer);
 }
 
+void CapioFile::truncate() {
+    {
+        const std::lock_guard lock(_mutex);
+        const std::lock_guard sectors_lock(_mutex_sectors);
+        _sectors.clear();
+    }
+    _real_file_size = 0;
+    markModified();
+}
+
 off64_t CapioFile::getRealFileSize() const { return this->_real_file_size; }
 
 void CapioFile::setRealFileSize(const off64_t size) { this->_real_file_size = size; }

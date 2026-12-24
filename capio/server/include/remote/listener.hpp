@@ -51,6 +51,8 @@ build_server_request_handlers_table() {
         remote_directory_entry_add_handler;
     _server_request_handlers[CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE] =
         remote_directory_entry_remove_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_TRUNCATE]       = remote_truncate_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_TRUNCATE_REPLY] = remote_truncate_reply_handler;
 
     return _server_request_handlers;
 }

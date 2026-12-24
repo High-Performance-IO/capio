@@ -4,7 +4,10 @@
 #include <gtest/gtest.h>
 
 #include "calf/SyscallLogger.h"
+#include "common/constants.hpp"
+#include "common/env.hpp"
 
+#include <chrono>
 #include <dirent.h>
 #include <fcntl.h>
 #include <thread>
@@ -68,6 +71,18 @@ class CapioOpenTest : public testing::Test {
         closedir(dir);
         return count;
     }
+
+    static int pendingRequests() {
+        const auto channel = get_capio_workflow_name() + SHM_SEM_ELEMS + SHM_COMM_CHAN_NAME;
+        sem_t *sem         = sem_open(channel.c_str(), 0);
+        if (sem == SEM_FAILED) {
+            return -1;
+        }
+        int value = 0;
+        sem_getvalue(sem, &value);
+        sem_close(sem);
+        return value;
+    }
 };
 
 TEST_F(CapioOpenTest, FailedExclusiveCreateClosesThePlaceholderDescriptor) {
@@ -94,6 +109,40 @@ TEST_F(CapioOpenTest, FailedExclusiveCreateClosesThePlaceholderDescriptor) {
     }
 
     EXPECT_EQ(descriptorCount(), before);
+}
+
+TEST_F(CapioOpenTest, TruncatingOpenSendsTruncateRequest) {
+    DISABLE_LOGGER();
+    const auto path = PathResolver::capioDir() / "truncate";
+    ASSERT_TRUE(PathResolver::isCapioPath(path));
+    bool second_request = false;
+
+    std::thread responder([this, &second_request] {
+        DISABLE_LOGGER();
+        thread_context  = context;
+        cache           = &context->getCache();
+        client_requests = &context->getRequests();
+        char request[CAPIO_REQ_MAX_SIZE];
+        TestClientRequests::requests().read(request);
+        off_t response = 0;
+        TestClientRequests::responses().write(&response);
+
+        for (int i = 0; i < 20 && !second_request; ++i) {
+            if (pendingRequests() > 0) {
+                TestClientRequests::requests().read(request);
+                second_request = true;
+                TestClientRequests::responses().write(&response);
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        }
+    });
+
+    const auto result = CapioOpen::open(path.native(), O_WRONLY | O_TRUNC, 0600);
+    responder.join();
+    ASSERT_TRUE(result.has_value());
+    EXPECT_GE(*result, 0);
+    EXPECT_TRUE(second_request);
 }
 
 #endif // CAPIO_TEST_UNIT_POSIX_CAPIO_OPEN_HPP

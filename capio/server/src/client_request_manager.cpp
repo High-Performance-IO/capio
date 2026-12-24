@@ -35,6 +35,7 @@ constexpr std::array<CSHandler_t, CAPIO_NR_REQUESTS> build_request_handlers_tabl
     _request_handlers[CAPIO_REQUEST_HANDSHAKE_NAMED]  = handshake_named_handler;
     _request_handlers[CAPIO_REQUEST_MKDIR]            = mkdir_handler;
     _request_handlers[CAPIO_REQUEST_OPEN]             = open_handler;
+    _request_handlers[CAPIO_REQUEST_TRUNCATE]         = truncate_handler;
     _request_handlers[CAPIO_REQUEST_READ]             = read_handler;
     _request_handlers[CAPIO_REQUEST_RENAME]           = rename_handler;
     _request_handlers[CAPIO_REQUEST_RMDIR]            = rmdir_handler;

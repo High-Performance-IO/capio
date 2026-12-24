@@ -126,6 +126,9 @@ void create_exclusive_handler(const char *const str);
 
 void open_handler(const char *const str);
 
+/// @brief Empty the file of a memory descriptor.
+void truncate_handler(const char *const str);
+
 /**
  * @brief A descriptor or a file of the FS variant: "tid fd produced path". tid got the descriptor
  * fd of path, -1 if none (mkdir). produced is a CAPIO_FS_* value: with
