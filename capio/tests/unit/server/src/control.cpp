@@ -270,7 +270,7 @@ TEST_F(ControlRequestsTest, ClientsListTheirAppAndTheirFiles) {
         return found == clients.array_range().end() ? json::null() : *found;
     };
     const auto others = run("1 .")["data"]["clients"].as<size_t>();
-    client_manager->registerClient(6162, "py", false, 6160, CAPIO_VARIANT_FS, "pycapio");
+    client_manager->registerClient(6162, "py", false, 6160, CAPIO_VARIANT_FS);
     const TestClient other(6161);
     client_manager->registerProducedFile(6162, "/control/b");
     client_manager->registerProducedFile(6162, "/control/a");
@@ -278,9 +278,9 @@ TEST_F(ControlRequestsTest, ClientsListTheirAppAndTheirFiles) {
     EXPECT_EQ(run("1 .")["data"]["clients"].as<size_t>(), others + 2);
     EXPECT_EQ(run("3 .")["data"].size(), others + 2);
     EXPECT_EQ(client(6161), json::parse(R"({"tid":6161,"pid":6161,"app":"test-client","variant":"",
-                                          "kind":"","produced":[]})"));
+                                          "produced":[]})"));
     EXPECT_EQ(client(6162), json::parse(R"({"tid":6162,"pid":6160,"app":"py","variant":"fs",
-                                          "kind":"pycapio","produced":["/control/a","/control/b"]})"));
+                                          "produced":["/control/a","/control/b"]})"));
     client_manager->removeClient(6162);
     EXPECT_TRUE(client(6162).is_null());
     EXPECT_EQ(run("10 .")["data"].size(), 0U); // the service is off: there is no history
@@ -621,43 +621,19 @@ TEST_F(ControlRequestsTest, ConfigTellsThatASecretIsNotSet) {
 /*
  * In a child: the first handshake fixes the variant of the workflow for the whole process.
  */
-TEST(ControlHandshakeTest, TheHandshakeTellsWhatTheClientIs) {
+TEST(ControlHandshakeTest, TheHandshakeTellsTheVariantOfTheClient) {
     EXPECT_EQ(run_in_child([] {
-                  const std::string longest(CAPIO_CLIENT_KIND_MAX_LENGTH, 'k');
-                  handshake_named_handler("7101 7100 py 0 M:a-future_lib.2 ");
-                  handshake_named_handler("7102 7100 old 0 M "); // of an older release
-                  handshake_named_handler("7103 7100 wrong 0 M:a\"b ");
-                  handshake_named_handler("7104 7100 none 0 M: ");
-                  handshake_named_handler(("7105 7100 longest 0 M:" + longest + " ").c_str());
-                  handshake_named_handler(("7106 7100 longer 0 M:" + longest + "k ").c_str());
-                  std::map<pid_t, ConnectedClient> clients;
-                  for (const auto &client : client_manager->clients()) {
-                      clients.emplace(client.tid, client);
-                  }
-                  const std::vector<std::string> kinds = {"a-future_lib.2", "", "", "",
-                                                          longest,          ""};
-                  for (size_t i = 0; i < kinds.size(); ++i) {
-                      const auto &client = clients.at(7101 + static_cast<pid_t>(i));
-                      EXPECT_EQ(client.kind, kinds[i]) << client.app_name;
-                      EXPECT_EQ(client.variant, CAPIO_VARIANT_MEMORY);
-                      EXPECT_EQ(client.pid, 7100);
-                      client_manager->removeClient(client.tid);
-                  }
+                  handshake_named_handler("7101 7100 app 0 F /tmp");
+                  const auto clients = client_manager->clients();
+                  const auto client =
+                      std::find_if(clients.begin(), clients.end(),
+                                   [](const ConnectedClient &one) { return one.tid == 7101; });
+                  ASSERT_NE(client, clients.end());
+                  EXPECT_EQ(client->variant, CAPIO_VARIANT_FS);
+                  EXPECT_EQ(client->pid, 7100);
+                  client_manager->removeClient(7101);
               }),
               0);
-}
-
-/// @brief The CAPIO_DIR of an FS client follows its kind, whatever that is
-TEST(ControlHandshakeTest, TheKindIsNotPartOfTheDirectory) {
-    for (const std::string kind : {"", ":posix-fs", ":a\"b", ":"}) {
-        EXPECT_EQ(run_in_child([&kind] {
-                      handshake_named_handler(("7110 7110 fs 0 F" + kind + " /tmp").c_str());
-                      EXPECT_EQ(fs_root().real("/"), "/tmp/");
-                      client_manager->removeClient(7110);
-                  }),
-                  0)
-            << kind;
-    }
 }
 
 /*
@@ -668,8 +644,7 @@ TEST(ControlHistoryTest, TheHistoryKeepsTheClientsThatLeft) {
     EXPECT_EQ(run_in_child([] {
                   const ScopedConfiguration config({"capio.control.enabled=true"});
                   client_manager = new ClientManager();
-                  client_manager->registerClient(7201, "first", false, 7200, CAPIO_VARIANT_FS,
-                                                 CAPIO_CLIENT_KIND_POSIX_FS);
+                  client_manager->registerClient(7201, "first", false, 7200, CAPIO_VARIANT_FS);
                   client_manager->registerClient(7202, "second");
                   client_manager->removeClient(7201);
                   client_manager->registerClient(7202, "exec"); // the same thread, after an exec
@@ -681,7 +656,6 @@ TEST(ControlHistoryTest, TheHistoryKeepsTheClientsThatLeft) {
                   EXPECT_EQ(history[0]["app"].as<std::string>(), "first");
                   EXPECT_EQ(history[0]["pid"].as<int>(), 7200);
                   EXPECT_EQ(history[0]["variant"].as<std::string>(), "fs");
-                  EXPECT_EQ(history[0]["kind"].as<std::string>(), "posix-fs");
                   EXPECT_GT(history[0]["connected_ms"].as<long>(), 1'700'000'000'000);
                   EXPECT_GE(history[0]["disconnected_ms"].as<long>(),
                             history[0]["connected_ms"].as<long>());

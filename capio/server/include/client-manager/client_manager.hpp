@@ -22,7 +22,6 @@ struct ClientInfo {
     pid_t pid;            ///< its process
     std::string app_name; ///< the name of its app
     char variant = 0;     ///< CAPIO_VARIANT_MEMORY or CAPIO_VARIANT_FS, 0 if not known
-    std::string kind;     ///< what it said that it is (CAPIO_CLIENT_KIND_*), empty if nothing
 };
 
 /// @brief A client that is connected
@@ -127,11 +126,9 @@ class ClientManager {
      * data structures initialized
      * @param pid the process of @p tid, -1 if not known: @p tid itself
      * @param variant CAPIO_VARIANT_MEMORY or CAPIO_VARIANT_FS, 0 if not known
-     * @param kind what the client said that it is, empty if nothing
      */
     void registerClient(pid_t tid, const std::string &app_name = CAPIO_DEFAULT_APP_NAME,
-                        bool wait = false, pid_t pid = -1, char variant = 0,
-                        const std::string &kind = "");
+                        bool wait = false, pid_t pid = -1, char variant = 0);
 
     /**
      * Unlok a child tid after the data structures have been allocated

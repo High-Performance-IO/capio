@@ -35,14 +35,14 @@ ClientManager::ClientManager()
 ClientManager::~ClientManager() { CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "teardown completed."); }
 
 void ClientManager::registerClient(pid_t tid, const std::string &app_name, const bool wait,
-                                   const pid_t pid, const char variant, const std::string &kind) {
+                                   const pid_t pid, const char variant) {
     START_LOG(gettid(), "call(tid=%ld, app_name=%s, pid=%ld)", tid, app_name.c_str(), pid);
     data_buffers.try_emplace(tid, SHM_SPSC_PREFIX_WRITE + std::to_string(tid),
                              SHM_SPSC_PREFIX_READ + std::to_string(tid),
                              CapioCLEngine::get().getWorkflowName());
     app_names.emplace(tid, app_name);
     {
-        const ClientInfo client{tid, pid < 0 ? tid : pid, app_name, variant, kind};
+        const ClientInfo client{tid, pid < 0 ? tid : pid, app_name, variant};
         const std::unique_lock lock(_clients_mutex);
         _clients.insert_or_assign(tid, client); // an exec registers the thread again
         files_created_by_producer.emplace(tid, std::initializer_list<std::string>{});

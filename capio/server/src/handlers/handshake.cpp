@@ -1,11 +1,9 @@
 #include "handlers.hpp"
 
 #include <cstdio>
-#include <cstring>
 #include <filesystem>
 #include <string>
 #include <unistd.h>
-#include <utility>
 
 #include "capiocl/engine.h"
 #include "client-manager/client_manager.hpp"
@@ -70,20 +68,6 @@ bool refuses_root(const pid_t pid, const char *app_name, const std::filesystem::
     return false;
 }
 
-/// @brief Read ":<kind>", which follows the variant in a handshake
-/// @param text what follows the variant
-/// @return the kind, empty if there is none or it is not valid, and how much of @p text it takes
-static std::pair<std::string, int> read_kind(const char *const text) {
-    if (*text != ':') {
-        return {};
-    }
-    const std::string kind(text + 1, strcspn(text + 1, " "));
-    const bool valid = kind.size() <= CAPIO_CLIENT_KIND_MAX_LENGTH &&
-                       kind.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-                                              "0123456789._-") == std::string::npos;
-    return {valid ? kind : std::string{}, 1 + static_cast<int>(kind.size())};
-}
-
 void handshake_named_handler(const char *const str) {
     int tid, pid, wait, consumed = 0;
     char app_name[1024];
@@ -92,13 +76,12 @@ void handshake_named_handler(const char *const str) {
         5) {
         return;
     }
-    const auto [kind, kind_length]        = read_kind(str + consumed);
-    const std::filesystem::path capio_dir = request_text(tid, str, consumed + kind_length);
+    const std::filesystem::path capio_dir = request_text(tid, str, consumed);
     const bool wrong_variant              = refuses_variant(pid, app_name, variant);
     const bool wrong_root =
         !wrong_variant && variant == CAPIO_VARIANT_FS && refuses_root(pid, app_name, capio_dir);
     const bool refused = wrong_variant || wrong_root;
-    client_manager->registerClient(tid, app_name, wait != 0 && !refused, pid, variant, kind);
+    client_manager->registerClient(tid, app_name, wait != 0 && !refused, pid, variant);
     if (wrong_variant) {
         client_manager->replyToClient(tid, CAPIO_REPLY_VARIANT_REFUSED);
     } else if (wrong_root) {

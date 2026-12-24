@@ -91,7 +91,6 @@ jsoncons::json description(const ClientInfo &client) {
     json["variant"] = client.variant == CAPIO_VARIANT_MEMORY ? "memory"
                       : client.variant == CAPIO_VARIANT_FS   ? "fs"
                                                              : "";
-    json["kind"]    = client.kind;
     return json;
 }
 

@@ -47,14 +47,6 @@ constexpr const int CAPIO_FS_PRODUCED_IF_NO_PRODUCER = 2; ///< writable, inherit
 constexpr const char CAPIO_VARIANT_MEMORY = 'M';
 constexpr const char CAPIO_VARIANT_FS     = 'F';
 
-/* WHAT A CLIENT IS, IN THE HANDSHAKE AFTER ITS VARIANT ("M:posix-memory"), for the monitors. A
- * library that embeds the client defines CAPIO_CLIENT_KIND to its own name when it builds it: up to
- * CAPIO_CLIENT_KIND_MAX_LENGTH letters, digits, '.', '_' and '-'. The clients of an older release
- * send none. */
-constexpr char CAPIO_CLIENT_KIND_POSIX_MEMORY[] = "posix-memory"; ///< libcapio_posix.so
-constexpr char CAPIO_CLIENT_KIND_POSIX_FS[]     = "posix-fs";     ///< libcapio_posix_fs.so
-constexpr int CAPIO_CLIENT_KIND_MAX_LENGTH      = 63;             ///< the longest name of a kind
-
 /* REPLY TO A CLIENT OF ANOTHER VARIANT THAN ITS WORKFLOW'S */
 constexpr const long long CAPIO_REPLY_VARIANT_REFUSED = -0x7ff000000000CA10LL;
 /* REPLY TO AN FS CLIENT WHOSE CAPIO_DIR IS NOT THE DIRECTORY ITS SERVER STREAMS THROUGH */
