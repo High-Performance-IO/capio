@@ -196,7 +196,8 @@ also differ.
 - MPI is optional (`CAPIO_HAS_MPI`): server changes must still compile when MPI is not installed.
 - The tailnet backend is optional too: `CAPIO_ENABLE_TAILNET` (off by default) builds the backend and
   the `headscale` discovery, and `CAPIO_TAILNET_LIBTAILSCALE` the transport, which needs libtailscale
-  or Go to build it. The unit tests use a fake transport.
+  or Go to build it. The unit tests use a fake transport. `TailnetNode`, `TailnetIdentity` and
+  `tailnet_status` use no global of the server, so that capio-tools can compile them.
 - The `headscale` discovery works only with the tailnet backend, and is selected explicitly
   (`capio.discovery.selected: headscale`). It reads the list of machines from the tailnet node of the
   server, with no API key. The servers compare their workflow when they connect, so tags are only an

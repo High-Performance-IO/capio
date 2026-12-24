@@ -744,7 +744,7 @@ TEST_F(TailnetIdentityTest, everyServerHasItsOwnPrivateDirectory) {
 TEST_F(TailnetIdentityTest, anIdentityIsUsedByOneServerAtATime) {
     {
         const TailnetIdentity running(base, "node-0");
-        EXPECT_THROW(TailnetIdentity(base, "node-0"), std::runtime_error);
+        EXPECT_THROW(TailnetIdentity(base, "node-0"), TailnetIdentityInUse);
     }
     // the same server starts again, and finds what it left
     std::ofstream(base / "node-0" / "tailscaled.state") << "key";

@@ -75,6 +75,14 @@ struct Discovery {
 
 } // namespace
 
+TEST(HeadscaleDiscoveryTest, theLoginAddressIsInTheStatus) {
+    EXPECT_EQ(tailnet_login_url(R"({"AuthURL":"https://hs/register/k?a=1\u0026b=2","Self":{}})"),
+              "https://hs/register/k?a=1&b=2");
+    EXPECT_EQ(tailnet_login_url(R"({"AuthURL":"","Self":{}})"), "");
+    EXPECT_EQ(tailnet_login_url(STATUS), "");
+    EXPECT_EQ(tailnet_login_url("not a status"), "");
+}
+
 TEST(HeadscaleDiscoveryTest, parsesTheStatusOfATailnetNode) {
     const auto peers = parse_tailnet_status(STATUS, "tag:capio");
     ASSERT_EQ(peers.size(), 2u);
