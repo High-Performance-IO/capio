@@ -192,7 +192,9 @@ also differ.
   single source for defaults, validation and generated help/docs. Unknown `capio.*` keys are
   rejected, while unknown `capiocl.*` keys are forwarded. `CAPIO_MTCL_ADVERTISE_HOST` is a direct
   environment-variable exception. Precedence from weakest to strongest: built-in default, `CAPIO_*`
-  environment variable, YAML file, `-o key=value`.
+  environment variable, YAML file, `-o key=value`. An option that holds a key or a token is marked as
+  a secret. The JSON of the options (`optionsJson`, `settingsJson`, `compose`) is for capio-tools,
+  which compiles this class.
 - MPI is optional (`CAPIO_HAS_MPI`): server changes must still compile when MPI is not installed.
 - The tailnet backend is optional too: `CAPIO_ENABLE_TAILNET` (off by default) builds the backend and
   the `headscale` discovery, and `CAPIO_TAILNET_LIBTAILSCALE` the transport, which needs libtailscale

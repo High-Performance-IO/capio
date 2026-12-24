@@ -7,6 +7,7 @@
 #include "capiocl/parser.h"
 #include "common/constants.hpp"
 #include "utils/common.hpp"
+#include "utils/json_writer.hpp"
 
 #include <yaml-cpp/yaml.h>
 
@@ -41,6 +42,8 @@ struct Option {
     std::vector<std::string> choices = {};
     long long min                    = LLONG_MIN;
     long long max                    = LLONG_MAX;
+    /// @brief Whether the value is a secret, which json() can hide
+    bool secret                      = false;
 };
 
 constexpr std::string_view CAPIO_SECTION   = "capio";
@@ -113,8 +116,14 @@ const std::vector<Option> &options() {
          INT_MAX},
         {"capio.backend.config.tailnet.control_url", std::string{},
          CAPIO_SERVER_CONFIG_TAILNET_URL_HELP},
-        {"capio.backend.config.tailnet.auth_key", std::string{},
-         CAPIO_SERVER_CONFIG_TAILNET_AUTH_KEY_HELP, "CAPIO_TAILNET_AUTHKEY"},
+        {"capio.backend.config.tailnet.auth_key",
+         std::string{},
+         CAPIO_SERVER_CONFIG_TAILNET_AUTH_KEY_HELP,
+         "CAPIO_TAILNET_AUTHKEY",
+         {},
+         LLONG_MIN,
+         LLONG_MAX,
+         true},
         {"capio.backend.config.tailnet.hostname", std::string{},
          CAPIO_SERVER_CONFIG_TAILNET_HOSTNAME_HELP},
         {"capio.backend.config.tailnet.port",
@@ -336,6 +345,40 @@ void load_node(ValueMap &values, const YAML::Node &node, const std::string &orig
     }
 }
 
+/// @brief Add the settings of the YAML file @p file to @p values
+void load_file(ValueMap &values, const std::filesystem::path &file) {
+    YAML::Node document;
+    try {
+        document = YAML::LoadFile(file.string());
+    } catch (const YAML::BadFile &) {
+        throw std::runtime_error("cannot read " + file.string());
+    } catch (const YAML::Exception &error) {
+        throw std::runtime_error(file.string() + ":" + std::to_string(error.mark.line + 1) + ":" +
+                                 std::to_string(error.mark.column + 1) + ": " + error.msg);
+    }
+    if (!document.IsNull() && !document.IsMap()) {
+        throw std::runtime_error(file.string() + ": expected a mapping of settings");
+    }
+    try {
+        load_node(values, document, file.string());
+    } catch (const YAML::Exception &error) {
+        throw std::runtime_error(file.string() + ": " + error.msg);
+    }
+}
+
+/// @brief Add @p assignments, `key=value` strings, to @p values
+void set_all(ValueMap &values, const std::vector<std::string> &assignments) {
+    for (const auto &assignment : assignments) {
+        const auto equal = assignment.find('=');
+        if (equal == std::string::npos || equal == 0) {
+            throw std::runtime_error("invalid override '" + assignment + "', expected key=value");
+        }
+        const auto key    = assignment.substr(0, equal);
+        const auto origin = "override '" + assignment + "'";
+        set_value(values, key, parse_text(key, assignment.substr(equal + 1), origin), origin);
+    }
+}
+
 ValueMap resolve(const std::optional<std::filesystem::path> &file,
                  const std::vector<std::string> &overrides) {
     ValueMap values;
@@ -354,35 +397,9 @@ ValueMap resolve(const std::optional<std::filesystem::path> &file,
     }
 
     if (file) {
-        YAML::Node document;
-        try {
-            document = YAML::LoadFile(file->string());
-        } catch (const YAML::BadFile &) {
-            throw std::runtime_error("cannot read " + file->string());
-        } catch (const YAML::Exception &error) {
-            throw std::runtime_error(file->string() + ":" + std::to_string(error.mark.line + 1) +
-                                     ":" + std::to_string(error.mark.column + 1) + ": " +
-                                     error.msg);
-        }
-        if (!document.IsNull() && !document.IsMap()) {
-            throw std::runtime_error(file->string() + ": expected a mapping of settings");
-        }
-        try {
-            load_node(values, document, file->string());
-        } catch (const YAML::Exception &error) {
-            throw std::runtime_error(file->string() + ": " + error.msg);
-        }
+        load_file(values, *file);
     }
-
-    for (const auto &assignment : overrides) {
-        const auto equal = assignment.find('=');
-        if (equal == std::string::npos || equal == 0) {
-            throw std::runtime_error("invalid override '" + assignment + "', expected key=value");
-        }
-        const auto key    = assignment.substr(0, equal);
-        const auto origin = "override '" + assignment + "'";
-        set_value(values, key, parse_text(key, assignment.substr(equal + 1), origin), origin);
-    }
+    set_all(values, overrides);
     return values;
 }
 
@@ -459,6 +476,7 @@ void write_usage(std::ostream &output) {
            "                       May be repeated.\n"
            "  --genconf            Print a documented configuration template and exit.\n"
            "  --print-config       Print the resolved configuration and exit.\n"
+           "  --print-config-json  Print it as one JSON object, by key (for capio-tools).\n"
            "  -h, --help           Print this help and exit.\n"
            "\n"
            "Example:\n"
@@ -489,6 +507,25 @@ std::optional<RuntimeConfiguration> &global_configuration() {
     return configuration;
 }
 
+/// @brief The heading of each group of options, by the option that starts it
+const std::map<std::string, std::string> &group_titles() {
+    static const std::map<std::string, std::string> titles = {
+        {"capio.root", CAPIO_SERVER_CONFIG_TITLE_FILES},
+        {"capio.storage.file_initial_size", CAPIO_SERVER_CONFIG_TITLE_STORAGE},
+        {"capio.cache.lines", CAPIO_SERVER_CONFIG_TITLE_CACHE},
+        {"capio.discovery.selected", CAPIO_SERVER_CONFIG_TITLE_DISCOVERY},
+        {"capio.backend.selected", CAPIO_SERVER_CONFIG_TITLE_BACKEND},
+        {"capio.location.query_timeout_ms", CAPIO_SERVER_CONFIG_TITLE_LOCATION},
+        {"capio.polling.max_interval_ms", CAPIO_SERVER_CONFIG_TITLE_POLLING},
+        {"capio.continue_on_error", CAPIO_SERVER_CONFIG_TITLE_DEBUG},
+        {"capiocl.config_path", CAPIO_SERVER_CONFIG_TITLE_CAPIOCL}};
+    return titles;
+}
+
+/// @brief Write @p value as JSON
+void write_json(JsonWriter &json, const Value &value) {
+    std::visit([&json](const auto &held) { json.value(held); }, value);
+}
 } // namespace
 
 RuntimeConfiguration::RuntimeConfiguration(const std::optional<std::filesystem::path> &file,
@@ -679,23 +716,11 @@ const RuntimeConfiguration &RuntimeConfiguration::get() {
 }
 
 void RuntimeConfiguration::writeTemplate(std::ostream &output) {
-    // The option that starts each group of the template, and the heading of the group
-    static const std::map<std::string, std::string> titles = {
-        {"capio.root", CAPIO_SERVER_CONFIG_TITLE_FILES},
-        {"capio.storage.file_initial_size", CAPIO_SERVER_CONFIG_TITLE_STORAGE},
-        {"capio.cache.lines", CAPIO_SERVER_CONFIG_TITLE_CACHE},
-        {"capio.discovery.selected", CAPIO_SERVER_CONFIG_TITLE_DISCOVERY},
-        {"capio.backend.selected", CAPIO_SERVER_CONFIG_TITLE_BACKEND},
-        {"capio.location.query_timeout_ms", CAPIO_SERVER_CONFIG_TITLE_LOCATION},
-        {"capio.polling.max_interval_ms", CAPIO_SERVER_CONFIG_TITLE_POLLING},
-        {"capio.continue_on_error", CAPIO_SERVER_CONFIG_TITLE_DEBUG},
-        {"capiocl.config_path", CAPIO_SERVER_CONFIG_TITLE_CAPIOCL}};
-
     output << CAPIO_SERVER_CONFIG_INTRO;
     std::vector<std::string> open;
     for (const auto &option : options()) {
         const auto parts = split_key(option.key);
-        if (const auto title = titles.find(option.key); title != titles.end()) {
+        if (const auto title = group_titles().find(option.key); title != group_titles().end()) {
             output << "\n# " << title->second << "\n# " << std::string(title->second.size(), '-')
                    << '\n';
             if (option.key == "capiocl.config_path") {
@@ -728,10 +753,102 @@ void RuntimeConfiguration::write(std::ostream &output) const {
     }
 }
 
+bool RuntimeConfiguration::isSecret(const std::string &key) {
+    const auto &table = options();
+    return std::any_of(table.begin(), table.end(),
+                       [&key](const Option &option) { return option.secret && option.key == key; });
+}
+
+std::string RuntimeConfiguration::json(const bool hide_secrets) const {
+    JsonWriter json;
+    json.beginObject();
+    for (const auto &[key, value] : values) {
+        json.key(key);
+        const auto *text = std::get_if<std::string>(&value);
+        if (hide_secrets && text != nullptr && !text->empty() && isSecret(key)) {
+            json.value("<hidden>");
+        } else {
+            write_json(json, value);
+        }
+    }
+    json.endObject();
+    return json.str();
+}
+
+std::string RuntimeConfiguration::optionsJson() {
+    JsonWriter json;
+    std::string group;
+    json.beginArray();
+    for (const auto &option : options()) {
+        if (const auto title = group_titles().find(option.key); title != group_titles().end()) {
+            group = title->second;
+        }
+        json.beginObject().key("key").value(option.key).key("group").value(group);
+        json.key("help").value(option.help).key("default");
+        write_json(json, option.default_value);
+        json.key("choices").beginArray();
+        for (const auto &choice : option.choices) {
+            json.value(choice);
+        }
+        json.endArray();
+        if (option.min != LLONG_MIN) {
+            json.key("min").value(option.min);
+        }
+        if (option.max != LLONG_MAX) {
+            json.key("max").value(option.max);
+        }
+        if (option.env != nullptr) {
+            json.key("env").value(option.env);
+        }
+        json.key("secret").value(option.secret);
+        json.key("chosen_by_server").value(commented_in_template(option.key)).endObject();
+    }
+    json.endArray();
+    return json.str();
+}
+
+std::string RuntimeConfiguration::settingsJson(const std::filesystem::path &file) {
+    ValueMap values;
+    load_file(values, file);
+    JsonWriter json;
+    json.beginObject();
+    for (const auto &[key, value] : values) {
+        json.key(key);
+        write_json(json, value);
+    }
+    json.endObject();
+    return json.str();
+}
+
+std::string RuntimeConfiguration::compose(const std::vector<std::string> &settings) {
+    ValueMap values;
+    set_all(values, settings);
+    std::ostringstream output;
+    std::vector<std::string> open;
+    const auto write_setting = [&](const std::string &key, const Value &value) {
+        const auto parts = split_key(key);
+        write_headers(output, "", parts, open);
+        output << std::string((parts.size() - 1) * 2, ' ') << parts.back() << ": " << to_yaml(value)
+               << '\n';
+    };
+    // In the order of the table, then the keys that only CAPIO-CL knows
+    for (const auto &option : options()) {
+        if (const auto setting = values.find(option.key); setting != values.end()) {
+            write_setting(setting->first, setting->second);
+            values.erase(setting);
+        }
+    }
+    for (const auto &[key, value] : values) {
+        write_setting(key, value);
+    }
+    return output.str();
+}
+
 void RuntimeConfiguration::initialize(int argc, char **argv) {
     std::optional<std::filesystem::path> file;
     std::vector<std::string> overrides;
-    bool print_config = false;
+    bool print_config      = false;
+    bool print_config_json = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
@@ -743,6 +860,8 @@ void RuntimeConfiguration::initialize(int argc, char **argv) {
             std::exit(EXIT_SUCCESS);
         } else if (argument == "--print-config") {
             print_config = true;
+        } else if (argument == "--print-config-json") {
+            print_config_json = true;
         } else if (argument == "-o" || argument == "--set") {
             if (i + 1 == argc) {
                 usage_error(argument + " requires a KEY=VALUE argument");
@@ -769,6 +888,10 @@ void RuntimeConfiguration::initialize(int argc, char **argv) {
 
     if (print_config) {
         config.write(std::cout);
+        std::exit(EXIT_SUCCESS);
+    }
+    if (print_config_json) {
+        std::cout << config.json(false) << '\n';
         std::exit(EXIT_SUCCESS);
     }
 
