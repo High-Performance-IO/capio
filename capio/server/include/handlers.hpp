@@ -89,12 +89,13 @@ bool refuses_variant(const pid_t pid, const char *app_name, const char variant);
 bool refuses_root(const pid_t pid, const char *app_name, const std::filesystem::path &capio_dir);
 
 /**
- * @brief "tid pid app_name wait variant capio_dir", where capio_dir is the real CAPIO_DIR of an FS
- * client, empty for a memory one. Every handshake gets one answer: 1, CAPIO_REPLY_VARIANT_REFUSED
- * for a client of the other variant, or CAPIO_REPLY_ROOT_REFUSED for an FS client whose CAPIO_DIR
- * is not the directory the server streams through. A new thread or forked child whose parent
- * announces it (wait) is answered only once its
- * parent's clone request is handled (ClientManager::unlockClonedChild).
+ * @brief "tid pid app_name wait variant[:kind] capio_dir", where kind is what the client is
+ * (CAPIO_CLIENT_KIND_*), which one of an older release does not send, and capio_dir is the real
+ * CAPIO_DIR of an FS client, empty for a memory one. Every handshake gets one answer: 1,
+ * CAPIO_REPLY_VARIANT_REFUSED for a client of the other variant, or CAPIO_REPLY_ROOT_REFUSED for an
+ * FS client whose CAPIO_DIR is not the directory the server streams through. A new thread or forked
+ * child whose parent announces it (wait) is answered only once its parent's clone request is
+ * handled (ClientManager::unlockClonedChild).
  */
 void handshake_named_handler(const char *const str);
 

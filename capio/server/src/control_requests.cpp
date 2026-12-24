@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <exception>
 #include <numeric>
 #include <sstream>
@@ -13,10 +14,13 @@
 #include <vector>
 
 #include <jsoncons/json.hpp>
+#include <jsoncons/utility/unicode_traits.hpp>
 
 #include "calf/StlLogger.h"
 
+#include "client-manager/client_manager.hpp"
 #include "common/control.hpp"
+#include "common/requests.hpp"
 #include "remote/backend.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -29,6 +33,24 @@ namespace {
 /// @brief The node name of this server, which may be padded with NULs @return the name
 std::string node() { return backend == nullptr ? std::string{} : backend->get_node_name().c_str(); }
 
+/// @brief The text of a reply. JSON is UTF-8, and the name of a file or an app need not be: each
+/// byte that is not valid becomes a '?'
+/// @param json the reply @return its text
+std::string text_of(const jsoncons::json &json) {
+    auto text        = json.to_string();
+    auto *const last = text.data() + text.size();
+    for (auto *next = text.data(); next != last; ++next) {
+        const auto rest = static_cast<size_t>(last - next);
+        const auto bad  = jsoncons::unicode_traits::validate(next, rest);
+        if (bad.ec == jsoncons::unicode_traits::conv_errc::success) {
+            break;
+        }
+        next  = text.data() + (bad.ptr - text.data());
+        *next = '?';
+    }
+    return text;
+}
+
 /// @brief A reply that succeeded: {"ok":true,"node":...,"data":...}
 /// @param data the data of the reply @return the JSON of the reply
 std::string reply(jsoncons::json data) {
@@ -36,7 +58,7 @@ std::string reply(jsoncons::json data) {
     json["ok"]   = true;
     json["node"] = node();
     json["data"] = std::move(data);
-    return json.to_string();
+    return text_of(json);
 }
 
 /// @brief Whether the option @p key holds a secret, which no monitor sees
@@ -45,6 +67,26 @@ bool is_secret(const std::string_view key) {
     constexpr std::array<std::string_view, 3> names = {"auth_key", "api_key", "token"};
     const auto name                                 = key.substr(key.rfind('.') + 1);
     return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+/// @brief What a reply tells about a client
+/// @param client the client @return the JSON object
+jsoncons::json description(const ClientInfo &client) {
+    jsoncons::json json;
+    json["tid"]     = client.tid;
+    json["pid"]     = client.pid;
+    json["app"]     = client.app_name;
+    json["variant"] = client.variant == CAPIO_VARIANT_MEMORY ? "memory"
+                      : client.variant == CAPIO_VARIANT_FS   ? "fs"
+                                                             : "";
+    json["kind"]    = client.kind;
+    return json;
+}
+
+/// @brief A time as the replies tell it
+/// @param time the time @return the milliseconds since the epoch
+std::int64_t milliseconds(const std::chrono::system_clock::time_point time) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(time.time_since_epoch()).count();
 }
 
 /// @brief Split "[<node> [<number>]]"
@@ -81,7 +123,7 @@ std::string ControlRequests::error(const std::string &message) {
     json["ok"]    = false;
     json["node"]  = node();
     json["error"] = message;
-    return json.to_string();
+    return text_of(json);
 }
 
 std::string ControlRequests::execute(const std::string &request, const long payload_bytes) const {
@@ -102,6 +144,12 @@ std::string ControlRequests::execute(const std::string &request, const long payl
         }
         if (code == std::to_string(CAPIO_CONTROL_REQUEST_PEERS)) {
             return peers();
+        }
+        if (code == std::to_string(CAPIO_CONTROL_REQUEST_CLIENTS)) {
+            return clients();
+        }
+        if (code == std::to_string(CAPIO_CONTROL_REQUEST_HISTORY)) {
+            return history();
         }
         if (code == std::to_string(CAPIO_CONTROL_REQUEST_PING)) {
             return ping(args);
@@ -137,6 +185,7 @@ std::string ControlRequests::info() const {
     data["discovery"] = config.getDiscoveryType();
     data["root"]      = fs_root().known() ? fs_root().real("/").string() : std::string{};
     data["uptime_s"]  = uptime.count();
+    data["clients"]   = client_manager->getConnectedPosixClients();
     data["files"]     = storage_manager == nullptr ? 0 : storage_manager->getPaths().size();
     return reply(std::move(data));
 }
@@ -161,6 +210,30 @@ std::string ControlRequests::peers() {
     std::sort(nodes.begin(), nodes.end());
     nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
     data["nodes"] = nodes;
+    return reply(std::move(data));
+}
+
+std::string ControlRequests::clients() {
+    jsoncons::json data(jsoncons::json_array_arg);
+    for (const auto &client : client_manager->clients()) {
+        auto json        = description(client);
+        json["produced"] = client.produced;
+        data.push_back(std::move(json));
+    }
+    return reply(std::move(data));
+}
+
+std::string ControlRequests::history() {
+    jsoncons::json data(jsoncons::json_array_arg);
+    for (const auto &client : client_manager->history()) {
+        auto json               = description(client);
+        json["connected_ms"]    = milliseconds(client.connected);
+        json["disconnected_ms"] = jsoncons::null_type();
+        if (client.disconnected) {
+            json["disconnected_ms"] = milliseconds(*client.disconnected);
+        }
+        data.push_back(std::move(json));
+    }
     return reply(std::move(data));
 }
 

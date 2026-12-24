@@ -1,7 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <arpa/inet.h>
+#include <atomic>
 #include <chrono>
+#include <map>
 #include <string>
 #include <sys/socket.h>
 #include <thread>
@@ -10,12 +13,17 @@
 
 #include <jsoncons/json.hpp>
 
+#include "child.hpp"
+#include "client-manager/client_manager.hpp"
 #include "common/control.hpp"
+#include "common/requests.hpp"
 #include "control/control_relay.hpp"
 #include "control/control_requests.hpp"
 #include "control/control_service.hpp"
+#include "handlers.hpp"
 #include "remote/handlers/control.hpp"
 #include "test_backend.hpp"
+#include "utils/fs_root.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 
@@ -232,6 +240,43 @@ TEST_F(ControlRequestsTest, PeersListTheNodesAndTheStatusOfTheNetwork) {
     EXPECT_FALSE(peers.contains("status_error"));
 }
 
+TEST_F(ControlRequestsTest, ClientsListTheirAppAndTheirFiles) {
+    // the clients that other tests leave are listed too
+    const auto client = [this](const int tid) {
+        const auto clients = run("3 .")["data"];
+        const auto found =
+            std::find_if(clients.array_range().begin(), clients.array_range().end(),
+                         [tid](const json &one) { return one["tid"].as<int>() == tid; });
+        return found == clients.array_range().end() ? json::null() : *found;
+    };
+    const auto others = run("1 .")["data"]["clients"].as<size_t>();
+    client_manager->registerClient(6162, "py", false, 6160, CAPIO_VARIANT_FS, "pycapio");
+    const TestClient other(6161);
+    client_manager->registerProducedFile(6162, "/control/b");
+    client_manager->registerProducedFile(6162, "/control/a");
+
+    EXPECT_EQ(run("1 .")["data"]["clients"].as<size_t>(), others + 2);
+    EXPECT_EQ(run("3 .")["data"].size(), others + 2);
+    EXPECT_EQ(client(6161), json::parse(R"({"tid":6161,"pid":6161,"app":"test-client","variant":"",
+                                          "kind":"","produced":[]})"));
+    EXPECT_EQ(client(6162), json::parse(R"({"tid":6162,"pid":6160,"app":"py","variant":"fs",
+                                          "kind":"pycapio","produced":["/control/a","/control/b"]})"));
+    client_manager->removeClient(6162);
+    EXPECT_TRUE(client(6162).is_null());
+    EXPECT_EQ(run("10 .")["data"].size(), 0U); // the service is off: there is no history
+}
+
+TEST_F(ControlRequestsTest, ANameThatIsNotUtf8DoesNotBreakTheReply) {
+    client_manager->registerClient(6163, "caf\xE9");
+    for (const std::string file : {"/\xC3\xA8 \"q\"", "/\xFF\xFE", "/\xE8"}) {
+        client_manager->registerProducedFile(6163, file);
+    }
+    const auto text = requests.execute("3 .");
+    client_manager->removeClient(6163);
+    EXPECT_NE(text.find("\"app\":\"caf?\""), std::string::npos) << text;
+    EXPECT_NE(text.find(R"(["/è \"q\"","/?","/??"])"), std::string::npos) << text;
+}
+
 TEST_F(ControlRequestsTest, ConfigHidesTheSecrets) {
     const ScopedConfiguration config({"capio.control.token=se\"cret", "capio.cache.lines=12",
                                       "capio.backend.config.tailnet.auth_key=secret",
@@ -248,6 +293,111 @@ TEST_F(ControlRequestsTest, ConfigHidesTheSecrets) {
 
 TEST_F(ControlRequestsTest, ConfigTellsThatASecretIsNotSet) {
     EXPECT_EQ(run("11 .")["data"]["capio.control.token"].as<std::string>(), "");
+}
+
+/*
+ * In a child: the first handshake fixes the variant of the workflow for the whole process.
+ */
+TEST(ControlHandshakeTest, TheHandshakeTellsWhatTheClientIs) {
+    EXPECT_EQ(run_in_child([] {
+                  const std::string longest(CAPIO_CLIENT_KIND_MAX_LENGTH, 'k');
+                  handshake_named_handler("7101 7100 py 0 M:a-future_lib.2 ");
+                  handshake_named_handler("7102 7100 old 0 M "); // of an older release
+                  handshake_named_handler("7103 7100 wrong 0 M:a\"b ");
+                  handshake_named_handler("7104 7100 none 0 M: ");
+                  handshake_named_handler(("7105 7100 longest 0 M:" + longest + " ").c_str());
+                  handshake_named_handler(("7106 7100 longer 0 M:" + longest + "k ").c_str());
+                  std::map<pid_t, ConnectedClient> clients;
+                  for (const auto &client : client_manager->clients()) {
+                      clients.emplace(client.tid, client);
+                  }
+                  const std::vector<std::string> kinds = {"a-future_lib.2", "", "", "",
+                                                          longest,          ""};
+                  for (size_t i = 0; i < kinds.size(); ++i) {
+                      const auto &client = clients.at(7101 + static_cast<pid_t>(i));
+                      EXPECT_EQ(client.kind, kinds[i]) << client.app_name;
+                      EXPECT_EQ(client.variant, CAPIO_VARIANT_MEMORY);
+                      EXPECT_EQ(client.pid, 7100);
+                      client_manager->removeClient(client.tid);
+                  }
+              }),
+              0);
+}
+
+/// @brief The CAPIO_DIR of an FS client follows its kind, whatever that is
+TEST(ControlHandshakeTest, TheKindIsNotPartOfTheDirectory) {
+    for (const std::string kind : {"", ":posix-fs", ":a\"b", ":"}) {
+        EXPECT_EQ(run_in_child([&kind] {
+                      handshake_named_handler(("7110 7110 fs 0 F" + kind + " /tmp").c_str());
+                      EXPECT_EQ(fs_root().real("/"), "/tmp/");
+                      client_manager->removeClient(7110);
+                  }),
+                  0)
+            << kind;
+    }
+}
+
+/*
+ * In a child, with a manager that reads the configuration. The one of the other tests is not
+ * deleted: that would unlink the queues that the parent still uses.
+ */
+TEST(ControlHistoryTest, TheHistoryKeepsTheClientsThatLeft) {
+    EXPECT_EQ(run_in_child([] {
+                  const ScopedConfiguration config({"capio.control.enabled=true"});
+                  client_manager = new ClientManager();
+                  client_manager->registerClient(7201, "first", false, 7200, CAPIO_VARIANT_FS,
+                                                 CAPIO_CLIENT_KIND_POSIX_FS);
+                  client_manager->registerClient(7202, "second");
+                  client_manager->removeClient(7201);
+                  client_manager->registerClient(7202, "exec"); // the same thread, after an exec
+                  EXPECT_EQ(client_manager->clients().at(0).app_name, "exec");
+
+                  ControlRelay relay{100ms};
+                  const auto history = json::parse(ControlRequests(relay).execute("10 ."))["data"];
+                  ASSERT_EQ(history.size(), 3U);
+                  EXPECT_EQ(history[0]["app"].as<std::string>(), "first");
+                  EXPECT_EQ(history[0]["pid"].as<int>(), 7200);
+                  EXPECT_EQ(history[0]["variant"].as<std::string>(), "fs");
+                  EXPECT_EQ(history[0]["kind"].as<std::string>(), "posix-fs");
+                  EXPECT_GT(history[0]["connected_ms"].as<long>(), 1'700'000'000'000);
+                  EXPECT_GE(history[0]["disconnected_ms"].as<long>(),
+                            history[0]["connected_ms"].as<long>());
+                  EXPECT_EQ(history[1]["app"].as<std::string>(), "second");
+                  EXPECT_FALSE(history[1]["disconnected_ms"].is_null());
+                  EXPECT_EQ(history[2]["app"].as<std::string>(), "exec");
+                  EXPECT_TRUE(history[2]["disconnected_ms"].is_null());
+
+                  for (int i = 0; i < 4100; ++i) {
+                      client_manager->registerClient(7202, std::to_string(i));
+                  }
+                  EXPECT_EQ(client_manager->history().size(), 4096U); // it forgets the oldest
+                  EXPECT_EQ(client_manager->history().back().app_name, "4099");
+                  client_manager->removeClient(7202);
+              }),
+              0);
+}
+
+/// @brief A monitor reads the clients while the request thread changes them
+TEST(ControlHistoryTest, TheClientsAreReadWhileTheyChange) {
+    const auto others = client_manager->getConnectedPosixClients();
+    std::atomic_bool done{false};
+    std::thread monitor([&] {
+        while (!done) {
+            for (const auto &client : client_manager->clients()) {
+                EXPECT_TRUE(client.tid != 7301 || client.app_name == "changing");
+            }
+            EXPECT_LE(client_manager->getConnectedPosixClients(), others + 1);
+        }
+    });
+    for (int i = 0; i < 200; ++i) {
+        client_manager->registerClient(7301, "changing");
+        client_manager->registerProducedFile(7301, "/changing/" + std::to_string(i));
+        client_manager->renameProducedFiles("/changing", "/changed");
+        client_manager->forgetProducedFiles("/changed");
+        client_manager->removeClient(7301);
+    }
+    done = true;
+    monitor.join();
 }
 
 /// @brief Makes @p service the one of the server for the scope

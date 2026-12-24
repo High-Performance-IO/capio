@@ -17,16 +17,21 @@
 constexpr int CAPIO_CONTROL_PROTOCOL_VERSION = 1;
 
 /// "<token>": the first request of a connection
-constexpr int CAPIO_CONTROL_REQUEST_HELLO = 0;
+constexpr int CAPIO_CONTROL_REQUEST_HELLO   = 0;
 /// The backend, discovery, workflow, version and uptime of the server
-constexpr int CAPIO_CONTROL_REQUEST_INFO  = 1;
+constexpr int CAPIO_CONTROL_REQUEST_INFO    = 1;
 /// The servers this one knows through its backend, and the status of its network
-constexpr int CAPIO_CONTROL_REQUEST_PEERS = 2;
+constexpr int CAPIO_CONTROL_REQUEST_PEERS   = 2;
+/// The clients that are connected to the server, and the files that they produce
+constexpr int CAPIO_CONTROL_REQUEST_CLIENTS = 3;
 /// "[<node> [<rounds>]]": the time of some requests to another server and back
-constexpr int CAPIO_CONTROL_REQUEST_PING  = 6;
+constexpr int CAPIO_CONTROL_REQUEST_PING    = 6;
 
 /// "<node> [<bytes>]": the bandwidth of the link to another server
 constexpr int CAPIO_CONTROL_REQUEST_PROBE = 7;
+
+/// The clients that connected to the server, also the ones that left, oldest first
+constexpr int CAPIO_CONTROL_REQUEST_HISTORY = 10;
 
 /// The resolved configuration of the server, by key, without its secrets
 constexpr int CAPIO_CONTROL_REQUEST_CONFIG = 11;

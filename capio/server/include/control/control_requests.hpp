@@ -43,6 +43,10 @@ class ControlRequests {
     [[nodiscard]] std::string info() const;
     /// @brief PEERS: the servers it knows @return the reply
     static std::string peers();
+    /// @brief CLIENTS: the clients that are connected here @return the reply
+    static std::string clients();
+    /// @brief HISTORY: the clients that connected here, also the ones that left @return the reply
+    static std::string history();
     /**
      * @brief PING: how long requests to another server take
      * @param args "[<node> [<rounds>]]"; without a node, this server only answers

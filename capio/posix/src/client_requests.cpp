@@ -160,9 +160,15 @@ void ClientRequests::handshake(const long pid, const std::string &app_name, cons
     // An FS client also sends its real CAPIO_DIR, where its files are: the directory the server
     // streams through, if it was started without -r
     const char variant = MEMORY_MODE(CAPIO_VARIANT_MEMORY) FS_MODE(CAPIO_VARIANT_FS);
+#ifdef CAPIO_CLIENT_KIND
+    const std::string kind = CAPIO_CLIENT_KIND;
+#else
+    const std::string kind =
+        MEMORY_MODE(CAPIO_CLIENT_KIND_POSIX_MEMORY) FS_MODE(CAPIO_CLIENT_KIND_POSIX_FS);
+#endif
     pathRequest(CAPIO_REQUEST_HANDSHAKE_NAMED,
                 std::to_string(pid) + " " + app_name + " " + (wait ? "1" : "0") + " " + variant +
-                    " ",
+                    ":" + kind + " ",
                 MEMORY_MODE("") FS_MODE(PathResolver::capioDir().native()));
 
     // Every handshake waits for the server, so the server must be running before a client starts.
