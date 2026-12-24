@@ -10,6 +10,7 @@
 #include <string>
 #include <thread>
 
+#include "control/control_relay.hpp"
 #include "control/control_requests.hpp"
 
 /**
@@ -25,7 +26,8 @@
  * connection that does not send it is closed.
  *
  * One thread accepts the connections, and each connection has a thread of its own, so that a slow
- * monitor delays no other. The requests are run by ControlRequests.
+ * monitor delays no other. The requests are run by ControlRequests,
+ * and carried to the other servers by ControlRelay.
  */
 class ControlService {
     const std::string _token;         ///< what HELLO must carry
@@ -33,6 +35,7 @@ class ControlService {
     const bool _over_backend;         ///< whether the backend accepts the monitors itself
     const bool _in_network;           ///< whether it listens in the network of the backend
 
+    ControlRelay _relay;       ///< carries the requests for the other servers
     ControlRequests _requests; ///< runs the requests
 
     int _tailnet_fd = -1;       ///< the listener in the tailnet, -1 if none
@@ -108,6 +111,12 @@ class ControlService {
      * side closes when the service ends the connection.
      */
     int connect();
+
+    /// @return the requests of the service, which also the other servers relay here
+    ControlRequests &requests() { return _requests; }
+
+    /// @return the relay of the service, which takes the replies of the other servers
+    ControlRelay &relay() { return _relay; }
 
     /// @brief Close the listener and the connections; it can be called from any thread, and more
     /// than once

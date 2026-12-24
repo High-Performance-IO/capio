@@ -208,7 +208,10 @@ also differ.
   system that the servers share: two servers never use the same identity.
 - The control service (`capio/server/include/control/`) is off by default (`capio.control.enabled`), and a
   server that does not enable it does no extra work for it. Its requests stay in their own classes
-  (`ControlService`, `ControlRequests`), and are not client requests.
+  (`ControlService`, `ControlRequests`, `ControlRelay`), and are not client requests.
+- A server relays the control requests for another one over the backend (`ControlRelay`). Only the thread of
+  the monitor waits for the reply: the remote listener never does. The server that gets the request does
+  not ask for the token, as it trusts the other servers.
 - A monitor reaches the control service only over the backend: in the tailnet
   (`capio.control.tailnet_port`), or over MTCL, where `MTCLBackend` keeps the monitors apart from the
   servers and hands them to `ControlService::connect()`. There is no other socket. `CONFIG` hides the

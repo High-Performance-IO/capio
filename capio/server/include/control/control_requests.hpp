@@ -4,6 +4,8 @@
 #include <chrono>
 #include <string>
 
+#include "control/control_relay.hpp"
+
 /**
  * @brief The control requests of a server: what a monitor asks it, and what it answers.
  *
@@ -14,14 +16,26 @@
 class ControlRequests {
     /// When the server started, for its uptime
     const std::chrono::steady_clock::time_point _started = std::chrono::steady_clock::now();
+    ControlRelay &_relay; ///< carries the requests for the other servers
+
+    /**
+     * @brief The time of a request to another server and back
+     * @param node the node name of the server @return the microseconds
+     * @throws std::runtime_error If it does not answer.
+     */
+    [[nodiscard]] double _roundTrip(const std::string &node) const;
 
   public:
+    /// @param relay carries the requests for the other servers
+    explicit ControlRequests(ControlRelay &relay) : _relay(relay) {}
+
     /**
-     * @brief Run a request
+     * @brief Run a request here, or on the server that it is for
      * @param request "<code> <target> <arguments>"
-     * @return the JSON of the reply; an invalid request, or one for another server, gets an error
+     * @param payload_bytes how many bytes came with it, from another server
+     * @return the JSON of the reply; an invalid request gets an error
      */
-    [[nodiscard]] std::string execute(const std::string &request) const;
+    [[nodiscard]] std::string execute(const std::string &request, long payload_bytes = 0) const;
 
     /// @brief HELLO: the protocol and the version of the server @return the reply
     static std::string hello();
@@ -29,6 +43,19 @@ class ControlRequests {
     [[nodiscard]] std::string info() const;
     /// @brief PEERS: the servers it knows @return the reply
     static std::string peers();
+    /**
+     * @brief PING: how long requests to another server take
+     * @param args "[<node> [<rounds>]]"; without a node, this server only answers
+     * @return the reply
+     */
+    [[nodiscard]] std::string ping(const std::string &args) const;
+    /**
+     * @brief PROBE: how fast bytes go to another server
+     * @param args "[<node> [<bytes>]]"; without a node, it is the probe of another server
+     * @param payload_bytes how many bytes came with the probe of another server
+     * @return the reply
+     */
+    [[nodiscard]] std::string probe(const std::string &args, long payload_bytes) const;
     /// @brief CONFIG: the resolved configuration, its secrets hidden @return the reply
     static std::string config();
 

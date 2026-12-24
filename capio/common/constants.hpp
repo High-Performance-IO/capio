@@ -49,12 +49,13 @@ constexpr long CAPIO_LOCATION_REQUERY_INTERVAL_DEFAULT_MS = 500;
 constexpr long CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS         = 100;
 
 // CAPIO available discovery service
-constexpr char CAPIO_MCAST_PROTO_FLAG[]           = "mcast";
-constexpr char CAPIO_FS_PROTO_FLAG[]              = "fs";
-constexpr char CAPIO_HEADSCALE_PROTO_FLAG[]       = "headscale";
-constexpr int CAPIO_TAILNET_DEFAULT_PORT          = 7601;
-constexpr int CAPIO_CONTROL_TAILNET_DEFAULT_PORT  = 7602;
-constexpr char CAPIO_FS_DEFAULT_TOKEN_DIRECTORY[] = ".capio_tokens/";
+constexpr char CAPIO_MCAST_PROTO_FLAG[]               = "mcast";
+constexpr char CAPIO_FS_PROTO_FLAG[]                  = "fs";
+constexpr char CAPIO_HEADSCALE_PROTO_FLAG[]           = "headscale";
+constexpr int CAPIO_TAILNET_DEFAULT_PORT              = 7601;
+constexpr int CAPIO_CONTROL_TAILNET_DEFAULT_PORT      = 7602;
+constexpr long CAPIO_CONTROL_RELAY_TIMEOUT_DEFAULT_MS = 5000;
+constexpr char CAPIO_FS_DEFAULT_TOKEN_DIRECTORY[]     = ".capio_tokens/";
 
 /// @brief FS variant: the record that the server sends in place of the entries of a directory, to
 /// let the kernel list it. Every byte is 0xFF, which no entry is.
@@ -188,6 +189,9 @@ constexpr char CAPIO_SERVER_CONFIG_CONTROL_TAILNET_PORT_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_CONTROL_TOKEN_HELP[] =
     "Token that a monitor sends first, needed when the control service is on. It is a secret: "
     "--print-config shows it, and the 'mtcl' backend does not encrypt it.";
+constexpr char CAPIO_SERVER_CONFIG_CONTROL_RELAY_TIMEOUT_HELP[] =
+    "Milliseconds that the control service waits for another server to answer a request that it "
+    "relays to it.";
 constexpr char CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP[] =
     "For debugging only: keep running after a fatal error instead of stopping. Needs a build "
     "with -DCAPIO_LOG=TRUE. What happens after a fatal error is undefined.";

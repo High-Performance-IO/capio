@@ -37,7 +37,8 @@ ControlService::ControlService()
     : _token(RuntimeConfiguration::get().getControlToken()),
       _tailnet_port(RuntimeConfiguration::get().getControlTailnetPort()),
       _over_backend(backend != nullptr && backend->acceptsMonitors()),
-      _in_network(backend != nullptr && backend->hasNetwork()) {
+      _in_network(backend != nullptr && backend->hasNetwork()),
+      _relay(RuntimeConfiguration::get().getControlRelayTimeout()), _requests(_relay) {
     if ((_over_backend || _in_network) && _token.empty()) {
         throw std::runtime_error("the control service lets monitors in only with a token "
                                  "(capio.control.token or CAPIO_CONTROL_TOKEN)");
@@ -86,6 +87,7 @@ void ControlService::start() {
 }
 
 void ControlService::stop() {
+    _relay.stop(); // no request waits for another server any more
     if (!_started || _stopping.exchange(true)) {
         return;
     }
