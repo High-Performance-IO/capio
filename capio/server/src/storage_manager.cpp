@@ -1,8 +1,13 @@
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <dirent.h>
 #include <filesystem>
+#include <iterator>
 #include <list>
+#include <map>
+#include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 
 #include "calf/StdOutLogger.h"
@@ -291,6 +296,51 @@ std::vector<std::filesystem::path> StorageManager::getPaths() const {
         paths.emplace_back(file_path);
     }
     return paths;
+}
+
+std::pair<std::vector<StorageManager::FileInfo>, bool>
+StorageManager::files(const std::string &prefix, const size_t limit) const {
+    START_LOG(gettid(), "call(prefix=%s, limit=%zu)", prefix.c_str(), limit);
+    const shared_lock_guard slg(_mutex_storage); // the files are not removed meanwhile
+    std::map<std::string_view, const CapioFile *> first;
+    bool more = false;
+    for (const auto &[path, c_file] : _storage) {
+        if (path.compare(0, prefix.size(), prefix) == 0) {
+            first.emplace(path, &c_file);
+            if (first.size() > limit) {
+                first.erase(std::prev(first.end()));
+                more = true;
+            }
+        }
+    }
+    std::vector<FileInfo> files;
+    files.reserve(first.size());
+    for (const auto &[path, c_file] : first) {
+        off64_t stored = 0;
+        for (const auto &[start, end] : c_file->getSectors()) {
+            stored += end - start;
+        }
+        files.push_back({std::string(path), c_file->isDirectory(), c_file->isCommittedNow(),
+                         std::max(c_file->getRealFileSize(), c_file->getFileSize()), stored,
+                         c_file->getFds()});
+    }
+    return {std::move(files), more};
+}
+
+std::optional<StorageManager::FileBytes>
+StorageManager::peek(const std::string &path, const off64_t offset, const off64_t count) const {
+    START_LOG(gettid(), "call(path=%s, offset=%ld, count=%ld)", path.c_str(), offset, count);
+    const shared_lock_guard slg(_mutex_storage); // the file is not removed meanwhile
+    const auto it = _storage.find(path);
+    if (it == _storage.end()) {
+        return std::nullopt;
+    }
+    const CapioFile &c_file = it->second;
+    if (c_file.isDirectory()) {
+        throw std::runtime_error(path + " is a directory");
+    }
+    return FileBytes{std::max(c_file.getRealFileSize(), c_file.getFileSize()),
+                     c_file.peekData(offset, count)};
 }
 
 void StorageManager::remove(const std::filesystem::path &name) {

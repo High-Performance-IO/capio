@@ -51,10 +51,10 @@ class CapioFile {
     const unsigned int _n_files_expected = 0; ///< Target dirent64 count (if directory)
     const unsigned int _n_close_expected = 0; ///< Target close() operations for commitment
 
-    bool _home_node       = false; ///< True if this is the home node
-    bool _committed       = false; ///< True if file is finalized
-    const bool _directory = false; ///< True if this instance represents a directory
-    const bool _permanent = false; ///< True if file persists after server exit
+    bool _home_node              = false; ///< True if this is the home node
+    std::atomic<bool> _committed = false; ///< True if file is finalized. Changed under _mutex
+    const bool _directory        = false; ///< True if this instance represents a directory
+    const bool _permanent        = false; ///< True if file persists after server exit
 
     std::atomic<bool> _first_write = true; ///< True if no data has been written yet
 
@@ -246,6 +246,9 @@ class CapioFile {
     /** @return True if no write operations have been performed yet. */
     [[nodiscard]] bool isFirstWrite() const;
 
+    /** @return isCommitted(), without waiting for a thread that receives data of the file. */
+    [[nodiscard]] bool isCommittedNow() const { return _committed; }
+
     /** @brief Blocks the calling thread until setCommitted() is called. */
     void waitForCommit() const;
 
@@ -358,6 +361,16 @@ class CapioFile {
      * @param count Number of bytes, which the buffer must hold.
      */
     void copyData(off64_t offset, char *dest, off64_t count) const;
+
+    /**
+     * @brief Copy the data of a range that is here now, without waiting for the rest, nor for a
+     * thread that receives data of the file.
+     * @param offset Start of the range.
+     * @param count Number of bytes.
+     * @return The pieces of the range that hold data, each with its offset, in order.
+     */
+    [[nodiscard]] std::vector<std::pair<off64_t, std::string>> peekData(off64_t offset,
+                                                                        off64_t count) const;
 
     /**
      * @brief Use a range of the buffer without copying it, e.g. to send it. The buffer is not

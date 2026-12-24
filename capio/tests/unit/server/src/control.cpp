@@ -4,9 +4,14 @@
 #include <arpa/inet.h>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <future>
 #include <map>
 #include <string>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -22,10 +27,14 @@
 #include "control/control_service.hpp"
 #include "handlers.hpp"
 #include "remote/handlers/control.hpp"
+#include "storage/manager.hpp"
 #include "test_backend.hpp"
+#include "utils/capiocl_adapter.hpp"
 #include "utils/fs_root.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
+
+extern capiocl::engine::Engine *capio_cl_engine;
 
 namespace {
 
@@ -74,6 +83,14 @@ class NetworkBackend : public RecordingBackend {
     unsigned int port       = 0;                               ///< where the service listens
     unsigned int asked_port = 0;                               ///< where it was asked to
 
+    std::function<void()> on_receive; ///< called while a file is received
+
+    void recv_file(char *data, const long int nbytes, const std::string &source) override {
+        if (on_receive) {
+            on_receive();
+        }
+        RecordingBackend::recv_file(data, nbytes, source);
+    }
     std::string status() override { return network; }
     [[nodiscard]] bool hasNetwork() const override { return true; }
     int listenService(const unsigned int asked) override {
@@ -133,7 +150,7 @@ class ControlRequestsTest : public testing::Test {
 
 TEST_F(ControlRequestsTest, AnInvalidRequestIsAnError) {
     for (const std::string request :
-         {"", " ", "99 .", "x .", "-1 .", "1x .", "4 .", "9 . 1", "13 ."}) {
+         {"", " ", "99 .", "x .", "-1 .", "1x .", "5 .", "9 . 1", "13 ."}) {
         const auto reply = run(request);
         EXPECT_FALSE(reply["ok"].as<bool>()) << request;
         EXPECT_EQ(reply["error"].as<std::string>(), "invalid request code") << request;
@@ -275,6 +292,167 @@ TEST_F(ControlRequestsTest, ANameThatIsNotUtf8DoesNotBreakTheReply) {
     client_manager->removeClient(6163);
     EXPECT_NE(text.find("\"app\":\"caf?\""), std::string::npos) << text;
     EXPECT_NE(text.find(R"(["/è \"q\"","/?","/??"])"), std::string::npos) << text;
+}
+
+/// @brief A file that this server holds, for the scope
+class ScopedFile {
+    const std::string _path;
+
+  public:
+    CapioFile &file;
+
+    explicit ScopedFile(const std::string &path)
+        : _path(path), file(storage_manager->addFile(path, 0)) {
+        file.createBuffer(path, true);
+    }
+    ~ScopedFile() { storage_manager->remove(_path); }
+    ScopedFile(const ScopedFile &)            = delete;
+    ScopedFile &operator=(const ScopedFile &) = delete;
+};
+
+TEST_F(ControlRequestsTest, FilesTellWhatIsHeldOfThem) {
+    const ScopedFile a("/some files/a"), b("/some files/b"), other("/other");
+    a.file.read(std::string_view("abcd"), 0);
+    a.file.read(std::string_view("xy"), 10); // [4, 10) is a hole
+    a.file.addFd(6171, 5);
+    b.file.setCommitted();
+
+    const auto files       = run("4 . /some files")["data"];
+    const std::string here = backend->get_node_name().c_str();
+    ASSERT_EQ(files["memory"].size(), 2U);
+    EXPECT_EQ(files["memory"][0],
+              json::parse(R"({"path":"/some files/a","directory":false,"committed":false,"size":12,
+                              "stored":6,"open":[{"tid":6171,"fd":5}],"home":")" +
+                          here + "\"}"));
+    EXPECT_TRUE(files["memory"][1]["committed"].as<bool>());
+    EXPECT_FALSE(files["truncated"].as<bool>());
+    EXPECT_GE(run("4 .")["data"]["memory"].size(), 3U);
+    a.file.removeFd(6171, 5);
+}
+
+TEST_F(ControlRequestsTest, AListThatIsTooLongIsCutByPath) {
+    const ScopedFile c("/cut/c"), a("/cut/a"), b("/cut/b");
+    const auto [all, more] = storage_manager->files("/cut/", 3);
+    EXPECT_EQ(all.size(), 3U);
+    EXPECT_FALSE(more);
+    const auto [first, cut] = storage_manager->files("/cut/", 2);
+    ASSERT_EQ(first.size(), 2U);
+    EXPECT_EQ(first[0].path, "/cut/a");
+    EXPECT_EQ(first[1].path, "/cut/b");
+    EXPECT_TRUE(cut);
+}
+
+TEST_F(ControlRequestsTest, ReadReturnsTheBytesThatAreHere) {
+    const ScopedFile some("/some bytes");
+    EXPECT_EQ(run("12 . 0 16 /some bytes")["data"]["pieces"].size(), 0U);
+    some.file.read(std::string_view("ab\n\xff"), 0);
+    some.file.read(std::string_view("yz"), 10); // [4, 10) is a hole
+    EXPECT_EQ(run("12 . 0 16 /some bytes")["data"],
+              json::parse(R"({"path":"/some bytes","held":"memory","size":12,"offset":0,"count":16,
+                              "pieces":[{"offset":0,"hex":"61620aff"},{"offset":10,"hex":"797a"}]})"));
+    EXPECT_EQ(run("12 . 1 2 /some bytes")["data"]["pieces"],
+              json::parse(R"([{"offset":1,"hex":"620a"}])"));
+    EXPECT_EQ(run("12 . 99 2 /some bytes")["data"]["pieces"].size(), 0U);
+    EXPECT_EQ(run("12 . 0 999999999 /some bytes")["data"]["count"].as<long>(),
+              CAPIO_CONTROL_MAX_READ_SIZE);
+}
+
+TEST_F(ControlRequestsTest, ReadRefusesWhatIsNotAFileHere) {
+    for (const std::string args : {"", "0", "0 16", "-1 16 /a", "0 0 /a", "0 16 relative", "x 1 /a",
+                                   "9223372036854775807 1 /a"}) {
+        EXPECT_EQ(run("12 . " + args)["error"].as<std::string>().rfind("expected", 0), 0U) << args;
+    }
+    EXPECT_EQ(run("12 . 0 16 /missing")["error"].as<std::string>(),
+              "this server does not have /missing");
+    storage_manager->addDirectory("/a directory");
+    EXPECT_EQ(run("12 . 0 16 /a directory")["error"].as<std::string>(),
+              "/a directory is a directory");
+    storage_manager->remove("/a directory");
+}
+
+/// @brief A read and a list do not wait for a transfer to the file, which may take long
+TEST_F(ControlRequestsTest, AFileThatIsReceivingDataIsNotWaitedFor) {
+    const ScopedFile slow("/slow");
+    slow.file.read(std::string_view("ab"), 0);
+    std::promise<void> begun, end;
+    network.incoming_file = "cd";
+    network.on_receive    = [&] {
+        begun.set_value();
+        end.get_future().wait();
+    };
+    std::thread transfer([&] { slow.file.read(std::string("other"), 2, 2); });
+    begun.get_future().wait();
+    auto answers      = std::async(std::launch::async, [this] {
+        return std::make_pair(run("4 . /slow"), run("12 . 0 9 /slow"));
+    });
+    const bool waited = answers.wait_for(5s) != std::future_status::ready;
+    end.set_value();
+    transfer.join();
+    EXPECT_FALSE(waited);
+    const auto [files, bytes] = answers.get();
+    EXPECT_EQ(files["data"]["memory"].size(), 1U);
+    EXPECT_EQ(bytes["data"]["pieces"][0]["hex"].as<std::string>(), "6162");
+    EXPECT_EQ(run("12 . 0 9 /slow")["data"]["pieces"][0]["hex"].as<std::string>(), "61626364");
+}
+
+TEST_F(ControlRequestsTest, CommitWakesTheClientsThatWait) {
+    const ScopedFile open("/never closed");
+    auto waiter = std::async(std::launch::async, [&open] { open.file.waitForCommit(); });
+    EXPECT_EQ(waiter.wait_for(50ms), std::future_status::timeout);
+    EXPECT_TRUE(run("8 . /never closed")["ok"].as<bool>());
+    EXPECT_EQ(waiter.wait_for(5s), std::future_status::ready);
+    EXPECT_TRUE(open.file.isCommitted());
+    EXPECT_EQ(run("8 . /missing")["error"].as<std::string>(), "this server does not have /missing");
+    EXPECT_FALSE(run("8 .")["ok"].as<bool>());
+}
+
+/*
+ * In a child: the root of the server is set once.
+ */
+TEST(ControlDiskTest, TheFilesUnderTheRootAreListedReadAndCommitted) {
+    EXPECT_EQ(run_in_child([] {
+                  namespace fs = std::filesystem;
+                  const fs::path top =
+                      fs::temp_directory_path() / ("capio-control-" + std::to_string(getpid()));
+                  const fs::path root = top / "root";
+                  fs::create_directories(root / "in");
+                  std::ofstream(top / "secret") << "out";
+                  std::ofstream(root / "in" / "a file") << "abc";
+                  fs::create_symlink(top / "secret", root / "link");
+                  fs::create_symlink(root / "in", root / "inside");
+                  ASSERT_EQ(mkfifo((root / "fifo").c_str(), 0600), 0);
+                  ASSERT_TRUE(fs_root().set(root));
+                  capio_cl_engine->startFileSystemMonitor(root, root);
+
+                  ControlRelay relay{100ms};
+                  const ControlRequests requests(relay);
+                  const auto run = [&requests](const std::string &request) {
+                      return json::parse(requests.execute(request));
+                  };
+                  const auto listed = run("4 . /in/")["data"]["fs"];
+                  ASSERT_EQ(listed.size(), 1U);
+                  EXPECT_EQ(listed[0], json::parse(R"({"path":"/in/a file","directory":false,
+                                                       "committed":false,"size":3})"));
+                  const auto bytes = run("12 . 1 9 /in/a file")["data"];
+                  EXPECT_EQ(bytes["held"].as<std::string>(), "disk");
+                  EXPECT_EQ(bytes["size"].as<int>(), 3);
+                  EXPECT_EQ(bytes["pieces"], json::parse(R"([{"offset":1,"hex":"6263"}])"));
+                  EXPECT_TRUE(run("12 . 0 9 /inside/a file")["ok"].as<bool>());
+                  for (const std::string path : {"/link", "/../secret", "/in/../../secret"}) {
+                      EXPECT_EQ(run("12 . 0 9 " + path)["error"].as<std::string>(),
+                                path + " is outside CAPIO_DIR");
+                      EXPECT_FALSE(run("8 . " + path)["ok"].as<bool>()) << path;
+                  }
+                  EXPECT_FALSE(run("12 . 0 9 /fifo")["ok"].as<bool>());
+                  EXPECT_FALSE(run("12 . 0 9 /in")["ok"].as<bool>());
+
+                  EXPECT_TRUE(run("8 . /in/a file")["ok"].as<bool>());
+                  const auto after = run("4 . /in/")["data"]["fs"];
+                  ASSERT_EQ(after.size(), 1U); // without the token of the commit
+                  EXPECT_TRUE(after[0]["committed"].as<bool>());
+                  fs::remove_all(top);
+              }),
+              0);
 }
 
 TEST_F(ControlRequestsTest, ConfigHidesTheSecrets) {
