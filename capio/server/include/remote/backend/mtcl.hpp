@@ -17,6 +17,7 @@ class HandleUser;
 #include "remote/backend.hpp"
 
 class MTCLConnection;
+class MTCLMonitor;
 class RuntimeConfiguration;
 
 /**
@@ -40,6 +41,10 @@ class MTCLBackend : public Backend {
     std::unordered_map<std::string, std::unique_ptr<MTCLConnection>> open_connections;
     /// Peers whose connection was removed, and whose blocked clients were not yet sent an error.
     std::vector<std::string> lost;
+
+    /// Connected monitors, by the name of their connection: they are no servers, so they are kept
+    /// apart from open_connections. Only the listening thread uses them.
+    std::unordered_map<std::string, std::unique_ptr<MTCLMonitor>> monitors;
 
     /** File payload retained between decoding a compound READ_REPLY and handling that request. */
     struct PendingFile {
@@ -81,6 +86,25 @@ class MTCLBackend : public Backend {
      */
     bool receive_frame(MTCL::HandleUser &handle, void *data, size_t size);
 
+    /**
+     * @brief Register a monitor that connected, if the control service lets it in.
+     * @param handle Its connection
+     * @param name The name it gave, which starts with CAPIO_CONTROL_MTCL_PREFIX
+     */
+    void accept_monitor(MTCL::HandleUser handle, const std::string &name);
+
+    /**
+     * @brief Hand the request that a monitor sent to the control service.
+     * @return false if the connection is to be closed.
+     */
+    bool receive_from_monitor(MTCL::HandleUser &handle, MTCLMonitor &monitor);
+
+    /**
+     * @brief Send the monitors the replies that are ready, and remove those that are gone.
+     * @return whether one of them still waits for a reply.
+     */
+    bool serve_monitors();
+
     /** Remove a peer so discovery can establish a replacement connection. */
     void remove_connection(const std::string &hostname);
 
@@ -102,6 +126,8 @@ class MTCLBackend : public Backend {
     const std::set<std::string> get_nodes() override;
 
     bool isConnected(const std::string &server) override;
+
+    bool acceptsMonitors() const override { return true; }
 
     bool interrupt() override;
 

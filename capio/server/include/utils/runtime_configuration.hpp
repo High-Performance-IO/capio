@@ -27,6 +27,9 @@
  */
 class RuntimeConfiguration final {
   public:
+    /// @brief The value of an option
+    using Value = std::variant<bool, long long, std::string>;
+
     /**
      * @brief Resolve a configuration.
      * @param file Optional YAML configuration file.
@@ -89,6 +92,16 @@ class RuntimeConfiguration final {
     /// @brief The longest pause between two checks of a server that waits for a file
     [[nodiscard]] std::chrono::milliseconds getMaxPollInterval() const;
 
+    /// @brief Whether the control service starts (capio.control.enabled)
+    [[nodiscard]] bool getControlEnabled() const;
+    /// @brief The port of the control service in the tailnet, 0 if none
+    [[nodiscard]] unsigned int getControlTailnetPort() const;
+    /// @brief The token that a monitor sends first
+    [[nodiscard]] const std::string &getControlToken() const;
+
+    /// @brief Every value by key, secrets included, as write() writes them
+    [[nodiscard]] const std::map<std::string, Value> &getValues() const { return values; }
+
     /// @brief Whether there are CAPIO-CL rules: a config file, or the dynamic API
     [[nodiscard]] bool hasConfig() const;
 
@@ -102,8 +115,6 @@ class RuntimeConfiguration final {
     [[nodiscard]] std::filesystem::path getMetadataDir(const std::filesystem::path &root) const;
 
   private:
-    using Value = std::variant<bool, long long, std::string>;
-
     /// @brief Every `capio.*` option, plus the `capiocl.*` ones set by the user
     std::map<std::string, Value> values;
     std::filesystem::path root;

@@ -19,7 +19,7 @@ struct HeadscalePeer {
  *
  * @param json The status, as TailnetNode::status() returns it
  * @param tag Tag of the nodes of interest, e.g. "tag:capio"; empty accepts every node
- * @return The nodes with @p tag
+ * @return The nodes with @p tag, without the monitors (CAPIO_MONITOR_HOSTNAME_PREFIX)
  * @throws std::runtime_error If @p json is not a status.
  */
 std::vector<HeadscalePeer> parse_tailnet_status(const std::string &json, const std::string &tag);

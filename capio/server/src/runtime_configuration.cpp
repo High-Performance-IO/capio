@@ -144,6 +144,16 @@ const std::vector<Option> &options() {
          nullptr,
          {},
          1},
+        {"capio.control.enabled", false, CAPIO_SERVER_CONFIG_CONTROL_ENABLED_HELP},
+        {"capio.control.tailnet_port",
+         0LL,
+         CAPIO_SERVER_CONFIG_CONTROL_TAILNET_PORT_HELP,
+         nullptr,
+         {},
+         0,
+         65535},
+        {"capio.control.token", std::string{}, CAPIO_SERVER_CONFIG_CONTROL_TOKEN_HELP,
+         "CAPIO_CONTROL_TOKEN"},
         {"capio.continue_on_error", false, CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP},
 
         // CAPIO-CL. These keys are forwarded to CAPIO-CL only when set; the others take the CAPIO
@@ -523,6 +533,18 @@ RuntimeConfiguration::getMetadataDir(const std::filesystem::path &root) const {
     return metadata_dir.empty() ? root : std::filesystem::path(metadata_dir);
 }
 
+bool RuntimeConfiguration::getControlEnabled() const {
+    return value<bool>("capio.control.enabled");
+}
+
+unsigned int RuntimeConfiguration::getControlTailnetPort() const {
+    return static_cast<unsigned int>(value<long long>("capio.control.tailnet_port"));
+}
+
+const std::string &RuntimeConfiguration::getControlToken() const {
+    return value<std::string>("capio.control.token");
+}
+
 bool RuntimeConfiguration::getContinueOnError() const {
     return value<bool>("capio.continue_on_error");
 }
@@ -688,6 +710,7 @@ void RuntimeConfiguration::writeTemplate(std::ostream &output) {
         {"capio.backend.selected", CAPIO_SERVER_CONFIG_TITLE_BACKEND},
         {"capio.location.query_timeout_ms", CAPIO_SERVER_CONFIG_TITLE_LOCATION},
         {"capio.polling.max_interval_ms", CAPIO_SERVER_CONFIG_TITLE_POLLING},
+        {"capio.control.enabled", CAPIO_SERVER_CONFIG_TITLE_CONTROL},
         {"capio.continue_on_error", CAPIO_SERVER_CONFIG_TITLE_DEBUG},
         {"capiocl.config_path", CAPIO_SERVER_CONFIG_TITLE_CAPIOCL}};
 

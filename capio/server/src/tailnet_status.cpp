@@ -5,6 +5,8 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include "common/control.hpp"
+
 namespace {
 /// The text of a scalar field of @p node, or an empty string if it is missing or not a scalar
 std::string scalar_field(const YAML::Node &node, const char *key) {
@@ -48,7 +50,7 @@ std::vector<HeadscalePeer> parse_tailnet_status(const std::string &json, const s
         if (name.empty()) {
             name = scalar_field(node, "HostName");
         }
-        if (name.empty()) {
+        if (name.empty() || name.rfind(CAPIO_MONITOR_HOSTNAME_PREFIX, 0) == 0) {
             continue;
         }
         std::vector<std::string> tags;

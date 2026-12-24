@@ -12,6 +12,7 @@
 #include "calf/StlLogger.h"
 
 #include "client-manager/request_manager.hpp"
+#include "control/control_service.hpp"
 #include "remote/backend.hpp"
 #include "remote/discovery.hpp"
 #include "remote/listener.hpp"
@@ -50,6 +51,11 @@ inline void sig_term_handler(int signum, siginfo_t *info, void *ptr) {
 
     if (signum == SIGSEGV) {
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Segfault detected!");
+    }
+
+    // No monitor reads the managers while they are freed
+    if (control_service != nullptr) {
+        control_service->stop();
     }
 
     // The request being handled finishes first: it uses the managers freed below, and it may

@@ -25,6 +25,10 @@ Backend::Backend(const unsigned int node_name_max_length)
 
 const std::set<std::string> Backend::get_nodes() { return {node_name}; }
 
+int Backend::listenService([[maybe_unused]] const unsigned int port) { return -1; }
+
+int Backend::acceptService([[maybe_unused]] const int listener) { return -1; }
+
 bool Backend::isConnected(const std::string &server) { return get_nodes().count(server) != 0; }
 
 bool Backend::interrupt() { return false; }

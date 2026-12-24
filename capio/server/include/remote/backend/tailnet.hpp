@@ -247,6 +247,12 @@ class TailnetBackend : public Backend {
 
     std::string status() override { return transport->status(); }
 
+    /// @brief Listen on @p port of the tailnet, with the transport of the backend
+    int listenService(unsigned int port) override { return transport->listen(port); }
+
+    /// @brief Accept a connection on a listener of listenService()
+    int acceptService(int listener) override { return transport->accept(listener); }
+
     void send_request(const char *message, int message_len, const std::string &target) override;
 
     void send_file(const char *message, int message_len, char *shm, long int nbytes,

@@ -176,6 +176,16 @@ constexpr char CAPIO_SERVER_CONFIG_ROOT_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_METADATA_DIR_HELP[] =
     "Directory where CAPIO-CL keeps the counters of the on_close:N commit rules. Every server "
     "of a workflow must see the same directory. Leave empty to use capio.root.";
+constexpr char CAPIO_SERVER_CONFIG_CONTROL_ENABLED_HELP[] =
+    "Start the control service, which a monitor (capio-tools) connects to, to see the server, its "
+    "peers and its configuration. It connects over the 'mtcl' or the 'tailnet' backend. Off: the "
+    "server lets no monitor in and starts no thread for it.";
+constexpr char CAPIO_SERVER_CONFIG_CONTROL_TAILNET_PORT_HELP[] =
+    "Port on which the control service listens inside the tailnet ('tailnet' backend), so that "
+    "only the nodes of the tailnet reach it. 0: not on the tailnet. Needs capio.control.token.";
+constexpr char CAPIO_SERVER_CONFIG_CONTROL_TOKEN_HELP[] =
+    "Token that a monitor sends first. It is a secret: --print-config shows it. Needed with the "
+    "'mtcl' backend, which does not encrypt it, or with capio.control.tailnet_port.";
 constexpr char CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP[] =
     "For debugging only: keep running after a fatal error instead of stopping. Needs a build "
     "with -DCAPIO_LOG=TRUE. What happens after a fatal error is undefined.";
@@ -300,6 +310,7 @@ constexpr char CAPIO_SERVER_CONFIG_TITLE_DISCOVERY[] = "Finding the other server
 constexpr char CAPIO_SERVER_CONFIG_TITLE_BACKEND[]   = "Talking to the other servers";
 constexpr char CAPIO_SERVER_CONFIG_TITLE_LOCATION[]  = "Locating files across servers";
 constexpr char CAPIO_SERVER_CONFIG_TITLE_POLLING[]   = "Waiting for files";
+constexpr char CAPIO_SERVER_CONFIG_TITLE_CONTROL[]   = "Monitoring the server";
 constexpr char CAPIO_SERVER_CONFIG_TITLE_DEBUG[]     = "Debugging";
 constexpr char CAPIO_SERVER_CONFIG_TITLE_CAPIOCL[]   = "CAPIO-CL";
 
