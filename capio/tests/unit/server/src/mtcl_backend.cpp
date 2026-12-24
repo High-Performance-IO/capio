@@ -12,10 +12,13 @@
 #include <unistd.h>
 
 #include "child.hpp"
+#include "common/control.hpp"
 #include "common/requests.hpp"
+#include "control/control_service.hpp"
 #include "remote/backend/mtcl.hpp"
 #include "remote/remote_replies.hpp"
 #include "test_backend.hpp"
+#include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 
 /*
@@ -119,7 +122,56 @@ class RawConnection {
         EXPECT_EQ(write(fd, &header, sizeof(header)), static_cast<ssize_t>(sizeof(header)));
         EXPECT_EQ(write(fd, data, size), static_cast<ssize_t>(size));
     }
+
+    void send(const std::string &message) const { send(message.data(), message.size()); }
+
+    /// @brief The next message, "" if the connection closed or nothing comes
+    [[nodiscard]] std::string receive() const {
+        const timeval timeout{10, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        uint64_t header = 0;
+        if (recv(fd, &header, sizeof(header), MSG_WAITALL) != sizeof(header)) {
+            return {};
+        }
+        std::string message(be64toh(header), '\0');
+        return recv(fd, message.data(), message.size(), MSG_WAITALL) ==
+                       static_cast<ssize_t>(message.size())
+                   ? message
+                   : std::string{};
+    }
 };
+
+/// @brief A server with the MTCL backend, no peers and the control service
+class MonitoredServer {
+    MTCLBackend _backend;
+    ScopedTestBackend _scoped{&_backend};
+    std::thread _listener;
+
+  public:
+    explicit MonitoredServer(const std::string &port) : _backend("TCP", port, 1000000) {
+        RuntimeConfiguration::set(
+            RuntimeConfiguration(std::nullopt, {"capio.control.token=secret"}));
+        control_service = new ControlService();
+        control_service->start();
+        _listener = std::thread([this] {
+            // no message of a monitor is a request of a server
+            EXPECT_EQ(_backend.read_next_request().get_source(), "");
+        });
+    }
+    ~MonitoredServer() {
+        control_service->stop();
+        _backend.interrupt();
+        _listener.join();
+        delete control_service;
+        control_service = nullptr;
+    }
+    MonitoredServer(const MonitoredServer &)            = delete;
+    MonitoredServer &operator=(const MonitoredServer &) = delete;
+};
+
+bool contains(const std::string &text, const std::string &part) {
+    return text.find(part) != std::string::npos;
+}
 
 void let_it_arrive() { std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
 
@@ -291,6 +343,106 @@ TEST(MTCLBackendTest, AClientThatWaitsForAServerThatLeavesGetsAnError) {
                   EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
                   EXPECT_FALSE(mtcl_backend.isConnected("leaving"));
                   EXPECT_TRUE(mtcl_backend.interrupt());
+                  listener.join();
+              }),
+              0);
+}
+
+TEST(MTCLBackendTest, AMonitorIsServedAndIsNotAServer) {
+    EXPECT_EQ(run_in_child([] {
+                  const std::string port = free_tcp_port();
+                  const MonitoredServer server(port);
+                  const RawConnection monitor(port, "monitor:a");
+                  monitor.send("0 . secret");
+                  EXPECT_TRUE(contains(monitor.receive(), "\"protocol\":1"));
+                  monitor.send("2 ."); // PEERS
+                  const auto peers = monitor.receive();
+                  EXPECT_TRUE(contains(peers, backend->get_node_name()));
+                  EXPECT_FALSE(contains(peers, "monitor:"));
+                  EXPECT_EQ(backend->get_nodes().size(), 1U);
+                  EXPECT_FALSE(backend->isConnected("monitor:a"));
+
+                  // the backend looks for events every second, and the replies do not wait for it
+                  const auto start = std::chrono::steady_clock::now();
+                  for (int i = 0; i < 20; ++i) {
+                      monitor.send("1 .");
+                      EXPECT_TRUE(contains(monitor.receive(), "\"ok\":true"));
+                  }
+                  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+
+                  // another one at the same time, and none with a name that is taken
+                  const RawConnection other(port, "monitor:b");
+                  other.send("0 . secret");
+                  EXPECT_TRUE(contains(other.receive(), "\"ok\":true"));
+                  const RawConnection same(port, "monitor:a");
+                  EXPECT_EQ(same.receive(), "");
+                  monitor.send("1 .");
+                  EXPECT_TRUE(contains(monitor.receive(), "\"ok\":true"));
+              }),
+              0);
+}
+
+/*
+ * One reply is larger than what the control service and the backend exchange at once.
+ */
+TEST(MTCLBackendTest, ALongReplyReachesTheMonitorWhole) {
+    EXPECT_EQ(run_in_child([] {
+                  const std::string port = free_tcp_port();
+                  const MonitoredServer server(port);
+                  std::vector<std::string> settings; // CAPIO-CL keys that CAPIO forwards
+                  for (int i = 0; i < 20; ++i) {
+                      settings.push_back("capiocl.long." + std::to_string(i) + "=" +
+                                         std::string(100000, 'x'));
+                  }
+                  RuntimeConfiguration::set(RuntimeConfiguration(std::nullopt, settings));
+                  const RawConnection monitor(port, "monitor:a");
+                  monitor.send("0 . secret");
+                  EXPECT_TRUE(contains(monitor.receive(), "\"ok\":true"));
+                  monitor.send("11 ."); // CONFIG
+                  const auto reply = monitor.receive();
+                  EXPECT_GT(reply.size(), 20U * 100000U);
+                  EXPECT_EQ(reply.back(), '}');
+                  EXPECT_TRUE(contains(reply, "capiocl.long.19"));
+              }),
+              0);
+}
+
+TEST(MTCLBackendTest, AMonitorIsRefused) {
+    EXPECT_EQ(run_in_child([] {
+                  const std::string port = free_tcp_port();
+                  {
+                      const MonitoredServer server(port);
+                      const RawConnection wrong(port, "monitor:wrong token");
+                      wrong.send("0 . guess");
+                      EXPECT_TRUE(contains(wrong.receive(), "send HELLO"));
+                      EXPECT_EQ(wrong.receive(), "");
+
+                      // a request of a server is not one of a monitor, even with the token
+                      const RawConnection forged(port, "monitor:forged");
+                      const std::string request = "0002 /a";
+                      const auto bytes          = frame(1, request.size(), 0, request);
+                      forged.send(bytes.data(), bytes.size());
+                      EXPECT_TRUE(contains(forged.receive(), "send HELLO"));
+
+                      const RawConnection large(port, "monitor:large");
+                      large.send(std::string(CAPIO_CONTROL_MAX_REQUEST_SIZE + 1, 'x'));
+                      EXPECT_EQ(large.receive(), "");
+
+                      const RawConnection good(port, "monitor:good");
+                      good.send("0 . secret");
+                      EXPECT_TRUE(contains(good.receive(), "\"ok\":true"));
+                  }
+              }),
+              0);
+    EXPECT_EQ(run_in_child([] {
+                  const std::string port = free_tcp_port();
+                  MTCLBackend mtcl_backend("TCP", port, 1000);
+                  std::thread listener([&] { mtcl_backend.read_next_request(); });
+                  {
+                      const RawConnection monitor(port, "monitor:a"); // the service is off
+                      EXPECT_EQ(monitor.receive(), "");
+                  }
+                  mtcl_backend.interrupt();
                   listener.join();
               }),
               0);
