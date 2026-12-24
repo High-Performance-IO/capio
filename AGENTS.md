@@ -250,9 +250,8 @@ also differ.
   file. Do not add other pages here.
 - A change of behaviour, of an option or of the configuration comes with a pull request to capio-tools
   that updates the manual. The description of the CAPIO pull request links it
-  (`High-Performance-IO/capio-tools#N`), and it is merged after the CAPIO one. CI requires the link
-  when the code changes; a pull request that needs no documentation, such as a refactor, has the label
-  `no-docs`.
+  (`High-Performance-IO/capio-tools#N`), and it is merged after the CAPIO one. CI gives a
+  warning, never a failure, when the code changes without the link; the label `no-docs` removes it.
 - The page of the server options is generated from `RuntimeConfiguration`: a new option needs no page,
   but its help string is what users read.
 - After a release, a pull request to capio-tools sets the new version in `manual/components.toml`.

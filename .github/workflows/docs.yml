@@ -1,7 +1,7 @@
 name: Documentation
 
-# A pull request that changes the code links the pull request of capio-tools that documents it, or has
-# the label `no-docs`.
+# A reminder, which never fails: a change that users see is documented by a pull request of capio-tools.
+# The label `no-docs` removes the warning.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
