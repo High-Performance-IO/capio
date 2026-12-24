@@ -5,6 +5,7 @@
 #include <csignal>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <pthread.h>
 #include <string>
@@ -102,7 +103,12 @@ void handle_pending_read(int tid, int fd, long int process_offset, long int coun
               process_offset, count);
 
     const std::filesystem::path &path = storage_manager->getPath(tid, fd);
-    CapioFile &c_file                 = storage_manager->get(path);
+    if (path.empty()) {
+        LOG("The file was removed during the wait");
+        client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
+        return;
+    }
+    CapioFile &c_file = storage_manager->get(path);
     serve_read(tid, fd, process_offset, count, c_file.isCommitted(), c_file);
 }
 
@@ -115,17 +121,28 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
     CapioFile &c_file                 = storage_manager->get(path);
     off64_t process_offset            = storage_manager->getFileOffset(tid, fd);
 
+    // The answers of a read that waits: when it is over, and when it is released
+    const auto pending_read = [tid, fd, process_offset, count] {
+        handle_pending_read(tid, fd, process_offset, count);
+    };
+    const auto end_of_file = [tid, process_offset] {
+        client_manager->replyToClient(tid, process_offset);
+    };
+
     // if a process is the producer of a file, then the file is always complete for that process
     const bool file_complete = c_file.isCommitted() || is_prod;
 
     if (!(file_complete || CapioCLEngine::get().isFirable(path))) {
         // wait for file to be completed and then do what is done inside handle pending read
         LOG("Data is not available yet. Starting async thread to wait for file availability");
-        thread_manager().startWaiter(thread_name("read", path, tid, "its commit"),
-                                     [&c_file, tid, fd, count, process_offset] {
-                                         c_file.waitForCommit();
-                                         handle_pending_read(tid, fd, process_offset, count);
-                                     });
+        thread_manager().startReleasable(
+            thread_name("read", path, tid, "its commit"), end_of_file,
+            [waiter = std::make_shared<CapioFile::Waiter>(c_file)]() mutable {
+                waiter->waitForCommit();
+                waiter
+                    .reset(); // before the answer: a removal waits for it, with the storage locked
+            },
+            pending_read);
         return;
     }
 
@@ -144,11 +161,14 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
             "it to client",
             sector_not_found ? "no sector holds data at this offset yet"
                              : "the read goes beyond the end of the available sector");
-        thread_manager().startWaiter(thread_name("read", path, tid, "its data"),
-                                     [&c_file, tid, fd, count, process_offset] {
-                                         c_file.waitForData(process_offset + count);
-                                         handle_pending_read(tid, fd, process_offset, count);
-                                     });
+        thread_manager().startReleasable(
+            thread_name("read", path, tid, "its data"), end_of_file,
+            [waiter = std::make_shared<CapioFile::Waiter>(c_file),
+             end    = process_offset + count]() mutable {
+                waiter->waitForData(end);
+                waiter.reset(); // see above
+            },
+            pending_read);
         return;
     }
 
@@ -204,8 +224,11 @@ void read_fs_handler(const char *const str) {
         client_manager->replyToClient(tid, *size);
         return;
     }
-    thread_manager().startWaiter(
-        thread_name("read", path, tid, "its data"), [path, tid, end_of_read] {
-            client_manager->replyToClient(tid, fs_storage_manager->waitForData(path, end_of_read));
-        });
+    const auto size = std::make_shared<off64_t>(0);
+    thread_manager().startReleasable(
+        thread_name("read", path, tid, "its data"),
+        // Released, the client reads what is there now, and asks again at the next read
+        [tid] { client_manager->replyToClient(tid, 0); },
+        [path, end_of_read, size] { *size = fs_storage_manager->waitForData(path, end_of_read); },
+        [tid, size] { client_manager->replyToClient(tid, *size); });
 }

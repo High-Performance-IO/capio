@@ -5,6 +5,7 @@
 #include <csignal>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <pthread.h>
 #include <string>
@@ -39,8 +40,10 @@ void reply_stat(int tid, const std::filesystem::path &path) {
         } else {
             LOG("File found but not ready yet. Starting a thread to wait for file %s",
                 path.c_str());
-            after_home_is_known("stat", path, tid, "its commit",
-                                [tid, path] { storage_manager->get(path).stat(tid); });
+            after_home_is_known(
+                "stat", path, tid, "its commit",
+                [tid, path] { storage_manager->get(path).stat(tid); },
+                [tid] { send_no_stat(tid, -1); }); // released: ENOENT
         }
         return;
     }
@@ -126,7 +129,11 @@ void consent_handler(const char *const str) {
             return;
         }
     }
-    thread_manager().startWaiter(thread_name("stat", path, tid, "its consent"), [path, tid] {
-        client_manager->replyToClient(tid, fs_storage_manager->waitForConsent(path));
-    });
+    const auto consent = std::make_shared<off64_t>(0);
+    thread_manager().startReleasable(
+        thread_name("stat", path, tid, "its consent"),
+        // Released, the kernel answers this call, and the client asks again at the next one
+        [tid] { client_manager->replyToClient(tid, 0); },
+        [path, consent] { *consent = fs_storage_manager->waitForConsent(path); },
+        [tid, consent] { client_manager->replyToClient(tid, *consent); });
 }

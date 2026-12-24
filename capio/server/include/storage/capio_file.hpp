@@ -51,10 +51,10 @@ class CapioFile {
     const unsigned int _n_files_expected = 0; ///< Target dirent64 count (if directory)
     const unsigned int _n_close_expected = 0; ///< Target close() operations for commitment
 
-    bool _home_node       = false; ///< True if this is the home node
-    bool _committed       = false; ///< True if file is finalized
-    const bool _directory = false; ///< True if this instance represents a directory
-    const bool _permanent = false; ///< True if file persists after server exit
+    bool _home_node              = false; ///< True if this is the home node
+    std::atomic<bool> _committed = false; ///< True if file is finalized. Changed under _mutex
+    const bool _directory        = false; ///< True if this instance represents a directory
+    const bool _permanent        = false; ///< True if file persists after server exit
 
     std::atomic<bool> _first_write = true; ///< True if no data has been written yet
 
@@ -86,6 +86,9 @@ class CapioFile {
     mutable std::mutex _mutex;                      ///< Synchronization primitive for thread safety
     mutable std::condition_variable _committed_cv;  ///< Wait for commitment
     mutable std::condition_variable _data_avail_cv; ///< Wait for data at specific offsets
+    mutable std::condition_variable _no_waiters_cv; ///< Wait for the end of every Waiter
+    mutable int _waiters = 0;                       ///< How many Waiter there are
+    bool _removed        = false;                   ///< The file is being destroyed
 
     /**
      * @brief Internal helper to calculate stored size without locking.
@@ -146,7 +149,28 @@ class CapioFile {
     CapioFile &operator=(const CapioFile &) = delete;
 
     /** @brief Destructor. Cleans up allocated buffers and file descriptors. */
+    /// @brief It ends the waits of every Waiter, and waits until none is left
     ~CapioFile();
+
+    /**
+     * @brief A wait that ends also when the file is removed. A client that waits has the file open,
+     * so that it is not removed, but one that was released (ThreadManager::release()) may close it.
+     */
+    class Waiter {
+        const CapioFile &_file;
+
+      public:
+        /// @param file the file: it is not destroyed before this object
+        explicit Waiter(const CapioFile &file);
+        ~Waiter();
+        Waiter(const Waiter &)            = delete;
+        Waiter &operator=(const Waiter &) = delete;
+
+        /// @brief Wait until the file is committed, or removed
+        void waitForCommit() const;
+        /// @brief Wait until the file has data up to @p offset, or is committed, or removed
+        void waitForData(off64_t offset) const;
+    };
 
     /// @brief The path of the file, empty if it is not stored by a StorageManager
     [[nodiscard]] const std::filesystem::path &path() const;
@@ -245,6 +269,9 @@ class CapioFile {
 
     /** @return True if no write operations have been performed yet. */
     [[nodiscard]] bool isFirstWrite() const;
+
+    /** @return isCommitted(), without waiting for a thread that receives data of the file. */
+    [[nodiscard]] bool isCommittedNow() const { return _committed; }
 
     /** @brief Blocks the calling thread until setCommitted() is called. */
     void waitForCommit() const;
@@ -358,6 +385,16 @@ class CapioFile {
      * @param count Number of bytes, which the buffer must hold.
      */
     void copyData(off64_t offset, char *dest, off64_t count) const;
+
+    /**
+     * @brief Copy the data of a range that is here now, without waiting for the rest, nor for a
+     * thread that receives data of the file.
+     * @param offset Start of the range.
+     * @param count Number of bytes.
+     * @return The pieces of the range that hold data, each with its offset, in order.
+     */
+    [[nodiscard]] std::vector<std::pair<off64_t, std::string>> peekData(off64_t offset,
+                                                                        off64_t count) const;
 
     /**
      * @brief Use a range of the buffer without copying it, e.g. to send it. The buffer is not

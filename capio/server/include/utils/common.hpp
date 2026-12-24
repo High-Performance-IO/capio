@@ -21,14 +21,14 @@
 #include "utils/thread_manager.hpp"
 #include "utils/types.hpp"
 
-/// Run @p operation once the file has a home, on a thread that waits for it
+/// Run @p operation once the file has a home, on a thread that waits for it. @p released answers
+/// the client if the thread is released: without it, it cannot be
 inline void after_home_is_known(const char *request, const std::filesystem::path &path, int tid,
-                                const char *reason, std::function<void()> operation) {
-    thread_manager().startWaiter(thread_name(request, path, tid, reason),
-                                 [path, operation = std::move(operation)] {
-                                     home_node_service->waitForHome(path);
-                                     operation();
-                                 });
+                                const char *reason, std::function<void()> operation,
+                                std::function<void()> released = nullptr) {
+    thread_manager().startReleasable(
+        thread_name(request, path, tid, reason), std::move(released),
+        [path] { home_node_service->waitForHome(path); }, std::move(operation));
 }
 
 /// Serve a client with @p operation(is_prod) on the file at @p path. A client that does not

@@ -216,6 +216,11 @@ also differ.
   (`capio.control.tailnet_port`), or over MTCL, where `MTCLBackend` keeps the monitors apart from the
   servers and hands them to `ControlService::connect()`. There is no other socket. `CONFIG` hides the
   options whose name is that of a secret (`is_secret`).
+- The threads of the control service read the state of the server while the request thread changes it: a getter
+  that they call copies under a lock (`ClientManager::clients()`, `StorageManager::files()`), and never waits
+  for a transfer.
+- A waiter that `RELEASE` can answer is started with `ThreadManager::startReleasable`: what it does before its
+  answer changes nothing that the client sees, so that a released client gets one answer.
 
 ## Comments
 
