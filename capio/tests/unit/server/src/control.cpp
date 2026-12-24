@@ -287,13 +287,13 @@ TEST_F(ControlRequestsTest, ClientsListTheirAppAndTheirFiles) {
 }
 
 TEST_F(ControlRequestsTest, ANameThatIsNotUtf8DoesNotBreakTheReply) {
-    client_manager->registerClient(6163, "caf\xE9");
+    client_manager->registerClient(6163, "app\xE9");
     for (const std::string file : {"/\xC3\xA8 \"q\"", "/\xFF\xFE", "/\xE8"}) {
         client_manager->registerProducedFile(6163, file);
     }
     const auto text = requests.execute("3 .");
     client_manager->removeClient(6163);
-    EXPECT_NE(text.find("\"app\":\"caf?\""), std::string::npos) << text;
+    EXPECT_NE(text.find("\"app\":\"app?\""), std::string::npos) << text;
     EXPECT_NE(text.find(R"(["/è \"q\"","/?","/??"])"), std::string::npos) << text;
 }
 
