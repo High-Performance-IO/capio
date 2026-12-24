@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_REMOTE_TAILNET_IDENTITY_HPP
-#define CAPIO_SERVER_REMOTE_TAILNET_IDENTITY_HPP
+#ifndef CAPIO_SERVER_REMOTE_BACKEND_TAILNET_IDENTITY_HPP
+#define CAPIO_SERVER_REMOTE_BACKEND_TAILNET_IDENTITY_HPP
 
 #include <stdexcept>
 #include <string>
@@ -48,4 +48,4 @@ class TailnetIdentity {
     [[nodiscard]] const std::string &path() const { return directory; }
 };
 
-#endif // CAPIO_SERVER_REMOTE_TAILNET_IDENTITY_HPP
+#endif // CAPIO_SERVER_REMOTE_BACKEND_TAILNET_IDENTITY_HPP

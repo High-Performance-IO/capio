@@ -18,7 +18,7 @@
 
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
-#include "remote/tailnet_identity.hpp"
+#include "remote/backend/tailnet/identity.hpp"
 #include "utils/runtime_configuration.hpp"
 
 /**

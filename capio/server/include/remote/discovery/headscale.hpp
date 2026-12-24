@@ -4,7 +4,7 @@
 #include <string>
 #include <thread>
 
-#include "remote/tailnet_status.hpp"
+#include "remote/backend/tailnet/status.hpp"
 
 /**
  * @brief Build the token that the tailnet backend accepts in connect_to().

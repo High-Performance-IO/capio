@@ -1,11 +1,11 @@
-#ifndef CAPIO_SERVER_REMOTE_TAILNET_NODE_HPP
-#define CAPIO_SERVER_REMOTE_TAILNET_NODE_HPP
+#ifndef CAPIO_SERVER_REMOTE_BACKEND_TAILNET_NODE_HPP
+#define CAPIO_SERVER_REMOTE_BACKEND_TAILNET_NODE_HPP
 
 #include <atomic>
 #include <functional>
 #include <string>
 
-#include "remote/tailnet_identity.hpp"
+#include "remote/backend/tailnet/identity.hpp"
 
 /**
  * @brief A node of a Headscale tailnet, made with libtailscale: without root or a TUN device.
@@ -74,4 +74,4 @@ class TailnetNode {
     std::string status();
 };
 
-#endif // CAPIO_SERVER_REMOTE_TAILNET_NODE_HPP
+#endif // CAPIO_SERVER_REMOTE_BACKEND_TAILNET_NODE_HPP

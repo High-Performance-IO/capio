@@ -1,4 +1,4 @@
-#include "remote/tailnet_node.hpp"
+#include "remote/backend/tailnet/node.hpp"
 
 #include <chrono>
 #include <condition_variable>
@@ -12,7 +12,7 @@
 
 #include <tailscale.h>
 
-#include "remote/tailnet_status.hpp"
+#include "remote/backend/tailnet/status.hpp"
 
 /// @brief Shows the login URL of a node that joins without a key: it is in the status of the node
 class TailnetNode::LoginUrlWatcher {

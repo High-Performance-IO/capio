@@ -1,4 +1,4 @@
-#include "remote/tailnet_identity.hpp"
+#include "remote/backend/tailnet/identity.hpp"
 
 #include <algorithm>
 #include <cctype>

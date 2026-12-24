@@ -145,7 +145,7 @@ function(capio_filter_tailnet_files files)
         list(FILTER ${files} EXCLUDE REGEX
                 "/src/(tailnet_[a-z]+|headscale_discovery_service)\\.cpp$")
         list(FILTER ${files} EXCLUDE REGEX
-                "/remote/(backend/tailnet|discovery/headscale|tailnet_[a-z]+)\\.hpp$")
+                "/remote/(backend/tailnet(/[a-z]+)?|discovery/headscale)\\.hpp$")
     ELSEIF (NOT CAPIO_TAILNET_LIBTAILSCALE)
         list(FILTER ${files} EXCLUDE REGEX "/src/tailnet_(libtailscale|node)\\.cpp$")
     ENDIF ()

@@ -1,4 +1,4 @@
-#include "remote/tailnet_status.hpp"
+#include "remote/backend/tailnet/status.hpp"
 
 #include <algorithm>
 #include <stdexcept>

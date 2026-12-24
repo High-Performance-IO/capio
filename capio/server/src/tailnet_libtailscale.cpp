@@ -1,5 +1,5 @@
 #include "remote/backend/tailnet.hpp"
-#include "remote/tailnet_node.hpp"
+#include "remote/backend/tailnet/node.hpp"
 
 #include <memory>
 #include <string>

@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_REMOTE_TAILNET_STATUS_HPP
-#define CAPIO_SERVER_REMOTE_TAILNET_STATUS_HPP
+#ifndef CAPIO_SERVER_REMOTE_BACKEND_TAILNET_STATUS_HPP
+#define CAPIO_SERVER_REMOTE_BACKEND_TAILNET_STATUS_HPP
 
 #include <string>
 #include <vector>
@@ -31,4 +31,4 @@ std::vector<HeadscalePeer> parse_tailnet_status(const std::string &json, const s
  */
 std::string tailnet_login_url(const std::string &json);
 
-#endif // CAPIO_SERVER_REMOTE_TAILNET_STATUS_HPP
+#endif // CAPIO_SERVER_REMOTE_BACKEND_TAILNET_STATUS_HPP
