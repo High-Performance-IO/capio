@@ -36,8 +36,9 @@ void ControlService::make() { control_service = new ControlService(); }
 ControlService::ControlService()
     : _token(RuntimeConfiguration::get().getControlToken()),
       _tailnet_port(RuntimeConfiguration::get().getControlTailnetPort()),
-      _over_backend(backend != nullptr && backend->acceptsMonitors()) {
-    if ((_over_backend || _tailnet_port != 0) && _token.empty()) {
+      _over_backend(backend != nullptr && backend->acceptsMonitors()),
+      _in_network(backend != nullptr && backend->hasNetwork()) {
+    if ((_over_backend || _in_network) && _token.empty()) {
         throw std::runtime_error("the control service lets monitors in only with a token "
                                  "(capio.control.token or CAPIO_CONTROL_TOKEN)");
     }
@@ -50,18 +51,18 @@ void ControlService::start() {
     if (_started) {
         return;
     }
-    if (!_over_backend && _tailnet_port == 0) {
+    if (!_over_backend && !_in_network) {
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
-                         "control: no monitor can connect to this server: it needs the 'mtcl' "
-                         "backend, or the 'tailnet' backend with capio.control.tailnet_port");
+                         "control: no monitor can connect to this server: it needs the 'mtcl' or "
+                         "the 'tailnet' backend");
         return;
     }
-    if (_tailnet_port != 0) {
-        _tailnet_fd = backend == nullptr ? -1 : backend->listenService(_tailnet_port);
+    if (_in_network) {
+        _tailnet_fd = backend->listenService(_tailnet_port);
         if (_tailnet_fd < 0) {
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
-                             "control: the backend cannot listen on port %u of its network: "
-                             "capio.control.tailnet_port needs the 'tailnet' backend",
+            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
+                             "control: cannot listen on port %u of the tailnet "
+                             "(capio.control.tailnet_port): no monitor can connect to this server",
                              _tailnet_port);
         }
     }

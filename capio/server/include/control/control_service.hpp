@@ -29,8 +29,9 @@
  */
 class ControlService {
     const std::string _token;         ///< what HELLO must carry
-    const unsigned int _tailnet_port; ///< the port in the tailnet, 0 if none
+    const unsigned int _tailnet_port; ///< the port in the tailnet
     const bool _over_backend;         ///< whether the backend accepts the monitors itself
+    const bool _in_network;           ///< whether it listens in the network of the backend
 
     ControlRequests _requests; ///< runs the requests
 

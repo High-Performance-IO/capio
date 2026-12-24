@@ -53,6 +53,7 @@ constexpr char CAPIO_MCAST_PROTO_FLAG[]           = "mcast";
 constexpr char CAPIO_FS_PROTO_FLAG[]              = "fs";
 constexpr char CAPIO_HEADSCALE_PROTO_FLAG[]       = "headscale";
 constexpr int CAPIO_TAILNET_DEFAULT_PORT          = 7601;
+constexpr int CAPIO_CONTROL_TAILNET_DEFAULT_PORT  = 7602;
 constexpr char CAPIO_FS_DEFAULT_TOKEN_DIRECTORY[] = ".capio_tokens/";
 
 /// @brief FS variant: the record that the server sends in place of the entries of a directory, to
@@ -178,14 +179,15 @@ constexpr char CAPIO_SERVER_CONFIG_METADATA_DIR_HELP[] =
     "of a workflow must see the same directory. Leave empty to use capio.root.";
 constexpr char CAPIO_SERVER_CONFIG_CONTROL_ENABLED_HELP[] =
     "Start the control service, which a monitor (capio-tools) connects to, to see the server, its "
-    "peers and its configuration. It connects over the 'mtcl' or the 'tailnet' backend. Off: the "
-    "server lets no monitor in and starts no thread for it.";
+    "peers and its configuration. It connects over the 'mtcl' or the 'tailnet' backend, whichever "
+    "is selected, and needs capio.control.token. Off: the server lets no monitor in and starts no "
+    "thread for it.";
 constexpr char CAPIO_SERVER_CONFIG_CONTROL_TAILNET_PORT_HELP[] =
     "Port on which the control service listens inside the tailnet ('tailnet' backend), so that "
-    "only the nodes of the tailnet reach it. 0: not on the tailnet. Needs capio.control.token.";
+    "only the nodes of the tailnet reach it. The other backends do not use it.";
 constexpr char CAPIO_SERVER_CONFIG_CONTROL_TOKEN_HELP[] =
-    "Token that a monitor sends first. It is a secret: --print-config shows it. Needed with the "
-    "'mtcl' backend, which does not encrypt it, or with capio.control.tailnet_port.";
+    "Token that a monitor sends first, needed when the control service is on. It is a secret: "
+    "--print-config shows it, and the 'mtcl' backend does not encrypt it.";
 constexpr char CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP[] =
     "For debugging only: keep running after a fatal error instead of stopping. Needs a build "
     "with -DCAPIO_LOG=TRUE. What happens after a fatal error is undefined.";

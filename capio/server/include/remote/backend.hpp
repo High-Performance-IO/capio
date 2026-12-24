@@ -67,6 +67,13 @@ class Backend {
     virtual std::string status();
 
     /**
+     * @brief Whether the backend has a network of its own, where listenService() works (the tailnet
+     * backend)
+     * @return false by default
+     */
+    [[nodiscard]] virtual bool hasNetwork() const { return false; }
+
+    /**
      * @brief Listen for another service of the server (the control service) on the network of the
      * backend, so that only the members of that network reach it. Only a backend over a virtual
      * network has one (the tailnet backend); the others are reached on the network of the host.

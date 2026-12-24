@@ -247,6 +247,8 @@ class TailnetBackend : public Backend {
 
     std::string status() override { return transport->status(); }
 
+    [[nodiscard]] bool hasNetwork() const override { return true; }
+
     /// @brief Listen on @p port of the tailnet, with the transport of the backend
     int listenService(unsigned int port) override { return transport->listen(port); }
 

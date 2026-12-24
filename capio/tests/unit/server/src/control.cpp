@@ -58,11 +58,14 @@ class ScopedConfiguration {
 /// @brief A backend with a network of its own, as the one of the tailnet: a listener on the host
 class NetworkBackend : public RecordingBackend {
   public:
-    std::string network = R"({"Self":{"HostName":"me"}})"; ///< what status() returns
-    unsigned int port   = 0;                               ///< where the service listens
+    std::string network     = R"({"Self":{"HostName":"me"}})"; ///< what status() returns
+    unsigned int port       = 0;                               ///< where the service listens
+    unsigned int asked_port = 0;                               ///< where it was asked to
 
     std::string status() override { return network; }
-    int listenService(unsigned int) override {
+    [[nodiscard]] bool hasNetwork() const override { return true; }
+    int listenService(const unsigned int asked) override {
+        asked_port         = asked;
         const int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
         sockaddr_in address{};
         address.sin_family      = AF_INET;
@@ -252,14 +255,11 @@ TEST(ControlServiceStartTest, MonitorsNeedAToken) {
 TEST(ControlServiceStartTest, ItListensInTheNetworkOfTheBackend) {
     NetworkBackend network;
     const ScopedTestBackend scoped(&network);
-    {
-        const ScopedConfiguration config({"capio.control.tailnet_port=7602"});
-        EXPECT_THROW(ControlService(), std::runtime_error); // no token
-    }
-    const ScopedConfiguration config(
-        {"capio.control.tailnet_port=7602", "capio.control.token=secret"});
+    EXPECT_THROW(ControlService(), std::runtime_error);               // no token
+    const ScopedConfiguration config({"capio.control.token=secret"}); // the port has a default
     ControlService service;
     service.start();
+    EXPECT_EQ(network.asked_port, static_cast<unsigned int>(CAPIO_CONTROL_TAILNET_DEFAULT_PORT));
     const int fd    = network.dial();
     const int other = network.dial();
     EXPECT_FALSE(ask(other, "0 . wrong")["ok"].as<bool>());
@@ -280,10 +280,15 @@ TEST(ControlServiceStartTest, ABackendWithoutMonitorsOnlyWarns) {
     ControlService service;
     service.start(); // it needs no token
     EXPECT_LT(service.connect(), 0);
+}
 
-    const ScopedConfiguration config(
-        {"capio.control.tailnet_port=7602", "capio.control.token=secret"});
-    ControlService other;
-    other.start();
-    EXPECT_LT(other.connect(), 0);
+TEST(ControlServiceStartTest, APortThatIsTakenStopsOnlyTheService) {
+    struct TakenPort : NetworkBackend {
+        int listenService(unsigned int) override { return -1; }
+    } network;
+    const ScopedTestBackend scoped(&network);
+    const ScopedConfiguration config({"capio.control.token=secret"});
+    ControlService service;
+    service.start();
+    EXPECT_LT(service.connect(), 0);
 }

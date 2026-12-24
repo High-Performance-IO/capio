@@ -94,7 +94,7 @@ class RuntimeConfiguration final {
 
     /// @brief Whether the control service starts (capio.control.enabled)
     [[nodiscard]] bool getControlEnabled() const;
-    /// @brief The port of the control service in the tailnet, 0 if none
+    /// @brief The port of the control service in the tailnet
     [[nodiscard]] unsigned int getControlTailnetPort() const;
     /// @brief The token that a monitor sends first
     [[nodiscard]] const std::string &getControlToken() const;
