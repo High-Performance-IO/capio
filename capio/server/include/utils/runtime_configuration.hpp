@@ -98,6 +98,8 @@ class RuntimeConfiguration final {
     [[nodiscard]] unsigned int getControlTailnetPort() const;
     /// @brief The token that a monitor sends first
     [[nodiscard]] const std::string &getControlToken() const;
+    /// @brief How long the control service waits for the reply of another server
+    [[nodiscard]] std::chrono::milliseconds getControlRelayTimeout() const;
 
     /// @brief Every value by key, secrets included, as write() writes them
     [[nodiscard]] const std::map<std::string, Value> &getValues() const { return values; }

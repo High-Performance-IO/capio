@@ -154,6 +154,12 @@ const std::vector<Option> &options() {
          65535},
         {"capio.control.token", std::string{}, CAPIO_SERVER_CONFIG_CONTROL_TOKEN_HELP,
          "CAPIO_CONTROL_TOKEN"},
+        {"capio.control.relay_timeout_ms",
+         static_cast<long long>(CAPIO_CONTROL_RELAY_TIMEOUT_DEFAULT_MS),
+         CAPIO_SERVER_CONFIG_CONTROL_RELAY_TIMEOUT_HELP,
+         nullptr,
+         {},
+         1},
         {"capio.continue_on_error", false, CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP},
 
         // CAPIO-CL. These keys are forwarded to CAPIO-CL only when set; the others take the CAPIO
@@ -543,6 +549,10 @@ unsigned int RuntimeConfiguration::getControlTailnetPort() const {
 
 const std::string &RuntimeConfiguration::getControlToken() const {
     return value<std::string>("capio.control.token");
+}
+
+std::chrono::milliseconds RuntimeConfiguration::getControlRelayTimeout() const {
+    return std::chrono::milliseconds(value<long long>("capio.control.relay_timeout_ms"));
 }
 
 bool RuntimeConfiguration::getContinueOnError() const {

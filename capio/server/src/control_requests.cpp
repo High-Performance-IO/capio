@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <exception>
+#include <numeric>
 #include <sstream>
+#include <stdexcept>
 #include <string_view>
 #include <unistd.h>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -44,6 +47,33 @@ bool is_secret(const std::string_view key) {
     return std::find(names.begin(), names.end(), name) != names.end();
 }
 
+/// @brief Split "[<node> [<number>]]"
+/// @param args the arguments @param otherwise the number when there is none
+/// @return the node, empty if there is none, and the number
+/// @throws std::runtime_error If what follows the node is not a number.
+std::pair<std::string, long> node_and_number(const std::string &args, const long otherwise) {
+    std::istringstream words(args);
+    std::string name;
+    long number = otherwise;
+    words >> name;
+    if (!(words >> std::ws).eof() && !(words >> number)) {
+        throw std::runtime_error("expected a node and a number");
+    }
+    return {name, number};
+}
+
+/// @brief The reply of another server
+/// @param text its JSON @return its data
+/// @throws std::runtime_error If the request failed there.
+jsoncons::json data_of(const std::string &text) {
+    auto json = jsoncons::json::parse(text);
+    if (!json["ok"].as<bool>()) {
+        throw std::runtime_error(json["node"].as<std::string>() + ": " +
+                                 json["error"].as<std::string>());
+    }
+    return json["data"];
+}
+
 } // namespace
 
 std::string ControlRequests::error(const std::string &message) {
@@ -54,15 +84,16 @@ std::string ControlRequests::error(const std::string &message) {
     return json.to_string();
 }
 
-std::string ControlRequests::execute(const std::string &request) const {
+std::string ControlRequests::execute(const std::string &request, const long payload_bytes) const {
     START_LOG(gettid(), "call()");
     std::istringstream words(request);
-    std::string code, target;
-    words >> code >> target;
-    if (!target.empty() && target != CAPIO_CONTROL_TARGET_SELF && target != node()) {
-        return error("this server is not '" + target + "'");
-    }
+    std::string code, target, args;
+    words >> code >> target >> std::ws;
+    std::getline(words, args, '\0');
     try {
+        if (!target.empty() && target != CAPIO_CONTROL_TARGET_SELF && target != node()) {
+            return _relay.ask(target, code + " " + CAPIO_CONTROL_TARGET_SELF + " " + args);
+        }
         if (code == std::to_string(CAPIO_CONTROL_REQUEST_HELLO)) {
             return hello();
         }
@@ -71,6 +102,12 @@ std::string ControlRequests::execute(const std::string &request) const {
         }
         if (code == std::to_string(CAPIO_CONTROL_REQUEST_PEERS)) {
             return peers();
+        }
+        if (code == std::to_string(CAPIO_CONTROL_REQUEST_PING)) {
+            return ping(args);
+        }
+        if (code == std::to_string(CAPIO_CONTROL_REQUEST_PROBE)) {
+            return probe(args, payload_bytes);
         }
         if (code == std::to_string(CAPIO_CONTROL_REQUEST_CONFIG)) {
             return config();
@@ -124,6 +161,67 @@ std::string ControlRequests::peers() {
     std::sort(nodes.begin(), nodes.end());
     nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
     data["nodes"] = nodes;
+    return reply(std::move(data));
+}
+
+double ControlRequests::_roundTrip(const std::string &node) const {
+    const auto start = std::chrono::steady_clock::now();
+    const auto reply = _relay.ask(node, std::to_string(CAPIO_CONTROL_REQUEST_PING) + " " +
+                                            CAPIO_CONTROL_TARGET_SELF);
+    const std::chrono::duration<double, std::micro> took = std::chrono::steady_clock::now() - start;
+    data_of(reply);
+    return took.count();
+}
+
+std::string ControlRequests::ping(const std::string &args) const {
+    const auto [to, asked] = node_and_number(args, 5);
+    jsoncons::json data;
+    if (to.empty() || to == node()) {
+        data["pong"] = true;
+        return reply(std::move(data));
+    }
+    std::vector<double> times;
+    for (long round = std::clamp(asked, 1L, 100L); round > 0; --round) {
+        times.push_back(_roundTrip(to));
+    }
+    std::sort(times.begin(), times.end());
+    data["to"]            = to;
+    data["rounds"]        = times.size();
+    data["rtt_us_min"]    = times.front();
+    data["rtt_us_median"] = times[times.size() / 2];
+    data["rtt_us_avg"] =
+        std::accumulate(times.begin(), times.end(), 0.0) / static_cast<double>(times.size());
+    data["rtt_us_max"] = times.back();
+    return reply(std::move(data));
+}
+
+std::string ControlRequests::probe(const std::string &args, const long payload_bytes) const {
+    const auto [to, asked] = node_and_number(args, 4L * 1024L * 1024L);
+    jsoncons::json data;
+    if (to.empty()) {
+        data["received"] = payload_bytes;
+        return reply(std::move(data));
+    }
+    if (to == node()) {
+        throw std::runtime_error("a server cannot probe the link to itself");
+    }
+    const long most     = std::min(CAPIO_CONTROL_MAX_PROBE_SIZE, backend->max_file_transfer_size());
+    const long bytes    = std::clamp(asked, 1L, most);
+    const double rtt_us = std::min({_roundTrip(to), _roundTrip(to), _roundTrip(to)});
+    const auto start    = std::chrono::steady_clock::now();
+    const auto answer   = data_of(_relay.ask(
+        to, std::to_string(CAPIO_CONTROL_REQUEST_PROBE) + " " + CAPIO_CONTROL_TARGET_SELF, bytes));
+    const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+    if (answer["received"].as<long>() != bytes) {
+        throw std::runtime_error("'" + to + "' did not receive the whole probe");
+    }
+    // The request and its reply also take a round trip, which is not the time of the bytes
+    const double alone = took.count() - rtt_us / 1e6;
+    data["to"]         = to;
+    data["bytes"]      = bytes;
+    data["seconds"]    = took.count();
+    data["rtt_us"]     = rtt_us;
+    data["mbit_s"]     = static_cast<double>(bytes) * 8 / 1e6 / (alone > 0 ? alone : took.count());
     return reply(std::move(data));
 }
 

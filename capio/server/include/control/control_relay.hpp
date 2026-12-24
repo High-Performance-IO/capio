@@ -1,0 +1,74 @@
+#ifndef CAPIO_SERVER_CONTROL_CONTROL_RELAY_HPP
+#define CAPIO_SERVER_CONTROL_CONTROL_RELAY_HPP
+
+#include <chrono>
+#include <condition_variable>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+
+/**
+ * @brief Carries control requests to the other servers over the backend, and their replies back, so
+ * that a monitor that reaches one server reaches them all.
+ *
+ * A request goes as CAPIO_SERVER_REQUEST_CONTROL "<id> <payload bytes> <request>", followed by the
+ * payload if there is one (a probe of the link). The other server runs it, and answers with
+ * CAPIO_SERVER_REQUEST_CONTROL_REPLY "<id> <bytes>", followed by the JSON of the reply. ask() waits
+ * on the thread that calls it. The remote listener never waits: it only hands the replies over with
+ * answer().
+ */
+class ControlRelay {
+    const std::chrono::milliseconds _timeout; ///< how long ask() waits for a reply
+
+    std::mutex _mutex;                ///< protects what follows
+    std::condition_variable _changed; ///< notified when a reply arrives, and by stop()
+    bool _stopping = false;           ///< set by stop()
+    long _next_id  = 1;               ///< the id of the next request
+    /// The requests that wait, by id, and the reply of each once it arrives
+    std::map<long, std::optional<std::string>> _waiting;
+
+  public:
+    /// @param timeout how long ask() waits for a reply
+    explicit ControlRelay(std::chrono::milliseconds timeout);
+
+    ControlRelay(const ControlRelay &)            = delete;
+    ControlRelay &operator=(const ControlRelay &) = delete;
+
+    /**
+     * @brief Run a request on another server, and wait for its reply
+     * @param node the node name of the server
+     * @param request the request, "<code> . <arguments>"
+     * @param payload_bytes how many bytes to send with it, which the other server only counts. The
+     * reply may then take 1 ms more for each KiB, so that a slow link can be measured.
+     * @return the JSON of the reply
+     * @throws std::runtime_error If @p node is not connected or does not answer in time, if the
+     * request is too long, or if the service stops.
+     */
+    std::string ask(const std::string &node, const std::string &request, long payload_bytes = 0);
+
+    /**
+     * @brief Hand over the reply to a request of ask()
+     * @param id the id of the request
+     * @param reply the JSON of the reply
+     * @return false if the request does not wait any more
+     */
+    bool answer(long id, std::string reply);
+
+    /// @brief Make every ask() fail, also the ones that wait
+    void stop();
+
+    /**
+     * @brief Run a request that another server relayed here and send it the reply, on a task of the
+     * thread manager: the request may itself wait for other servers. A server whose control service
+     * is off answers that it is.
+     * @param source the node name of the server that sent it
+     * @param id the id of the request on @p source
+     * @param request the request
+     * @param payload_bytes how many bytes came with it
+     */
+    static void serve(const std::string &source, long id, const std::string &request,
+                      long payload_bytes);
+};
+
+#endif // CAPIO_SERVER_CONTROL_CONTROL_RELAY_HPP
