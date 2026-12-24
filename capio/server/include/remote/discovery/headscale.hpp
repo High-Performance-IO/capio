@@ -3,27 +3,8 @@
 
 #include <string>
 #include <thread>
-#include <vector>
 
-/// @brief A node of the tailnet: another CAPIO server, or a machine that runs none.
-struct HeadscalePeer {
-    /// Name of the node in the tailnet, which connect_to() takes
-    std::string name;
-    /// Whether Headscale reports the node as connected
-    bool online = false;
-    /// Tags of the node, e.g. "tag:capio"
-    std::vector<std::string> tags;
-};
-
-/**
- * @brief Read the other nodes from the status of a tailnet node.
- *
- * @param json The status, as Backend::status() returns it
- * @param tag Tag of the nodes of interest, e.g. "tag:capio"; empty accepts every node
- * @return The nodes with @p tag
- * @throws std::runtime_error If @p json is not a status.
- */
-std::vector<HeadscalePeer> parse_tailnet_status(const std::string &json, const std::string &tag);
+#include "remote/tailnet_status.hpp"
 
 /**
  * @brief Build the token that the tailnet backend accepts in connect_to().
