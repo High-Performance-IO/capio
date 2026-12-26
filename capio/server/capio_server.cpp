@@ -26,6 +26,7 @@
 #include "client-manager/client_manager.hpp"
 #include "client-manager/request_manager.hpp"
 #include "common/requests.hpp"
+#include "control/control_service.hpp"
 #include "remote/backend.hpp"
 #include "remote/discovery.hpp"
 #include "storage/capio_file.hpp"
@@ -34,6 +35,7 @@
 #include "utils/types.hpp"
 
 ClientManager *client_manager;
+ControlService *control_service = nullptr;
 StorageManager *storage_manager;
 FsStorageManager *fs_storage_manager;
 Backend *backend;
@@ -87,6 +89,18 @@ int main(int argc, char **argv) {
     select_discovery_service();
     select_backend(argc, argv);
 
+    // Optional: when it is off, nothing of it is made. Without its token the server stops here,
+    // before it makes its shared memory or connects to another one
+    if (RuntimeConfiguration::get().getControlEnabled()) {
+        try {
+            ControlService::make();
+        } catch (const std::exception &error) {
+            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Control service failed: %s", error.what());
+            delete backend; // it ends the threads of MTCL, and leaves the tailnet
+            exit(EXIT_FAILURE);
+        }
+    }
+
     HomeNodeService::make(RuntimeConfiguration::get());
     RemoteReplies::make();
 
@@ -109,6 +123,10 @@ int main(int argc, char **argv) {
         // "/" is the CAPIO_DIR of the clients: an empty directory, local to every server. It
         // exists before the first request, of a client or of another server.
         storage_manager->createDirectory(getpid(), "/");
+
+        if (control_service != nullptr) {
+            control_service->start();
+        }
 
         // The handshake is over: the other servers can be listened to
         requests_thread = std::thread(ClientRequestManager::start);

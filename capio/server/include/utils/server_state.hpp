@@ -10,6 +10,7 @@
 
 class Backend;
 class ClientManager;
+class ControlService;
 class DiscoveryService;
 class FsStorageManager;
 class HomeNodeService;
@@ -18,6 +19,7 @@ class StorageManager;
 
 extern Backend *backend;                     ///< the connection to the other servers
 extern ClientManager *client_manager;        ///< the clients of this server, and their queues
+extern ControlService *control_service;      ///< the control service, nullptr when it is off
 extern DiscoveryService *discovery_service;  ///< how this server finds the others
 extern FsStorageManager *fs_storage_manager; ///< the files of the FS variant
 extern HomeNodeService *home_node_service;   ///< which server is the home of each file

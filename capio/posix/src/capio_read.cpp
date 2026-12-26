@@ -67,6 +67,11 @@ CPResult_t CapioRead::readMemory(int fd, void *buffer, off64_t count) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, buf=0x%08x, count=%ld)", fd, buffer, count);
 
     if (fd_table->isFile(fd)) {
+        const int flags = fd_table->flags(fd);
+        const int mode  = flags & O_ACCMODE;
+        if ((flags & O_PATH) != 0 || (mode != O_RDONLY && mode != O_RDWR)) {
+            return -EBADF;
+        }
         return cache->read(fd, buffer, count);
     } else {
         return CAPIO_TO_KERNEL;
@@ -79,6 +84,11 @@ CPResult_t CapioRead::readvMemory(int fd, const struct iovec *iov, int iovcnt) {
               iov->iov_len, iovcnt);
 
     if (fd_table->isFile(fd)) {
+        const int flags = fd_table->flags(fd);
+        const int mode  = flags & O_ACCMODE;
+        if ((flags & O_PATH) != 0 || (mode != O_RDONLY && mode != O_RDWR)) {
+            return -EBADF;
+        }
         LOG("fd %d exists and is a capio fd", fd);
         ssize_t tot_bytes = 0;
         LOG("iov setup completed. starting read request loop");

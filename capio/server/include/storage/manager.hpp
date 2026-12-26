@@ -303,6 +303,40 @@ class StorageManager {
      */
     std::vector<std::filesystem::path> getPaths() const;
 
+    /// @brief What a file is now
+    struct FileInfo {
+        std::string path;                      ///< its path in CAPIO_DIR
+        bool directory;                        ///< whether it is a directory
+        bool committed;                        ///< whether it is committed
+        off64_t size;                          ///< its logical size
+        off64_t stored;                        ///< how many of its bytes this server holds
+        std::vector<std::pair<int, int>> open; ///< the (tid, fd) that have it open
+    };
+
+    /**
+     * @brief Describe the files held. It waits for no transfer, so that it delays no client.
+     * @param prefix only the files whose path starts with it
+     * @param limit the most files described
+     * @return the first files by path, and whether there are more
+     */
+    std::pair<std::vector<FileInfo>, bool> files(const std::string &prefix, size_t limit) const;
+
+    /// @brief Some bytes of a file
+    struct FileBytes {
+        off64_t size;                                        ///< the logical size of the file
+        std::vector<std::pair<off64_t, std::string>> pieces; ///< its bytes, by offset
+    };
+
+    /**
+     * @brief Copy the bytes of a file that are here now. It waits for no transfer.
+     * @param path the path of the file
+     * @param offset the first byte
+     * @param count the number of bytes
+     * @return the bytes, or nothing if this server does not hold the file
+     * @throws std::runtime_error If @p path is a directory.
+     */
+    std::optional<FileBytes> peek(const std::string &path, off64_t offset, off64_t count) const;
+
     /**
      * @brief Removes a file from the storage map.
      *

@@ -196,7 +196,8 @@ also differ.
 - MPI is optional (`CAPIO_HAS_MPI`): server changes must still compile when MPI is not installed.
 - The tailnet backend is optional too: `CAPIO_ENABLE_TAILNET` (off by default) builds the backend and
   the `headscale` discovery, and `CAPIO_TAILNET_LIBTAILSCALE` the transport, which needs libtailscale
-  or Go to build it. The unit tests use a fake transport.
+  or Go to build it. The unit tests use a fake transport. `TailnetNode`, `TailnetIdentity` and
+  `tailnet_status` use no global of the server, so that capio-tools can compile them.
 - The `headscale` discovery works only with the tailnet backend, and is selected explicitly
   (`capio.discovery.selected: headscale`). It reads the list of machines from the tailnet node of the
   server, with no API key. The servers compare their workflow when they connect, so tags are only an
@@ -205,6 +206,21 @@ also differ.
   short connection, to open the tunnel (`TailnetBackend::must_knock`).
 - Each tailnet server keeps its identity in its own directory under `state_dir`, which may be on a file
   system that the servers share: two servers never use the same identity.
+- The control service (`capio/server/include/control/`) is off by default (`capio.control.enabled`), and a
+  server that does not enable it does no extra work for it. Its requests stay in their own classes
+  (`ControlService`, `ControlRequests`, `ControlRelay`), and are not client requests.
+- A server relays the control requests for another one over the backend (`ControlRelay`). Only the thread of
+  the monitor waits for the reply: the remote listener never does. The server that gets the request does
+  not ask for the token, as it trusts the other servers.
+- A monitor reaches the control service only over the backend: in the tailnet
+  (`capio.control.tailnet_port`), or over MTCL, where `MTCLBackend` keeps the monitors apart from the
+  servers and hands them to `ControlService::connect()`. There is no other socket. `CONFIG` hides the
+  options whose name is that of a secret (`is_secret`).
+- The threads of the control service read the state of the server while the request thread changes it: a getter
+  that they call copies under a lock (`ClientManager::clients()`, `StorageManager::files()`), and never waits
+  for a transfer.
+- A waiter that `RELEASE` can answer is started with `ThreadManager::startReleasable`: what it does before its
+  answer changes nothing that the client sees, so that a released client gets one answer.
 
 ## Comments
 

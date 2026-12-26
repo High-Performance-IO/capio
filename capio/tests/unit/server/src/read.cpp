@@ -125,6 +125,17 @@ class StreamingReadTest : public testing::Test {
         return offset;
     }
 
+    void expectSparseReadData() {
+        const auto &config = RuntimeConfiguration::get();
+        auto *data         = new SPSCQueue(SHM_SPSC_PREFIX_READ + std::to_string(CONSUMER_TID),
+                                           config.getCacheLines(), config.getCacheLineSize(),
+                                           CapioCLEngine::get().getWorkflowName());
+        std::vector<char> received(5, 'X');
+        data->read(received.data(), received.size());
+        const std::vector<char> expected{'\0', '\0', '\0', '\0', 'x'};
+        EXPECT_EQ(received, expected);
+    }
+
     // What a producer's write() of `count` bytes does on the server side.
     void produce(const off64_t count) {
         const std::vector<char> data(count, 'x');
@@ -250,6 +261,26 @@ TEST_F(StreamingReadTest, readOfFileCommittedWithoutDataReturnsEndOfFile) {
     // The producer closed the file without writing: the read ends at offset 0 (end of file).
     EXPECT_EQ(next_response(std::chrono::seconds(2)), 0);
     EXPECT_EQ(storage_manager->getFileOffset(CONSUMER_TID, FD), 0);
+}
+
+TEST_F(StreamingReadTest, readOfCommittedSparseFileZeroFillsHoles) {
+    CapioFile &file = storage_manager->get(path);
+    file.createBuffer(path, false);
+    file.read("x", 4);
+    file.setCommitted();
+
+    handle_local_read(CONSUMER_TID, FD, 5, false);
+    ASSERT_EQ(next_response(std::chrono::seconds(2)), 5);
+
+    expectSparseReadData();
+}
+
+TEST_F(StreamingReadTest, pendingReadOfSparseFileZeroFillsHoles) {
+    handle_local_read(CONSUMER_TID, FD, 5, false);
+    storage_manager->get(path).read("x", 4);
+
+    ASSERT_EQ(next_response(std::chrono::seconds(2)), 5);
+    expectSparseReadData();
 }
 
 // A descriptor that the server does not know is an error for the client, not the end of the server

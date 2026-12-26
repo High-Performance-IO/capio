@@ -18,7 +18,8 @@ namespace {
 const char *const STATUS = R"({"Self":{"DNSName":"my-host-1.capio.internal."},"Peer":{
     "nodekey:a":{"HostName":"other","DNSName":"my-host-2.capio.internal.","Online":true,"Tags":["tag:capio"]},
     "nodekey:b":{"HostName":"laptop","DNSName":"laptop.capio.internal.","Online":true},
-    "nodekey:c":{"HostName":"my-host-3","DNSName":"","Online":false,"Tags":["tag:capio"]}}})";
+    "nodekey:c":{"HostName":"my-host-3","DNSName":"","Online":false,"Tags":["tag:capio"]},
+    "nodekey:d":{"HostName":"capio-monitor-laptop","DNSName":"capio-monitor-laptop.capio.internal.","Online":true,"Tags":["tag:capio"]}}})";
 
 /// A backend that sees the tailnet from the inside
 class StatusBackend : public ConnectRecordingBackend {
@@ -74,6 +75,14 @@ struct Discovery {
 };
 
 } // namespace
+
+TEST(HeadscaleDiscoveryTest, theLoginAddressIsInTheStatus) {
+    EXPECT_EQ(tailnet_login_url(R"({"AuthURL":"https://hs/register/k?a=1\u0026b=2","Self":{}})"),
+              "https://hs/register/k?a=1&b=2");
+    EXPECT_EQ(tailnet_login_url(R"({"AuthURL":"","Self":{}})"), "");
+    EXPECT_EQ(tailnet_login_url(STATUS), "");
+    EXPECT_EQ(tailnet_login_url("not a status"), "");
+}
 
 TEST(HeadscaleDiscoveryTest, parsesTheStatusOfATailnetNode) {
     const auto peers = parse_tailnet_status(STATUS, "tag:capio");

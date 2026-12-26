@@ -18,6 +18,7 @@
 
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
+#include "remote/backend/tailnet/identity.hpp"
 #include "utils/runtime_configuration.hpp"
 
 /**
@@ -83,7 +84,7 @@ class TailnetBackend : public Backend {
     std::string workflow_name;
 
   private:
-    /// The Transport of the server, made with libtailscale (defined in tailnet_libtailscale.cpp)
+    /// The Transport of the server, over a TailnetNode (defined in tailnet_libtailscale.cpp)
     class LibtailscaleTransport;
 
     /// @brief A connection to a peer, with the state of the frame being read and the frames to
@@ -246,6 +247,14 @@ class TailnetBackend : public Backend {
 
     std::string status() override { return transport->status(); }
 
+    [[nodiscard]] bool hasNetwork() const override { return true; }
+
+    /// @brief Listen on @p port of the tailnet, with the transport of the backend
+    int listenService(unsigned int port) override { return transport->listen(port); }
+
+    /// @brief Accept a connection on a listener of listenService()
+    int acceptService(int listener) override { return transport->accept(listener); }
+
     void send_request(const char *message, int message_len, const std::string &target) override;
 
     void send_file(const char *message, int message_len, char *shm, long int nbytes,
@@ -258,43 +267,6 @@ class TailnetBackend : public Backend {
     /// Starts the connection, and does not wait for it
     /// @param target_token "tailnet:<tailnet host>:<port>"
     void connect_to(const std::string &target_token) override;
-};
-
-/**
- * @brief The name that a machine takes in the tailnet when none is configured.
- *
- * It is the first label of @p host_name as a valid DNS label: lower case letters, digits and '-',
- * at most 63 characters. A host name that gives nothing is "capio".
- */
-std::string tailnet_hostname_from(const std::string &host_name);
-
-/**
- * @brief The private directory where the node of one server keeps its identity.
- *
- * Servers may share the configured directory, on a shared file system, but two servers with one
- * identity are a single node for Headscale. So each has a subdirectory with its name, and locks it.
- */
-class TailnetIdentity {
-    std::string directory;
-    int lock_fd = -1;
-
-  public:
-    /**
-     * @brief Create the directory, if it is not there, and lock it.
-     * @param base Directory that the servers may share, as it is configured
-     * @param tailnet_hostname Name of the server in the tailnet, which is unique there
-     * @throws std::runtime_error If the directory cannot be created, or another server uses it.
-     */
-    TailnetIdentity(const std::string &base, const std::string &tailnet_hostname);
-
-    /// Leave the directory to the next server with this name
-    ~TailnetIdentity();
-
-    TailnetIdentity(const TailnetIdentity &)            = delete;
-    TailnetIdentity &operator=(const TailnetIdentity &) = delete;
-
-    /// @return The directory of this server, a subdirectory of the configured one
-    [[nodiscard]] const std::string &path() const { return directory; }
 };
 
 #endif // CAPIO_SERVER_REMOTE_BACKEND_TAILNET_HPP

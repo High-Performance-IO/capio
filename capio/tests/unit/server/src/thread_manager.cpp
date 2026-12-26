@@ -1,11 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstring>
 #include <functional>
 #include <future>
 #include <pthread.h>
+#include <stdexcept>
 #include <thread>
 
 #include "utils/thread_manager.hpp"
@@ -144,7 +146,8 @@ TEST(ThreadManagerTest, ATaskThatStopsTheManagerDoesNotWaitForItself) {
 TEST(ThreadManagerTest, TheServerHasOne) { EXPECT_EQ(&thread_manager(), &thread_manager()); }
 
 TEST(ThreadManagerTest, AWaiterIsNamedAfterItsRequest) {
-    EXPECT_EQ(thread_name("open", "/a/b", 1234, "its creation"),
+    EXPECT_EQ(thread_name("open", "/a/b", 1234, "its creation").client, 1234);
+    EXPECT_EQ(thread_name("open", "/a/b", 1234, "its creation").name,
               "open of /a/b by 1234: its creation");
     EXPECT_EQ(thread_name("read", "/a/b", std::string("node1"), "its data"),
               "read of /a/b for node1: its data");
@@ -158,4 +161,83 @@ TEST(PollBackoffTest, ThePauseDoublesUpToTheMaximum) {
         EXPECT_EQ(backoff.delay(), std::chrono::milliseconds(expected));
         backoff.wait();
     }
+}
+
+TEST(ThreadManagerTest, AReleasedWaiterDoesNotAnswer) {
+    ThreadManager manager;
+    std::promise<void> wake;
+    int answers = 0, releases = 0;
+    ASSERT_TRUE(manager.startReleasable(
+        {"waits", 7}, [&releases] { ++releases; }, [&wake] { wake.get_future().wait(); },
+        [&answers] { ++answers; }));
+    const auto waiter = manager.running().at(0);
+    EXPECT_EQ(waiter.client, 7);
+    EXPECT_TRUE(waiter.releasable);
+    EXPECT_FALSE(waiter.released);
+    manager.release(waiter.id);
+    EXPECT_EQ(releases, 1);
+    EXPECT_FALSE(manager.running().at(0).releasable);
+    EXPECT_TRUE(manager.running().at(0).released);
+    EXPECT_THROW(manager.release(waiter.id), std::runtime_error); // once only
+    wake.set_value();
+    EXPECT_TRUE(ends(manager));
+    EXPECT_EQ(answers, 0);
+    EXPECT_EQ(releases, 1);
+    EXPECT_THROW(manager.release(waiter.id), std::runtime_error); // it ended
+}
+
+TEST(ThreadManagerTest, AWaiterThatAnswersCannotBeReleased) {
+    ThreadManager manager;
+    std::promise<void> answering, end;
+    ASSERT_TRUE(manager.startReleasable(
+        "answers", [] { ADD_FAILURE() << "released"; }, [] {},
+        [&] {
+            answering.set_value();
+            end.get_future().wait();
+        }));
+    answering.get_future().wait();
+    EXPECT_FALSE(manager.running().at(0).releasable);
+    EXPECT_THROW(manager.release(manager.running().at(0).id), std::runtime_error);
+    end.set_value();
+    EXPECT_TRUE(ends(manager));
+}
+
+TEST(ThreadManagerTest, AWaiterWithoutAnAnswerForItCannotBeReleased) {
+    ThreadManager manager;
+    std::promise<void> wake;
+    const auto woken = wake.get_future().share();
+    std::atomic<int> answers{0};
+    ASSERT_TRUE(manager.startWaiter("plain", [woken] { woken.wait(); }));
+    ASSERT_TRUE(manager.startReleasable(
+        {"empty", 7}, nullptr, [woken] { woken.wait(); }, [&answers] { ++answers; }));
+    for (const auto &waiter : manager.running()) {
+        EXPECT_FALSE(waiter.releasable) << waiter.name;
+        EXPECT_THROW(manager.release(waiter.id), std::runtime_error) << waiter.name;
+    }
+    wake.set_value();
+    EXPECT_TRUE(ends(manager));
+    EXPECT_EQ(answers, 1);
+}
+
+TEST(ThreadManagerTest, AReleaseThatRacesWithTheAnswerAnswersOnce) {
+    ThreadManager manager;
+    int released = 0;
+    for (int i = 0; i < 2000; ++i) {
+        std::atomic<int> answers{0};
+        std::promise<void> wake;
+        ASSERT_TRUE(manager.startReleasable(
+            "races", [&answers] { ++answers; }, [&wake] { wake.get_future().wait(); },
+            [&answers] { ++answers; }));
+        const auto id = manager.running().at(0).id;
+        std::thread waker([&wake] { wake.set_value(); });
+        try {
+            manager.release(id);
+            ++released;
+        } catch (const std::runtime_error &) { // it was late
+        }
+        waker.join();
+        ASSERT_TRUE(ends(manager));
+        ASSERT_EQ(answers, 1);
+    }
+    RecordProperty("released", released);
 }

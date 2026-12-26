@@ -81,7 +81,7 @@ void handshake_named_handler(const char *const str) {
     const bool wrong_root =
         !wrong_variant && variant == CAPIO_VARIANT_FS && refuses_root(pid, app_name, capio_dir);
     const bool refused = wrong_variant || wrong_root;
-    client_manager->registerClient(tid, app_name, wait != 0 && !refused, pid);
+    client_manager->registerClient(tid, app_name, wait != 0 && !refused, pid, variant);
     if (wrong_variant) {
         client_manager->replyToClient(tid, CAPIO_REPLY_VARIANT_REFUSED);
     } else if (wrong_root) {

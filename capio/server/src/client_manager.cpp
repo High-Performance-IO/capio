@@ -27,22 +27,33 @@ void ClientManager::make() { client_manager = new ClientManager(); }
 
 ClientManager::ClientManager()
     : requests{SHM_COMM_CHAN_NAME, CAPIO_REQ_BUFF_CNT, CAPIO_REQ_MAX_SIZE,
-               CapioCLEngine::get().getWorkflowName()} {
+               CapioCLEngine::get().getWorkflowName()},
+      _keep_history(RuntimeConfiguration::get().getControlEnabled()) {
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_STATUS, "initialization completed.");
 }
 
 ClientManager::~ClientManager() { CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "teardown completed."); }
 
 void ClientManager::registerClient(pid_t tid, const std::string &app_name, const bool wait,
-                                   const pid_t pid) {
+                                   const pid_t pid, const char variant) {
     START_LOG(gettid(), "call(tid=%ld, app_name=%s, pid=%ld)", tid, app_name.c_str(), pid);
-    pids.insert_or_assign(tid, pid < 0 ? tid : pid); // an exec registers the thread again
-
     data_buffers.try_emplace(tid, SHM_SPSC_PREFIX_WRITE + std::to_string(tid),
                              SHM_SPSC_PREFIX_READ + std::to_string(tid),
                              CapioCLEngine::get().getWorkflowName());
     app_names.emplace(tid, app_name);
-    files_created_by_producer.emplace(tid, std::initializer_list<std::string>{});
+    {
+        const ClientInfo client{tid, pid < 0 ? tid : pid, app_name, variant};
+        const std::unique_lock lock(_clients_mutex);
+        _clients.insert_or_assign(tid, client); // an exec registers the thread again
+        files_created_by_producer.emplace(tid, std::initializer_list<std::string>{});
+        if (_keep_history) {
+            _closeHistory(tid); // the program before the exec
+            _history.push_back({client, std::chrono::system_clock::now(), std::nullopt});
+            if (_history.size() > _HISTORY_SIZE) {
+                _history.pop_front();
+            }
+        }
+    }
     files_created_by_app_name.emplace(app_name, std::initializer_list<std::string>{});
 
     {
@@ -58,20 +69,29 @@ void ClientManager::registerClient(pid_t tid, const std::string &app_name, const
     }(tid, app_name));
 
     if (wait) {
-        thread_manager().startWaiter(
-            "clone of " + std::to_string(tid) + ": its parent lets it continue",
-            [&, target_tid = tid]() {
+        const auto answer = [this, tid] { replyToClient(tid, 1); };
+        thread_manager().startReleasable(
+            {"clone of " + std::to_string(tid) + ": its parent lets it continue", tid}, answer,
+            [this, target_tid = tid] {
                 std::unique_lock<std::mutex> lock(mutex_thread_allowed_to_continue);
                 cv_thread_allowed_to_continue.wait(lock, [&, target_tid]() {
                     return std::find(thread_allowed_to_continue.begin(),
                                      thread_allowed_to_continue.end(),
                                      target_tid) != thread_allowed_to_continue.end();
                 });
-                this->replyToClient(target_tid, 1);
                 const auto it = std::find(thread_allowed_to_continue.begin(),
                                           thread_allowed_to_continue.end(), target_tid);
                 thread_allowed_to_continue.erase(it);
-            });
+            },
+            answer);
+    }
+}
+
+void ClientManager::_closeHistory(const pid_t tid) {
+    const auto client = std::find_if(_history.rbegin(), _history.rend(),
+                                     [tid](const PastClient &past) { return past.tid == tid; });
+    if (client != _history.rend() && !client->disconnected) {
+        client->disconnected = std::chrono::system_clock::now();
     }
 }
 
@@ -97,9 +117,13 @@ void ClientManager::removeClient(const pid_t tid) {
             thread_allowed_to_continue.end());
     }
     const std::string &app_name = this->getAppName(tid);
-    pids.erase(tid);
     remote_replies->forgetClient(tid);
-    files_created_by_producer.erase(tid);
+    {
+        const std::unique_lock lock(_clients_mutex);
+        _clients.erase(tid);
+        files_created_by_producer.erase(tid);
+        _closeHistory(tid);
+    }
     // The app keeps producing while one of its clients is alive
     if (std::none_of(files_created_by_producer.begin(), files_created_by_producer.end(),
                      [&](const auto &client) { return getAppName(client.first) == app_name; })) {
@@ -149,6 +173,7 @@ void ClientManager::registerProducedFile(const pid_t tid, std::string path) {
     START_LOG(gettid(), "call(tid=%ld, path=%s)", tid, path.c_str());
     if (const auto itm = files_created_by_producer.find(tid);
         itm != files_created_by_producer.end()) {
+        const std::unique_lock lock(_clients_mutex);
         itm->second.insert(path);
     } else {
         LOG("Error: tid is not present in files_created_by_producers map");
@@ -167,6 +192,7 @@ void ClientManager::registerProducedFile(const pid_t tid, std::string path) {
 void ClientManager::removeProducedFile(const pid_t tid, const std::filesystem::path &path) {
     if (const auto itm = files_created_by_producer.find(tid);
         itm != files_created_by_producer.end()) {
+        const std::unique_lock lock(_clients_mutex);
         itm->second.erase(path.c_str());
     }
 
@@ -212,6 +238,7 @@ void ClientManager::renameProducedFiles(const std::string &from, const std::stri
         }
         files.insert(moved.begin(), moved.end());
     };
+    const std::unique_lock lock(_clients_mutex);
     for (auto &[tid, files] : files_created_by_producer) {
         rename_in(files);
     }
@@ -226,6 +253,7 @@ void ClientManager::forgetProducedFiles(const std::string &path) {
             file = is_at_or_below(*file, path) ? files.erase(file) : std::next(file);
         }
     };
+    const std::unique_lock lock(_clients_mutex);
     for (auto &[tid, files] : files_created_by_producer) {
         forget_in(files);
     }
@@ -236,7 +264,9 @@ void ClientManager::forgetProducedFiles(const std::string &path) {
 
 const std::unordered_set<std::string> &ClientManager::getProducedFiles(const pid_t tid) const {
     START_LOG(gettid(), "call(tid=%ld)", tid);
-    return files_created_by_producer[tid];
+    static const std::unordered_set<std::string> none;
+    const auto files = files_created_by_producer.find(tid);
+    return files == files_created_by_producer.end() ? none : files->second;
 }
 
 const std::string &ClientManager::getAppName(const pid_t tid) const {
@@ -249,15 +279,42 @@ const std::string &ClientManager::getAppName(const pid_t tid) const {
 }
 
 pid_t ClientManager::getPid(const pid_t tid) const {
-    const auto pid = pids.find(tid);
-    return pid == pids.end() ? tid : pid->second;
+    const auto client = _clients.find(tid);
+    return client == _clients.end() ? tid : client->second.pid;
 }
 
 SPSCQueue &ClientManager::getClientToServerDataBuffers(const pid_t tid) {
     return data_buffers.at(tid).ClientToServer;
 }
 
-size_t ClientManager::getConnectedPosixClients() const { return data_buffers.size(); }
+size_t ClientManager::getConnectedPosixClients() const {
+    const std::shared_lock lock(_clients_mutex);
+    return _clients.size();
+}
+
+std::vector<ConnectedClient> ClientManager::clients() const {
+    START_LOG(gettid(), "call()");
+    std::vector<ConnectedClient> clients;
+    {
+        const std::shared_lock lock(_clients_mutex);
+        clients.reserve(_clients.size());
+        for (const auto &[tid, client] : _clients) {
+            const auto &files = files_created_by_producer.at(tid);
+            clients.push_back({client, {files.begin(), files.end()}});
+        }
+    }
+    for (auto &client : clients) {
+        std::sort(client.produced.begin(), client.produced.end());
+    }
+    std::sort(clients.begin(), clients.end(),
+              [](const auto &one, const auto &other) { return one.tid < other.tid; });
+    return clients;
+}
+
+std::vector<PastClient> ClientManager::history() const {
+    const std::shared_lock lock(_clients_mutex);
+    return {_history.begin(), _history.end()};
+}
 
 int ClientManager::readNextRequest(char *str) {
     char req[CAPIO_REQ_MAX_SIZE];
