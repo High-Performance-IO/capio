@@ -157,8 +157,18 @@ TEST_F(PathResolverTest, ARelativePathIsNotInsideAnAbsoluteOne) {
 TEST_F(PathResolverTest, RecognisesCapioPathsReachedThroughSymlinks) {
     const std::filesystem::path &capio_dir = PathResolver::capioDir();
     const std::filesystem::path inside_dir = capio_dir / "sym_inside";
-    const std::filesystem::path base =
-        std::filesystem::temp_directory_path() / ("capio_sym_test_" + std::to_string(getpid()));
+    const std::string name                 = "capio_sym_test_" + std::to_string(getpid());
+    std::filesystem::path parent           = std::filesystem::temp_directory_path();
+    if (PathResolver::isCapioPath(parent / name)) {
+        parent = "/var/tmp";
+    }
+    if (PathResolver::isCapioPath(parent / name)) {
+        parent = "/dev/shm";
+    }
+    if (PathResolver::isCapioPath(parent / name)) {
+        GTEST_SKIP() << "No writable temporary directory outside CAPIO_DIR";
+    }
+    const std::filesystem::path base           = parent / name;
     const std::filesystem::path link_to_capio  = base / "to_capio";
     const std::filesystem::path link_to_inside = base / "to_inside";
 
