@@ -15,6 +15,7 @@
 #include "calf/StlLogger.h"
 
 #include "common/control.hpp"
+#include "common/syscall.hpp"
 #include "remote/backend.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"

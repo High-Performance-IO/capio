@@ -6,6 +6,8 @@
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
+#include "common/syscall.hpp"
+
 std::uint64_t ThreadManager::enter(const Kind kind, ThreadLabel label,
                                    std::function<void()> on_release) {
     const std::lock_guard lock(_mutex);

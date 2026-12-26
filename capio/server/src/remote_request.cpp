@@ -1,4 +1,5 @@
 #include "common/constants.hpp"
+#include "common/syscall.hpp"
 #include "remote/backend.hpp"
 
 #include "calf/StlLogger.h"

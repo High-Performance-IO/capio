@@ -4,6 +4,7 @@
 #include "calf/StlLogger.h"
 
 #include "common/constants.hpp"
+#include "common/syscall.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/server_state.hpp"
 

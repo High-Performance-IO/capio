@@ -4,6 +4,7 @@
 
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
+#include "common/syscall.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/server_state.hpp"
 
