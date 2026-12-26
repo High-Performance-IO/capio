@@ -322,10 +322,9 @@ TEST(MTCLBackendTest, MalformedHandshakesAndFramesCloseTheirConnection) {
  * process because MTCL can be initialised only once in each process.
  */
 TEST(MTCLBackendTest, AClientThatWaitsForAServerThatLeavesGetsAnError) {
-    if (HostPlatform::isMacOS) {
-        GTEST_SKIP()
-            << "MTCL does not report a closed connection on macOS, where poll sets POLLHUP";
-    }
+#ifdef __APPLE__
+    GTEST_SKIP() << "MTCL does not report a closed connection on macOS, where poll sets POLLHUP";
+#endif
     EXPECT_EQ(run_in_child([] {
                   const std::string port = free_tcp_port();
                   MTCLBackend mtcl_backend("TCP", port, 1000);

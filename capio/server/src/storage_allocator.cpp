@@ -16,8 +16,7 @@
 
 namespace {
 
-// The NONE config returns early: it uses none of these
-#if !defined(CAPIO_MEMORY_CHECKS_NONE)
+#if !defined(CAPIO_MEMORY_CHECKS_NONE) // the NONE config returns early and uses none of these
 constexpr uint64_t kUnlimited            = UINT64_MAX;
 // cgroup v1 reports "no limit" as PAGE_COUNTER_MAX (~2^63), v2 as "max"
 constexpr uint64_t kV1UnlimitedThreshold = 1ULL << 62;
@@ -229,13 +228,15 @@ off64_t computeAllocableMemQuota(const off64_t requested_size) {
     return requested_size;
 #else
     const CgroupMem &cg = cgroup();
+
 #if defined(CAPIO_MEMORY_CHECKS_FAST)
-    const auto host_available = PosixMemory::available(false);
-    if (!host_available) {
+    const long pages     = sysconf(_SC_AVPHYS_PAGES);
+    const long page_size = sysconf(_SC_PAGE_SIZE);
+    if (pages < 0 || page_size < 0) {
         LOG("Unable to query free memory, using requested size");
         return requested_size;
     }
-    uint64_t mem_available = *host_available;
+    uint64_t mem_available = static_cast<uint64_t>(pages) * static_cast<uint64_t>(page_size);
     LOG("Host free memory is: %llu", static_cast<unsigned long long>(mem_available));
 
     uint64_t usage;
@@ -247,17 +248,22 @@ off64_t computeAllocableMemQuota(const off64_t requested_size) {
         mem_available = std::min(mem_available, cg_available);
     }
 #else // CAPIO_MEMORY_CHECKS_FULL (default)
-    const auto host_available = PosixMemory::available(true);
-    if (!host_available) {
-        LOG("Unable to query available memory, using requested size");
+    static const int meminfo_fd = ::open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
+
+    char buf[8192]; // memory.stat is the largest read: ~1.5 KB on v2, ~1 KB on v1
+    // MemAvailable is the third line: 256 bytes is enough
+    const std::string_view meminfo(
+        buf, static_cast<size_t>(std::max<ssize_t>(pread(meminfo_fd, buf, 256, 0), 0)));
+    uint64_t kb = 0;
+    if (!find_key(meminfo, "MemAvailable:", kb)) {
+        LOG("MemAvailable not found in /proc/meminfo, using requested size");
         return requested_size;
     }
-    uint64_t mem_available = *host_available;
+    uint64_t mem_available = kb * 1024;
     LOG("Host available memory is: %llu", static_cast<unsigned long long>(mem_available));
 
     uint64_t usage;
     if (cg.active() && pread_u64(cg.usage_fd, usage)) {
-        char buf[8192];        // memory.stat: ~1.5 KB on v2, ~1 KB on v1
         uint64_t inactive = 0; // missing memory.stat: treat no cache as reclaimable
         if (cg.stat_fd >= 0) {
             find_key({buf, pread_all(cg.stat_fd, buf, sizeof(buf))}, cg.inactive_key, inactive);

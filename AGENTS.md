@@ -17,14 +17,11 @@ when it writes or changes code. The file is a work in progress: it grows as more
   (`CAPIO_HAS_IO_URING`, `CLOSE_RANGE_CLOEXEC`).
 - `capio_server`, `capio_server_unit_tests` and `capio_memory_allocator_benchmark` also build and
   run on macOS, where `CAPIO_BUILD_POSIX` defaults to `OFF`; CI runs `macos-unit-tests` there.
-  `capio/common/platform.hpp` gives macOS the Linux names that it lacks (`gettid`, `off64_t`,
-  `st_mtim`, ...), so that the code is written as for Linux. A file that uses one of them includes it.
-  It is the only file with `#ifdef __APPLE__`: a call that differs is wrapped in a class there
-  (`PosixIpc`, `PosixIo`, `PosixSemaphore`, `PosixMemory`), and other code that depends on the system
-  tests `HostPlatform::isMacOS`.
-  Every `shm_open`, `sem_open` and unlink takes its name from `PosixIpc::name`, and a pipe is made
-  with `PosixIo::makePipe`. Shared and server code does not use `eventfd`, `pipe2`, `sem_init` nor
-  `sem_getvalue`.
+  The code is written with the calls and the names of Linux. `capio/common/platform.hpp` translates to
+  macOS those that it lacks, or that behave in another way there (`shm_open`, `sem_wait`, `mremap`,
+  `eventfd`, `gettid`, `off64_t`, ...), and adds nothing on Linux. A file that uses one of them includes
+  it. A difference between the systems goes in that file: other code, except the tests of what macOS
+  cannot do, has no `#ifdef __APPLE__`. macOS has no unnamed semaphores: the server does not use them.
 - On macOS, MTCL does not report that another server has left: a client that waits for it stays
   blocked.
 - Configure with `-DCAPIO_BUILD_TESTS=ON`. `-DCAPIO_LOG=ON` turns on logging, in Debug builds only.

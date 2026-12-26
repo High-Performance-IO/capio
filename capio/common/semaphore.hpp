@@ -44,7 +44,6 @@ class NamedSemaphore {
     sem_t *_sem;
     const bool _unlink_on_destroy; ///< Whether this object may unlink _name on destruction.
     const long _owner_tid;         ///< Thread that created this object; fork children skip unlink.
-    PosixSemaphore _calls;         ///< Calls on _sem that differ between the platforms.
 
   public:
     /**
@@ -60,8 +59,7 @@ class NamedSemaphore {
         START_LOG(capio_syscall(SYS_gettid), " call(name=%s, init_value=%d)", _name.c_str(),
                   init_value);
 
-        _sem = sem_open(PosixIpc::name(_name).c_str(), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR,
-                        init_value);
+        _sem = sem_open(_name.c_str(), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR, init_value);
         if (_sem == SEM_FAILED) {
             ERR_EXIT(" sem_open %s failed", _name.c_str());
         }
@@ -72,14 +70,14 @@ class NamedSemaphore {
     ~NamedSemaphore() {
         START_LOG(capio_syscall(SYS_gettid), "call()");
         // A named semaphore is closed, not destroyed: sem_destroy is for unnamed ones
-        if (!_calls.close(_sem)) {
+        if (sem_close(_sem) != 0) {
             ERR_EXIT_EXCEPT_CHOICE(false, " closing of semaphore %s failed", _name.c_str());
         }
         LOG(" Closed shared semaphore %s", _name.c_str());
         if (_unlink_on_destroy && capio_syscall(SYS_gettid) == _owner_tid) {
             // Another object of the same name, e.g. a queue attached to the one of the server, may
             // have unlinked it already: the name is gone either way
-            if (sem_unlink(PosixIpc::name(_name).c_str()) != 0 && errno != ENOENT) {
+            if (sem_unlink(_name.c_str()) != 0 && errno != ENOENT) {
                 ERR_EXIT_EXCEPT_CHOICE(false, " destruction of semaphore %s failed", _name.c_str());
             }
             LOG(" Unlinked shared semaphore %s", _name.c_str());
@@ -89,8 +87,11 @@ class NamedSemaphore {
     inline void lock() {
         START_LOG(capio_syscall(SYS_gettid), "call(name=%s)", _name.c_str());
 
-        if (!_calls.wait(_sem)) {
-            ERR_EXIT(" unable to acquire %s", _name.c_str());
+        // A signal handler interrupts sem_wait, SA_RESTART or not: wait again
+        while (sem_wait(_sem) == -1) {
+            if (errno != EINTR) {
+                ERR_EXIT(" unable to acquire %s", _name.c_str());
+            }
         }
     }
 
@@ -103,7 +104,6 @@ class NamedSemaphore {
     }
 };
 
-/// Unnamed semaphore. macOS has none: the constructor fails there
 class Semaphore {
   private:
     sem_t _sem{};

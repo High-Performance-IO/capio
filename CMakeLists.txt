@@ -52,7 +52,7 @@ option(CAPIO_ENABLE_TAILNET "Build the tailnet backend and the Headscale discove
 option(CAPIO_TAILNET_LIBTAILSCALE "With CAPIO_ENABLE_TAILNET: also build the libtailscale transport (needs libtailscale, or Go to build it)" ON)
 
 set(CAPIO_MEMORY_CHECKS "full" CACHE STRING
-        "Memory checks for CapioFile buffers: full (MemAvailable from /proc/meminfo or Mach VM statistics), fast (free memory via sysconf), none")
+        "Memory checks for CapioFile buffers: full (MemAvailable from /proc/meminfo; fast on macOS), fast (free memory via sysconf), none")
 set_property(CACHE CAPIO_MEMORY_CHECKS PROPERTY STRINGS full fast none)
 
 set(CAPIO_SANITIZERS "" CACHE STRING

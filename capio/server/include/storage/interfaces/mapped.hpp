@@ -68,7 +68,7 @@ struct MappedStorageInterface {
         if (_fd < 0 || ftruncate(_fd, new_size) == -1) {
             return false;
         }
-        void *const nb = PosixMemory::remap(_fd, data, _map_len, new_size);
+        void *const nb = mremap(data, _map_len, new_size, MREMAP_MAYMOVE);
         if (nb == MAP_FAILED) {
             return false;
         }

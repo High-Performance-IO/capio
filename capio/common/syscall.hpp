@@ -36,7 +36,7 @@ inline char *syscall_no_intercept_realpath(const char *path, char *resolved) {
 #define FS_MODE(...) __VA_ARGS__
 #endif
 #else
-#define capio_syscall platform_syscall
+#define capio_syscall syscall
 #define capio_realpath realpath
 #endif
 
