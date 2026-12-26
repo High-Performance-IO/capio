@@ -43,6 +43,9 @@ class CapioRemoteFile {
     /// leave CAPIO_DIR if @p newpath is empty. The home's answer completes the client's request.
     void rename(int tid, const std::filesystem::path &newpath) const;
 
+    /// @brief Ask the home to empty the file for client @p tid, whose answer completes the request.
+    void truncate(int tid) const;
+
     /// @brief Serve client @p tid from @p file, the copy kept here of the file: it answers if
     /// it holds the data, and otherwise asks the home, whose reply answers the client.
     void serve(CapioFile &file, int tid, int fd, off64_t count) const;

@@ -87,6 +87,10 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
                     return -ENOENT;
                 }
             }
+            if ((flags & O_TRUNC) != 0 && client_requests->truncate(fd) < 0) {
+                syscall_no_intercept(SYS_close, fd);
+                return -EIO;
+            }
             int actual_flags = flags & ~O_CLOEXEC;
             if ((flags & O_DIRECTORY) == O_DIRECTORY) {
                 actual_flags = actual_flags | O_LARGEFILE;

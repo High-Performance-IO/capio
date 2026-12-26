@@ -4,6 +4,7 @@
 #include <fcntl.h>
 
 #include "utils/cache.hpp"
+#include "utils/client_requests.hpp"
 #include "utils/common.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
@@ -22,6 +23,14 @@ CPResult_t CapioWrite::write(int fd, const void *buffer, off64_t count) {
             ERR_EXIT("Capio does not support writes bigger than "
                      "SSIZE_MAX yet");
         }
+        if ((flags & O_APPEND) != 0 && count > 0) {
+            cache->flushWrites();
+            const off64_t end = client_requests->seekEnd(fd);
+            if (end < 0) {
+                return -EIO;
+            }
+            cache->setOffset(fd, end);
+        }
 
         cache->write(fd, buffer, count);
 
@@ -33,9 +42,7 @@ CPResult_t CapioWrite::write(int fd, const void *buffer, off64_t count) {
 
 CPResult_t CapioWrite::writev(int fd, const struct iovec *iov, int iovcnt) {
     FS_MODE({ return CAPIO_TO_KERNEL; })
-    START_LOG(ThreadContext::currentTid(),
-              "call(fd=%d, iov.iov_base=0x%08x, iov.iov_len=%ld, iovcnt=%d)", fd, iov->iov_base,
-              iov->iov_len, iovcnt);
+    START_LOG(ThreadContext::currentTid(), "call(fd=%d, iov=0x%08x, iovcnt=%d)", fd, iov, iovcnt);
 
     if (fd_table->isFile(fd)) {
         const int flags = fd_table->flags(fd);
@@ -48,7 +55,11 @@ CPResult_t CapioWrite::writev(int fd, const struct iovec *iov, int iovcnt) {
         LOG("iov setup completed. starting write request loop");
         for (int i = 0; i < iovcnt; ++i) {
             if (iov[i].iov_len != 0) {
-                tot_bytes += *write(fd, iov[i].iov_base, iov[i].iov_len);
+                const off64_t bytes = *write(fd, iov[i].iov_base, iov[i].iov_len);
+                if (bytes < 0) {
+                    return tot_bytes > 0 ? tot_bytes : bytes;
+                }
+                tot_bytes += bytes;
             }
         }
         return tot_bytes;

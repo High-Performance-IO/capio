@@ -409,6 +409,9 @@ class CapioFile {
     /** @brief Explicitly sets the total file size. */
     void setRealFileSize(off64_t size);
 
+    /** @brief Empty the file and reset its logical size to zero. */
+    void truncate();
+
     /** @brief Marks that at least one write has occurred. */
     void registerFirstWrite();
 

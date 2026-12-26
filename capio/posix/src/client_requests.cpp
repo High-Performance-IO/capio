@@ -221,6 +221,14 @@ off64_t ClientRequests::open(const int fd, const std::filesystem::path &path) {
     return res;
 }
 
+off64_t ClientRequests::truncate(const int fd) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%ld, tid=%ld)", fd, _tid);
+    send(CAPIO_REQUEST_TRUNCATE, " %d", fd);
+    off64_t res;
+    _responses.read(&res);
+    return res;
+}
+
 off64_t ClientRequests::copyFileRange(const int fd_in, const int fd_out, const off64_t offset_in,
                                       const off64_t offset_out, const off64_t count) {
     START_LOG(ThreadContext::currentTid(),

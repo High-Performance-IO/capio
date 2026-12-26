@@ -98,10 +98,6 @@ CPResult_t CapioDirectory::rmdir(const std::string_view &pathname) {
             }
             return res;
         })
-        if (!fd_table->containsPath(path)) {
-            LOG("capio_files_path.find == end: ENOENT");
-            return -ENOENT;
-        }
         // The server replies 1 when it removed the directory and 2 when it had no such directory,
         // or asks to skip an excluded path. 1 is not rmdir's result: success is 0.
         off64_t res = client_requests->rmdir(path);
@@ -112,7 +108,9 @@ CPResult_t CapioDirectory::rmdir(const std::string_view &pathname) {
             LOG("res == 2: ENOENT");
             return -ENOENT;
         }
-        fd_table->removePath(path);
+        if (fd_table->containsPath(path)) {
+            fd_table->removePath(path);
+        }
         return 0;
     } else {
         return CAPIO_TO_KERNEL;

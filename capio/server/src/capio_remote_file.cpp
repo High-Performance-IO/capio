@@ -54,6 +54,16 @@ void CapioRemoteFile::unlink(const int tid) const {
     backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
 }
 
+void CapioRemoteFile::truncate(const int tid) const {
+    START_LOG(gettid(), "call(tid=%d, path=%s)", tid, _path.c_str());
+    const auto id = remote_replies->expect(tid, _home, RemoteReplies::ReplyFormat::NUMBER);
+    if (!id) {
+        return;
+    }
+    const std::string message = server_request(CAPIO_SERVER_REQUEST_TRUNCATE, _path, *id);
+    backend->send_request(message.c_str(), static_cast<int>(message.size()), _home);
+}
+
 void CapioRemoteFile::rename(const int tid, const std::filesystem::path &newpath) const {
     START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
               newpath.c_str());
