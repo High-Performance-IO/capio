@@ -154,6 +154,34 @@ TEST_F(PathResolverTest, ARelativePathIsNotInsideAnAbsoluteOne) {
     EXPECT_FALSE(PathResolver::isPrefix("/capio", "capio"));
 }
 
+TEST_F(PathResolverTest, RecognisesCapioPathsReachedThroughSymlinks) {
+    const std::filesystem::path &capio_dir = PathResolver::capioDir();
+    const std::filesystem::path inside_dir = capio_dir / "sym_inside";
+    const std::filesystem::path base =
+        std::filesystem::temp_directory_path() / ("capio_sym_test_" + std::to_string(getpid()));
+    const std::filesystem::path link_to_capio  = base / "to_capio";
+    const std::filesystem::path link_to_inside = base / "to_inside";
+
+    std::filesystem::remove_all(base);
+    ASSERT_TRUE(std::filesystem::create_directories(base));
+    ASSERT_EQ(mkdir(inside_dir.c_str(), S_IRWXU), 0);
+    ASSERT_EQ(symlink(capio_dir.c_str(), link_to_capio.c_str()), 0);
+    ASSERT_EQ(symlink(inside_dir.c_str(), link_to_inside.c_str()), 0);
+
+    // Symlink directly to CAPIO_DIR, with a non-existent file inside it.
+    EXPECT_EQ(PathResolver::posixRealpath(link_to_capio / "new_file"), capio_dir / "new_file");
+    // Symlink to a directory inside CAPIO_DIR.
+    EXPECT_EQ(PathResolver::posixRealpath(link_to_inside / "new_file"), inside_dir / "new_file");
+    // ".." after a symlink that lands inside CAPIO_DIR.
+    EXPECT_EQ(PathResolver::posixRealpath(link_to_inside / ".." / "other"), capio_dir / "other");
+    // Relative path reaching CAPIO_DIR through a symlink.
+    process_state->setCurrentDir(base);
+    EXPECT_EQ(PathResolver::posixRealpath("to_capio/rel_new"), capio_dir / "rel_new");
+
+    std::filesystem::remove_all(base);
+    EXPECT_EQ(rmdir(inside_dir.c_str()), 0);
+}
+
 TEST_F(PathResolverTest, ADescriptorThatTheKernelDoesNotNameHasNoDirectoryPath) {
     const int root = open("/", O_RDONLY | O_DIRECTORY);
     ASSERT_NE(root, -1);

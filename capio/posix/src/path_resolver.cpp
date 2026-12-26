@@ -103,25 +103,46 @@ std::filesystem::path PathResolver::posixRealpath(const std::filesystem::path &p
     START_LOG(ThreadContext::currentTid(), "call(path=%s)", pathname.c_str());
     // Relative paths start from CAPIO's working directory, which differs from the kernel's after
     // a chdir into a CAPIO directory. CAPIO paths have no symlinks, so they are resolved
-    // lexically; the kernel resolves the others.
-    // TODO: support symlinks: a path that reaches the CAPIO directory through one, or through
-    //  ".." after one, is not recognised as a CAPIO path.
-    const std::filesystem::path absolute =
-        normalPath(pathname.is_absolute() ? pathname : process_state->currentDir() / pathname);
+    // lexically; the kernel resolves symlinks outside CAPIO_DIR, including when a suffix under
+    // CAPIO_DIR does not exist yet on disk.
+    const std::filesystem::path joined =
+        pathname.is_absolute() ? pathname : process_state->currentDir() / pathname;
+    const std::filesystem::path absolute = normalPath(joined);
     if (isCapioPath(absolute)) {
         LOG("Computed CAPIO path = %s", absolute.c_str());
         return absolute;
     }
 
-    const std::unique_ptr<char, decltype(&free)> real_path(
-        capio_realpath(absolute.c_str(), nullptr), &free);
-    if (real_path == nullptr) {
-        LOG("realpath of %s failed: %s", absolute.c_str(), strerror(errno));
-        // An absolute path is returned as it is, a relative one that does not resolve is not.
-        return pathname.is_absolute() ? absolute : std::filesystem::path{};
+    // Walk up the non-normalized path so ".." after a symlink is resolved against its target.
+    std::filesystem::path prefix = joined;
+    std::filesystem::path suffix;
+    while (!prefix.empty()) {
+        if (prefix.filename() == ".") {
+            prefix = prefix.parent_path();
+            continue;
+        }
+        const std::unique_ptr<char, decltype(&free)> real_path(
+            capio_realpath(prefix.c_str(), nullptr), &free);
+        if (real_path != nullptr) {
+            const std::filesystem::path resolved =
+                suffix.empty() ? normalPath(real_path.get())
+                               : normalPath(std::filesystem::path(real_path.get()) / suffix);
+            if (suffix.empty() || isCapioPath(resolved)) {
+                LOG("Computed realpath = %s", resolved.c_str());
+                return resolved;
+            }
+            break;
+        }
+        if ((errno != ENOENT && errno != ENOTDIR) || prefix == prefix.root_path()) {
+            break;
+        }
+        suffix = suffix.empty() ? prefix.filename() : prefix.filename() / suffix;
+        prefix = prefix.parent_path();
     }
-    LOG("Computed realpath = %s", real_path.get());
-    return {real_path.get()};
+
+    LOG("realpath of %s failed: %s", absolute.c_str(), strerror(errno));
+    // An absolute path is returned as it is, a relative one that does not resolve is not.
+    return pathname.is_absolute() ? absolute : std::filesystem::path{};
 }
 
 std::filesystem::path PathResolver::absolute(const std::filesystem::path &path) {
