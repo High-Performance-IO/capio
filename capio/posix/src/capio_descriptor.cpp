@@ -82,6 +82,9 @@ long CapioDescriptor::fcntlLock(int fd, int cmd, struct flock *lock) {
     if (lock == nullptr) {
         return -EFAULT;
     }
+    if (lock->l_whence != SEEK_SET && lock->l_whence != SEEK_CUR && lock->l_whence != SEEK_END) {
+        return -EINVAL;
+    }
     bool get = cmd == F_GETLK;
 #ifdef F_OFD_GETLK
     get            = get || cmd == F_OFD_GETLK;

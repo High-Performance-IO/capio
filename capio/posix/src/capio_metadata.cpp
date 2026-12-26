@@ -16,9 +16,12 @@
 
 CPResult_t CapioMetadata::changeMetadata(int dirfd, const char *pathname, int flags,
                                          const mode_t mode, const uid_t uid, const gid_t gid) {
-    START_LOG(ThreadContext::currentTid(), "call(dirfd=%d, pathname=%s, flags=%X)", dirfd, pathname,
-              flags);
+    START_LOG(ThreadContext::currentTid(), "call(dirfd=%d, pathname=%s, flags=%X)", dirfd,
+              pathname == nullptr ? "(null)" : pathname, flags);
 
+    if (pathname == nullptr) {
+        return -EFAULT;
+    }
     if (pathname[0] == '\0' && (flags & AT_EMPTY_PATH)) {
         if (!fd_table->isFile(dirfd)) {
             return CAPIO_TO_KERNEL;
