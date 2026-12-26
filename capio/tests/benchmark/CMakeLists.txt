@@ -39,7 +39,10 @@ endif ()
 #####################################
 # Link libraries
 #####################################
-target_link_libraries(${TARGET_NAME} PRIVATE pthread rt stdc++fs)
+if (NOT APPLE)
+    set(_capio_linux_libs rt stdc++fs)
+endif ()
+target_link_libraries(${TARGET_NAME} PRIVATE pthread ${_capio_linux_libs})
 
 #####################################
 # Configure tests

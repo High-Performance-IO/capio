@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -32,12 +33,13 @@ ProcessState::ProcessState(const long tid)
 FileDescriptorTable &ProcessState::getFdTable() { return _fdTable; }
 
 const char *ProcessState::appName() {
-    static const char *capio_app_name = std::getenv("CAPIO_APP_NAME");
-
-    if (capio_app_name == nullptr) {
-        return CAPIO_DEFAULT_APP_NAME;
-    }
-    return capio_app_name;
+    // A copy: the program may change its environment, and the string of getenv with it. Never
+    // destroyed: system calls are handled also after the static objects are gone
+    static const std::string &app_name = *new std::string([] {
+        const char *value = std::getenv("CAPIO_APP_NAME");
+        return value != nullptr ? value : CAPIO_DEFAULT_APP_NAME;
+    }());
+    return app_name.c_str();
 }
 
 void ProcessState::announceInheritedDescriptorsFs() {

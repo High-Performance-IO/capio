@@ -13,7 +13,7 @@ concurrency:
 permissions:
   contents: read
 # The stages run one after the other, and a failure stops the ones that follow:
-#   1. unit-tests, docker-check, multinode-tests, tailnet-tests
+#   1. unit-tests, macos-unit-tests, docker-check, multinode-tests, tailnet-tests
 #   2. coverage
 #   3. format-check, codespell-check
 #   4. doxygen, sanitizers, memory-allocator-benchmark
@@ -249,6 +249,41 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # Only the server, its unit tests and the allocator benchmark are built on macOS (no POSIX
+  # interception library). Runs on the latest available macOS runner only.
+  macos-unit-tests:
+    name: "Build and test the server on macOS"
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: "Install packages"
+        run: |
+          command -v ninja >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ninja
+          command -v cmake >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
+      - name: "Build"
+        run: |
+          cmake -DCMAKE_BUILD_TYPE=Release -DCAPIO_BUILD_TESTS=ON -G Ninja -B ../build -S "$GITHUB_WORKSPACE"
+          cmake --build ../build -j "$(sysctl -n hw.ncpu)"
+      - name: "Run server unit tests and server smoke check"
+        timeout-minutes: 12
+        env:
+          CAPIO_LOG_LEVEL: -1
+        run: |
+          ../build/capio/tests/unit/server/capio_server_unit_tests \
+            --gtest_break_on_failure \
+            --gtest_print_time=1
+
+          ../build/capio/server/capio_server --genconf > /dev/null
+          printf '{"name": "CAPIO_MACOS_CI", "IO_Graph": []}\n' > test_config.json
+          ../build/capio/server/capio_server -o capiocl.config_path="$PWD/test_config.json" &
+          SERVER=$!
+          sleep 3
+          kill -0 "$SERVER"
+          kill -TERM "$SERVER"
+          wait "$SERVER"
+
   docker-check:
     name: "Check Docker image"
     needs: changes
@@ -420,7 +455,7 @@ jobs:
   # ----------------------------------------------------------------------------
   coverage:
     name: "Upload coverage to Codecov"
-    needs: [ unit-tests, docker-check, multinode-tests, tailnet-tests ]
+    needs: [ unit-tests, macos-unit-tests, docker-check, multinode-tests, tailnet-tests ]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

@@ -15,6 +15,15 @@ when it writes or changes code. The file is a work in progress: it grows as more
   CI builds with GCC 12-16 and Clang 13-23 on both x86_64 and aarch64: code cannot assume x86-only
   system calls (`SYS_open`, `SYS_fork`, `SYS_unlink`, ...) or newer kernel headers without guards
   (`CAPIO_HAS_IO_URING`, `CLOSE_RANGE_CLOEXEC`).
+- `capio_server`, `capio_server_unit_tests` and `capio_memory_allocator_benchmark` also build and
+  run on macOS, where `CAPIO_BUILD_POSIX` defaults to `OFF`; CI runs `macos-unit-tests` there.
+  The code is written with the calls and the names of Linux. `capio/common/platform.hpp` translates to
+  macOS those that it lacks, or that behave in another way there (`shm_open`, `sem_wait`, `mremap`,
+  `eventfd`, `gettid`, `off64_t`, ...), and adds nothing on Linux. A file that uses one of them includes
+  it. A difference between the systems goes in that file: other code, except the tests of what macOS
+  cannot do, has no `#ifdef __APPLE__`. macOS has no unnamed semaphores: the server does not use them.
+- On macOS, MTCL does not report that another server has left: a client that waits for it stays
+  blocked.
 - Configure with `-DCAPIO_BUILD_TESTS=ON`. `-DCAPIO_LOG=ON` turns on logging, in Debug builds only.
   With `-DCAPIO_SANITIZERS=address,undefined`, `capio_enable_sanitizers` instruments `capio_server`,
   `capio_posix_unit_tests` and `capio_server_unit_tests` directly, not the preloaded client

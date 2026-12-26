@@ -19,6 +19,7 @@
 #include "common/queue.hpp"
 #include "common/semaphore.hpp"
 #include "common/shm.hpp"
+#include "utils/shm_canary.hpp"
 
 namespace {
 
@@ -63,6 +64,7 @@ TEST(SemaphoreTest, ANamedSemaphoreCountsAndIsRemovedWithItsObject) {
     EXPECT_EQ(errno, ENOENT);
 }
 
+#ifndef __APPLE__ // it has no unnamed semaphores, and no largest value
 TEST(SemaphoreTest, InvalidSemaphoresAreRefused) {
     EXPECT_THROW(NamedSemaphore("/no/slashes/inside", 0), std::runtime_error);
     EXPECT_THROW(Semaphore(static_cast<unsigned>(SEM_VALUE_MAX) + 1), std::runtime_error);
@@ -72,12 +74,14 @@ TEST(SemaphoreTest, InvalidSemaphoresAreRefused) {
     Semaphore unnamed(SEM_VALUE_MAX);
     EXPECT_THROW(unnamed.unlock(), std::runtime_error);
 }
+#endif
 
 /*
  * A signal handler interrupts sem_wait even with SA_RESTART: a CAPIO thread waiting on a
  * semaphore must go on waiting, not fail. In children, as the handler is for the whole process.
  */
 TEST(SemaphoreTest, ALockInterruptedByASignalWaitsAgain) {
+#ifndef __APPLE__ // it has no unnamed semaphores
     EXPECT_EQ(run_in_child([] {
                   Semaphore semaphore(0);
                   std::atomic_bool released = false;
@@ -89,6 +93,7 @@ TEST(SemaphoreTest, ALockInterruptedByASignalWaitsAgain) {
                   EXPECT_TRUE(released);
               }),
               0);
+#endif
     EXPECT_EQ(run_in_child([] {
                   NamedSemaphore semaphore(unique_name("sem"), 0);
                   std::atomic_bool released = false;
@@ -202,3 +207,29 @@ TEST(EnvironmentTest, TheCacheSettingsAndTheWorkflowNameComeFromTheEnvironment) 
               }),
               0);
 }
+
+TEST(ShmCanaryTest, ACanaryIsRefusedWhileItsServerRuns) {
+    EXPECT_THROW(CapioShmCanary(""), std::runtime_error);
+    const std::string workflow = unique_name("canary");
+    const CapioShmCanary live(workflow);
+    EXPECT_THROW(CapioShmCanary{workflow}, std::runtime_error);
+}
+
+TEST(SemaphoreTest, ADestroyedSemaphoreReleasesItsDescriptor) {
+    const int before = dup(0);
+    close(before);
+    for (int i = 0; i < 10; ++i) {
+        NamedSemaphore semaphore(unique_name("sem"), 0);
+    }
+    const int after = dup(0);
+    close(after);
+    EXPECT_EQ(before, after);
+}
+
+#ifdef __APPLE__ // on Linux the user removes the canary from /dev/shm
+TEST(ShmCanaryTest, TheCanaryOfAnEndedServerIsReplaced) {
+    const std::string workflow = unique_name("canary");
+    ASSERT_EQ(run_in_child([&workflow] { new CapioShmCanary(workflow); }), 0); // never removed
+    EXPECT_NO_THROW(CapioShmCanary{workflow});
+}
+#endif

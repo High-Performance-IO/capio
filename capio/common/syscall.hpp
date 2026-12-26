@@ -1,7 +1,9 @@
 #ifndef CAPIO_COMMON_SYSCALL_HPP
 #define CAPIO_COMMON_SYSCALL_HPP
 
-#include <syscall.h>
+#include <sys/syscall.h>
+
+#include "common/platform.hpp"
 
 #ifdef __CAPIO_POSIX
 

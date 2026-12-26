@@ -105,14 +105,15 @@ void mkdir_handler(const char *const str);
 /* ---------------------------------------------------------------- open */
 
 void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bool is_creat,
-                          off64_t offset, mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED);
+                          off64_t offset,
+                          mode_t mode = static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED));
 
 /// @brief @p mode: the permissions of the file, if this creates it
 void handle_create(int tid, int fd, const std::filesystem::path &path,
-                   mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED);
+                   mode_t mode = static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED));
 
 void handle_create_exclusive(int tid, int fd, const std::filesystem::path &path,
-                             mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED);
+                             mode_t mode = static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED));
 
 void handle_open(int tid, int fd, const std::filesystem::path &path);
 

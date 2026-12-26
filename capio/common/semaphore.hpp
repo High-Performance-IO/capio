@@ -6,6 +6,8 @@
 
 #include <utility>
 
+#include "common/syscall.hpp"
+
 #ifdef __CAPIO_POSIX
 #include "calf/SyscallLogger.h"
 #else

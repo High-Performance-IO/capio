@@ -112,9 +112,9 @@ class TestClient {
         client_manager->registerClient(tid, "test-client");
         const std::string channel = SHM_COMM_CHAN_NAME_RESP + std::to_string(tid);
         const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
-        // Not deleted: its destructor would unlink the shared memory that client_manager owns
-        responses =
-            new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t), workflow_name);
+        // It does not unlink the shared memory, that client_manager owns
+        responses = new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t),
+                                              workflow_name, false);
         available = sem_open((workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
         EXPECT_NE(available, SEM_FAILED);
     }
@@ -125,6 +125,7 @@ class TestClient {
             responses->read(&ignored);
         }
         sem_close(available);
+        delete responses;
         client_manager->removeClient(tid);
     }
 

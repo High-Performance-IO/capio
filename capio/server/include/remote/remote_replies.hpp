@@ -7,6 +7,8 @@
 #include <sys/types.h>
 #include <unordered_map>
 
+#include "common/platform.hpp"
+
 /**
  * @brief Keeps track of the clients that are blocked until another server replies.
  *

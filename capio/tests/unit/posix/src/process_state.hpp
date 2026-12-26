@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <filesystem>
 
 #include <fcntl.h>
@@ -126,6 +127,18 @@ TEST_F(AppNameDeathTest, WithNoNameTheDefaultOneIsUsed) {
     unsetenv("CAPIO_APP_NAME");
     EXPECT_EXIT(exitChild(std::string(ProcessState::appName()) == CAPIO_DEFAULT_APP_NAME ? 0 : 1),
                 testing::ExitedWithCode(0), "");
+}
+
+TEST_F(AppNameDeathTest, TheNameDoesNotFollowTheEnvironment) {
+    setenv("CAPIO_APP_NAME", "an_app", 1);
+    EXPECT_EXIT(
+        {
+            const char *const name = ProcessState::appName();
+            // The string of getenv may be written over
+            std::strcpy(std::getenv("CAPIO_APP_NAME"), "other");
+            exitChild(std::string(name) == "an_app" ? 0 : 1);
+        },
+        testing::ExitedWithCode(0), "");
 }
 
 #endif // CAPIO_TEST_UNIT_POSIX_PROCESS_STATE_HPP
