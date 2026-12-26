@@ -29,6 +29,9 @@ bool CapioProcess::isLastThreadFs() {
 }
 
 void CapioProcess::exitThread(const bool whole_process) {
+    if (thread_context == nullptr || cache == nullptr || client_requests == nullptr) {
+        return;
+    }
     START_LOG(ThreadContext::currentTid(), "call(whole_process=%s)",
               whole_process ? "true" : "false");
 
@@ -44,6 +47,9 @@ void CapioProcess::exitThread(const bool whole_process) {
         }
     })
     client_requests->exitGroup();
+    if (!whole_process) {
+        ThreadContext::destroy();
+    }
 }
 
 CPResult_t CapioProcess::fork() {

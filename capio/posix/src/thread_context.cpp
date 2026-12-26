@@ -48,14 +48,6 @@ void ThreadContext::initialize(const bool wait) {
     cache           = &thread_context->getCache();
     client_requests = &thread_context->getRequests();
 
-    // Register teardown on thread exit for this thread. A forked child replaces its inherited
-    // context safely because Queue and NamedSemaphore only unlink when called by their owner tid.
-    struct ThreadContextGuard {
-        ~ThreadContextGuard() { ThreadContext::destroy(); }
-    };
-    static thread_local ThreadContextGuard guard;
-    (void) guard;
-
     client_requests->handshake(pid, capio_app_name, wait);
     LOG("Starting child thread %d", tid);
     syscall_no_intercept_flag = flag_was_set;
