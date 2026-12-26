@@ -192,24 +192,19 @@ TEST_F(StorageManagerTestEnvironment, addFileAndAddDirectoryMakeTheKindTheyAreNa
 }
 
 TEST_F(StorageManagerTestEnvironment, aNewFileHasTheInitialSizeOfTheConfiguration) {
-    // CAPIO_FILE_INIT_SIZE is read with the configuration, so in a child that sets its own (#326)
-    EXPECT_EQ(run_in_child([] {
-                  setenv("CAPIO_FILE_INIT_SIZE", "4096", 1);
-                  RuntimeConfiguration::set(RuntimeConfiguration());
-
-                  EXPECT_EQ(StorageManager::initialFileSize("/sized"), 4096U);
-                  CapioFile &file = storage_manager->addFile("/sized");
-                  file.createBuffer("/sized", false);
-                  EXPECT_EQ(file.getBufSize(), 4096);
-
-                  // An explicit size wins
-                  CapioFile &explicit_size = storage_manager->addFile("/sized_explicitly", 16);
-                  explicit_size.createBuffer("/sized_explicitly", false);
-                  EXPECT_EQ(explicit_size.getBufSize(), 16);
-              }),
-              0);
+    // CAPIO-CL supplies the initial size per file (#326), defaulting to 4 GiB.
     EXPECT_EQ(StorageManager::initialFileSize("/sized"),
-              static_cast<size_t>(RuntimeConfiguration::get().getFileInitialSize()));
+              capiocl::engine::CapioCLEntry::DEFAULT_INITIAL_SIZE);
+    const_cast<capiocl::engine::Engine &>(CapioCLEngine::get()).setInitialSize("/sized", 4096);
+    EXPECT_EQ(StorageManager::initialFileSize("/sized"), 4096U);
+    CapioFile &file = storage_manager->addFile("/sized");
+    file.createBuffer("/sized", false);
+    EXPECT_EQ(file.getBufSize(), 4096);
+
+    // An explicit size wins
+    CapioFile &explicit_size = storage_manager->addFile("/sized_explicitly", 16);
+    explicit_size.createBuffer("/sized_explicitly", false);
+    EXPECT_EQ(explicit_size.getBufSize(), 16);
 }
 
 #endif // CAPIO_STORAGE_MANAGER_TEST_HPP

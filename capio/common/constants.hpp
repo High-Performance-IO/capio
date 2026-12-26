@@ -195,8 +195,6 @@ constexpr char CAPIO_SERVER_CONFIG_CONTROL_RELAY_TIMEOUT_HELP[] =
 constexpr char CAPIO_SERVER_CONFIG_CONTINUE_ON_ERROR_HELP[] =
     "For debugging only: keep running after a fatal error instead of stopping. Needs a build "
     "with -DCAPIO_LOG=TRUE. What happens after a fatal error is undefined.";
-constexpr char CAPIO_SERVER_CONFIG_FILE_INITIAL_SIZE_HELP[] =
-    "Bytes reserved for every new file. Bigger values avoid reallocations but use more memory.";
 constexpr char CAPIO_SERVER_CONFIG_PREFETCH_DATA_SIZE_HELP[] =
     "Smallest amount of data, in bytes, moved in one transfer between nodes. 0 turns "
     "prefetching off.";
