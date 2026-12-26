@@ -64,7 +64,6 @@ class RuntimeConfiguration final {
 
     [[nodiscard]] long getCacheLines() const;
     [[nodiscard]] long getCacheLineSize() const;
-    [[nodiscard]] off64_t getFileInitialSize() const;
     [[nodiscard]] off64_t getPrefetchDataSize() const;
 
     [[nodiscard]] const std::string &getDiscoveryType() const;

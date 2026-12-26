@@ -227,7 +227,7 @@ CapioFile &StorageManager::addDirectory(const std::filesystem::path &path) {
 
 size_t StorageManager::initialFileSize(const std::filesystem::path &path) {
     START_LOG(gettid(), "call(path=%s)", path.c_str());
-    return RuntimeConfiguration::get().getFileInitialSize();
+    return CapioCLEngine::get().getInitialSize(path);
 }
 
 CapioFile &StorageManager::_add(const std::filesystem::path &path, bool is_dir, size_t init_size) {

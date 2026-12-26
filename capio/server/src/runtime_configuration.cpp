@@ -52,12 +52,6 @@ const std::vector<Option> &options() {
         {"capio.root", std::string{""}, CAPIO_SERVER_CONFIG_ROOT_HELP},
         {"capio.metadata_dir", std::string{""}, CAPIO_SERVER_CONFIG_METADATA_DIR_HELP,
          "CAPIO_METADATA_DIR"},
-        {"capio.storage.file_initial_size",
-         static_cast<long long>(CAPIO_DEFAULT_FILE_INITIAL_SIZE),
-         CAPIO_SERVER_CONFIG_FILE_INITIAL_SIZE_HELP,
-         "CAPIO_FILE_INIT_SIZE",
-         {},
-         1},
         {"capio.storage.prefetch_data_size",
          0LL,
          CAPIO_SERVER_CONFIG_PREFETCH_DATA_SIZE_HELP,
@@ -565,10 +559,6 @@ long RuntimeConfiguration::getCacheLineSize() const {
     return value<long long>("capio.cache.line_size");
 }
 
-off64_t RuntimeConfiguration::getFileInitialSize() const {
-    return value<long long>("capio.storage.file_initial_size");
-}
-
 off64_t RuntimeConfiguration::getPrefetchDataSize() const {
     return value<long long>("capio.storage.prefetch_data_size");
 }
@@ -714,7 +704,7 @@ void RuntimeConfiguration::writeTemplate(std::ostream &output) {
     // The option that starts each group of the template, and the heading of the group
     static const std::map<std::string, std::string> titles = {
         {"capio.root", CAPIO_SERVER_CONFIG_TITLE_FILES},
-        {"capio.storage.file_initial_size", CAPIO_SERVER_CONFIG_TITLE_STORAGE},
+        {"capio.storage.prefetch_data_size", CAPIO_SERVER_CONFIG_TITLE_STORAGE},
         {"capio.cache.lines", CAPIO_SERVER_CONFIG_TITLE_CACHE},
         {"capio.discovery.selected", CAPIO_SERVER_CONFIG_TITLE_DISCOVERY},
         {"capio.backend.selected", CAPIO_SERVER_CONFIG_TITLE_BACKEND},

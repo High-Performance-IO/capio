@@ -264,9 +264,8 @@ class StorageManager {
     CapioFile &addDirectory(const std::filesystem::path &path);
 
     /**
-     * @brief The initial size of the buffer of the regular file @p path: the one set with
-     * CAPIO_FILE_INIT_SIZE, or CAPIO_DEFAULT_FILE_INITIAL_SIZE. CAPIO-CL has no initial size per
-     * file yet (#326): once it has, it is read here.
+     * @brief The initial size of the buffer of the regular file @p path, read from CAPIO-CL
+     * (storage.initial_size, defaulting to 4 GiB).
      *
      * @param path The path of the file.
      * @return The initial size of the buffer, in bytes.
