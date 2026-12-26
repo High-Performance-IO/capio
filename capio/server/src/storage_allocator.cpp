@@ -9,6 +9,9 @@
 #include <string_view>
 #include <sys/mman.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
@@ -16,7 +19,8 @@
 
 namespace {
 
-#if !defined(CAPIO_MEMORY_CHECKS_NONE) // the NONE config returns early and uses none of these
+// The NONE config returns early and macOS has no cgroups: they use none of these
+#if !defined(CAPIO_MEMORY_CHECKS_NONE) && !defined(__APPLE__)
 constexpr uint64_t kUnlimited            = UINT64_MAX;
 // cgroup v1 reports "no limit" as PAGE_COUNTER_MAX (~2^63), v2 as "max"
 constexpr uint64_t kV1UnlimitedThreshold = 1ULL << 62;
@@ -199,7 +203,7 @@ const CgroupMem &cgroup() {
     return cg;
 }
 
-#endif // !CAPIO_MEMORY_CHECKS_NONE
+#endif // !CAPIO_MEMORY_CHECKS_NONE && !__APPLE__
 
 } // namespace
 
@@ -227,8 +231,21 @@ off64_t computeAllocableMemQuota(const off64_t requested_size) {
     LOG("Memory checks disabled for CapioFiles. returning requested size...");
     return requested_size;
 #else
+#if defined(__APPLE__) // neither /proc/meminfo nor _SC_AVPHYS_PAGES: the counts of the Mach kernel
+    static const mach_port_t host = mach_host_self(); // each call would take one more reference
+    vm_statistics64_data_t vm{};
+    mach_msg_type_number_t vm_count = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &vm_count) !=
+        KERN_SUCCESS) {
+        LOG("Unable to query free memory, using requested size");
+        return requested_size;
+    }
+    // free_count includes the speculative pages
+    const uint64_t mem_available = (static_cast<uint64_t>(vm.free_count) + vm.inactive_count) *
+                                   static_cast<uint64_t>(getpagesize());
+    LOG("Host available memory is: %llu", static_cast<unsigned long long>(mem_available));
+#else
     const CgroupMem &cg = cgroup();
-
 #if defined(CAPIO_MEMORY_CHECKS_FAST)
     const long pages     = sysconf(_SC_AVPHYS_PAGES);
     const long page_size = sysconf(_SC_PAGE_SIZE);
@@ -276,6 +293,7 @@ off64_t computeAllocableMemQuota(const off64_t requested_size) {
         mem_available = std::min(mem_available, cg_available);
     }
 #endif
+#endif // __APPLE__
 
     if (requested_size < 0 || mem_available >= static_cast<uint64_t>(requested_size)) {
         return requested_size;

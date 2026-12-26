@@ -20,6 +20,7 @@
 #include "utils/capiocl_adapter.hpp"
 
 #include "handlers.hpp"
+#include "semaphore_value.hpp"
 
 extern StorageManager *storage_manager;
 extern ClientManager *client_manager;
@@ -89,7 +90,8 @@ class ProducerOpenTest : public testing::Test {
         const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
         responses =
             new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t), workflow_name);
-        responses_available = sem_open((workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
+        responses_available =
+            sem_open(PosixIpc::name(workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
         ASSERT_NE(responses_available, SEM_FAILED);
     }
 
@@ -99,11 +101,7 @@ class ProducerOpenTest : public testing::Test {
         backend = nullptr;
     }
 
-    int pending_responses() const {
-        int value = 0;
-        sem_getvalue(responses_available, &value);
-        return value;
-    }
+    int pending_responses() const { return semaphore_value(responses_available); }
 
     // The next reply to the producer, or nullopt if none arrives within the timeout.
     std::optional<off_t> next_response(std::chrono::milliseconds timeout) {

@@ -13,6 +13,8 @@
 #include <variant>
 #include <vector>
 
+#include "common/platform.hpp"
+
 /**
  * @brief Runtime configuration of the CAPIO server.
  *

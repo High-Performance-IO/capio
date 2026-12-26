@@ -22,7 +22,7 @@
 
 // A name already unlinked, e.g. by another queue attached to the same memory, is not an error
 #define SHM_DESTROY_CHECK(source_name)                                                             \
-    if (shm_unlink(source_name) == -1 && errno != ENOENT) {                                        \
+    if (shm_unlink(PosixIpc::name(source_name).c_str()) == -1 && errno != ENOENT) {                \
         ERR_EXIT_EXCEPT_CHOICE(false, "Unable to destroy shared mem: %s", source_name);            \
     };
 
@@ -37,7 +37,7 @@
 
 // NOTE: cannot use CALF_PRINT_COLOR due to this already being a macro !
 #define SHM_DESTROY_CHECK(source_name)                                                             \
-    if (shm_unlink(source_name) == -1 && errno != ENOENT) {                                        \
+    if (shm_unlink(PosixIpc::name(source_name).c_str()) == -1 && errno != ENOENT) {                \
         std::cout << CALF_CLI_LEVEL_WARNING << "Unable to destroy shared mem: '" << source_name    \
                   << "' (" << strerror(errno) << ")" << std::endl;                                 \
     };
@@ -56,11 +56,13 @@ inline void *create_shm(const std::string &shm_name, const long int size) {
     START_LOG(capio_syscall(SYS_gettid), "call(shm_name=%s, size=%ld)", shm_name.c_str(), size);
 
     // if we are not creating a new object, mode is equals to 0
-    int fd = shm_open(shm_name.c_str(), O_CREAT | O_RDWR,
+    int fd = shm_open(PosixIpc::name(shm_name).c_str(), O_CREAT | O_RDWR,
                       S_IRUSR | S_IWUSR); // to be closed
     SHM_CREATE_CHECK(fd == -1, shm_name.c_str());
 
-    if (ftruncate(fd, size) == -1) {
+    // macOS sizes a shared memory object only once
+    struct stat sb{};
+    if (fstat(fd, &sb) == -1 || (sb.st_size < size && ftruncate(fd, size) == -1)) {
         ERR_EXIT("ftruncate create_shm %s", shm_name.c_str());
     }
     void *p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -78,7 +80,7 @@ inline void *get_shm(const std::string &shm_name) {
     START_LOG(capio_syscall(SYS_gettid), "call(shm_name=%s)", shm_name.c_str());
 
     // if we are not creating a new object, mode is equals to 0
-    int fd = shm_open(shm_name.c_str(), O_RDWR, 0); // to be closed
+    int fd = shm_open(PosixIpc::name(shm_name).c_str(), O_RDWR, 0); // to be closed
     struct stat sb{};
     if (fd == -1) {
         ERR_EXIT("get_shm shm_open %s", shm_name.c_str());
@@ -103,7 +105,7 @@ inline void *get_shm_if_exist(const std::string &shm_name) {
     START_LOG(capio_syscall(SYS_gettid), "call(shm_name=%s)", shm_name.c_str());
 
     // if we are not creating a new object, mode is equals to 0
-    int fd = shm_open(shm_name.c_str(), O_RDWR, 0); // to be closed
+    int fd = shm_open(PosixIpc::name(shm_name).c_str(), O_RDWR, 0); // to be closed
     struct stat sb{};
     if (fd == -1) {
         if (errno == ENOENT) {

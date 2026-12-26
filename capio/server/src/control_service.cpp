@@ -68,7 +68,7 @@ void ControlService::start() {
         }
     }
     if (_tailnet_fd >= 0) {
-        if (pipe2(_wake, O_CLOEXEC) != 0) {
+        if (!PosixIo::makePipe(_wake)) {
             CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "control: cannot create a pipe: %s",
                              strerror(errno));
             close(_tailnet_fd);

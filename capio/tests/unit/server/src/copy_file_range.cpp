@@ -21,6 +21,7 @@
 
 #include "handlers.hpp"
 #include "remote/handlers/copy_file_range.hpp"
+#include "semaphore_value.hpp"
 
 extern StorageManager *storage_manager;
 extern ClientManager *client_manager;
@@ -131,7 +132,8 @@ class CopyFileRangeTest : public testing::Test {
         const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
         responses =
             new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t), workflow_name);
-        responses_available = sem_open((workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
+        responses_available =
+            sem_open(PosixIpc::name(workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
         ASSERT_NE(responses_available, SEM_FAILED);
     }
 
@@ -159,11 +161,7 @@ class CopyFileRangeTest : public testing::Test {
     // The input is stored on another node.
     void input_is_remote() { home_node_service->learn(path_in, REMOTE_NODE); }
 
-    int pending_responses() const {
-        int value = 0;
-        sem_getvalue(responses_available, &value);
-        return value;
-    }
+    int pending_responses() const { return semaphore_value(responses_available); }
 
     // The next reply to the copier, or nullopt if none arrives within the timeout.
     std::optional<off_t> next_response(std::chrono::milliseconds timeout) {

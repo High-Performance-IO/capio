@@ -10,9 +10,13 @@ Python, and Bash.
 
 Supported architectures:
 
-- ![x86_64](https://img.shields.io/badge/x86__64_/_amd64-supported-50C878.svg)
-- ![ARM64](https://img.shields.io/badge/ARM64_/_aarch64-supported-50C878.svg)
-- ![RISC-V](https://img.shields.io/badge/RISC--V_(riscv64)-in_progress-orange.svg)
+- ![x86_64](https://img.shields.io/badge/Linux_x86__64_/_amd64-supported-50C878.svg)
+- ![ARM64](https://img.shields.io/badge/Linux_ARM64_/_aarch64-supported-50C878.svg)
+- ![RISC-V](https://img.shields.io/badge/Linux_RISC--V_(riscv64)-in_progress-orange.svg)
+- ![macOS](https://img.shields.io/badge/macOS_(Apple_silicon)-Experimental_(only_through_PyCAPIO)-purple.svg)
+
+> [!WARNING]
+> macOS support is experimental: only `capio_server` is built (no POSIX library), and it is not meant for production.
 
 ## How it works
 

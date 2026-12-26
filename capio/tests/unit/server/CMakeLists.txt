@@ -55,7 +55,10 @@ calf_set_default_log_dir(${TARGET_NAME} "./capio_logs")
 #####################################
 # Link libraries
 #####################################
-target_link_libraries(${TARGET_NAME} PRIVATE GTest::gtest_main rt ${CAPIO_CL_TARGET} ${CAPIO_YAML_CPP_TARGET})
+if (NOT APPLE)
+    set(_capio_linux_libs rt)
+endif ()
+target_link_libraries(${TARGET_NAME} PRIVATE GTest::gtest_main ${_capio_linux_libs} ${CAPIO_CL_TARGET} ${CAPIO_YAML_CPP_TARGET})
 capio_enable_tailnet(${TARGET_NAME})
 if (MPI_CXX_FOUND)
     target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_MPI)

@@ -127,8 +127,8 @@ class TailnetBackend : public Backend {
     const Liveness liveness;
 
     std::atomic_bool continue_execution{true};
-    int listener = -1;
-    int wake_fd  = -1;
+    int listener     = -1;
+    int wake_pipe[2] = {-1, -1};
 
     /// Protects the connections and everything below
     std::mutex lock;

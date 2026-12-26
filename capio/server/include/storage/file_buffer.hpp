@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "calf/StlLogger.h"
+#include "common/platform.hpp"
 
 /// Total allocable bytes for a given requested size, honoring host/cgroup memory limits.
 /// Declared before the storage interfaces so their inline methods can use it;

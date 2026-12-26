@@ -11,6 +11,8 @@
 #include <client-manager/client_manager.hpp>
 #include <utils/capiocl_adapter.hpp>
 
+#include "semaphore_value.hpp"
+
 extern ClientManager *client_manager;
 
 TEST(ClientManagerTestEnvironment, testReplyToNonClient) {
@@ -113,13 +115,11 @@ TEST(ClientManagerTestEnvironment, aCloneRequestIsNotKeptForALaterClientWithTheS
     const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
     auto *responses =
         new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t), workflow_name);
-    sem_t *available = sem_open((workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
+    sem_t *available = sem_open(PosixIpc::name(workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
     ASSERT_NE(available, SEM_FAILED);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    int replies = -1;
-    sem_getvalue(available, &replies);
-    EXPECT_EQ(replies, 0);
+    EXPECT_EQ(semaphore_value(available), 0);
 
     client_manager->unlockClonedChild(TID);
     off_t reply = 0;

@@ -26,6 +26,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 # Set compiler flags
 set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -Wall -pedantic -O0 -Werror")
 set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -Werror")
+if (APPLE)
+    # Apple Clang warns about language extensions, and about sprintf, that the code and its
+    # dependencies use
+    add_compile_options(-Wno-unknown-warning-option -Wno-gnu-zero-variadic-macro-arguments
+            -Wno-variadic-macro-arguments-omitted -Wno-c++20-extensions -Wno-deprecated-declarations)
+endif ()
 
 #####################################
 # Options
@@ -34,12 +40,19 @@ option(CAPIO_BUILD_TESTS "Build CAPIO test suite" FALSE)
 option(CAPIO_LOG "Enable capio debug logging" FALSE)
 option(ENABLE_COVERAGE "Enable code coverage collection" FALSE)
 option(CAPIO_BUILD_SERVER "Build CAPIO server component" TRUE)
-option(CAPIO_BUILD_POSIX  "Build CAPIO posix component" TRUE)
+
+# The POSIX interception library is Linux-only (libsyscall_intercept).
+IF (APPLE)
+    set(_capio_build_posix_default FALSE)
+ELSE ()
+    set(_capio_build_posix_default TRUE)
+ENDIF ()
+option(CAPIO_BUILD_POSIX "Build CAPIO posix component" ${_capio_build_posix_default})
 option(CAPIO_ENABLE_TAILNET "Build the tailnet backend and the Headscale discovery" OFF)
 option(CAPIO_TAILNET_LIBTAILSCALE "With CAPIO_ENABLE_TAILNET: also build the libtailscale transport (needs libtailscale, or Go to build it)" ON)
 
 set(CAPIO_MEMORY_CHECKS "full" CACHE STRING
-        "Memory checks for CapioFile buffers: full (MemAvailable from /proc/meminfo), fast (free memory via sysconf), none")
+        "Memory checks for CapioFile buffers: full (MemAvailable from /proc/meminfo or Mach VM statistics), fast (free memory via sysconf), none")
 set_property(CACHE CAPIO_MEMORY_CHECKS PROPERTY STRINGS full fast none)
 
 set(CAPIO_SANITIZERS "" CACHE STRING
@@ -75,40 +88,44 @@ add_compile_definitions(CAPIO_VERSION="${CAPIO_FULL_VERSION}")
 
 # The size of the syscall table of the posix component: one past the largest system call number of
 # the kernel headers that CAPIO is built with, which are those the SYS_* constants come from
-execute_process(
-        COMMAND ${CMAKE_CXX_COMPILER} -E -dM -include asm/unistd.h -x c++ /dev/null
-        OUTPUT_VARIABLE CAPIO_UNISTD_MACROS
-        RESULT_VARIABLE CAPIO_UNISTD_RESULT
-)
-IF (NOT CAPIO_UNISTD_RESULT EQUAL 0)
-    message(FATAL_ERROR "Cannot read the system call numbers of asm/unistd.h")
-ENDIF ()
-# __NR_syscalls, that some architectures define, is a count and not a system call
-string(REGEX MATCHALL "#define __NR_[a-z0-9_]+ [0-9]+" CAPIO_SYSCALL_DEFINES "${CAPIO_UNISTD_MACROS}")
-list(FILTER CAPIO_SYSCALL_DEFINES EXCLUDE REGEX "__NR_syscalls ")
-set(CAPIO_SYSCALL_TABLE_SIZE 0)
-foreach (CAPIO_SYSCALL_DEFINE IN LISTS CAPIO_SYSCALL_DEFINES)
-    string(REGEX REPLACE ".* " "" CAPIO_SYSCALL_NUMBER "${CAPIO_SYSCALL_DEFINE}")
-    IF (CAPIO_SYSCALL_NUMBER GREATER_EQUAL CAPIO_SYSCALL_TABLE_SIZE)
-        math(EXPR CAPIO_SYSCALL_TABLE_SIZE "${CAPIO_SYSCALL_NUMBER} + 1")
+IF (CAPIO_BUILD_POSIX)
+    execute_process(
+            COMMAND ${CMAKE_CXX_COMPILER} -E -dM -include asm/unistd.h -x c++ /dev/null
+            OUTPUT_VARIABLE CAPIO_UNISTD_MACROS
+            RESULT_VARIABLE CAPIO_UNISTD_RESULT
+    )
+    IF (NOT CAPIO_UNISTD_RESULT EQUAL 0)
+        message(FATAL_ERROR "Cannot read the system call numbers of asm/unistd.h")
     ENDIF ()
-endforeach ()
-IF (CAPIO_SYSCALL_TABLE_SIZE EQUAL 0)
-    message(FATAL_ERROR "No system call number found in asm/unistd.h")
+    # __NR_syscalls, that some architectures define, is a count and not a system call
+    string(REGEX MATCHALL "#define __NR_[a-z0-9_]+ [0-9]+" CAPIO_SYSCALL_DEFINES "${CAPIO_UNISTD_MACROS}")
+    list(FILTER CAPIO_SYSCALL_DEFINES EXCLUDE REGEX "__NR_syscalls ")
+    set(CAPIO_SYSCALL_TABLE_SIZE 0)
+    foreach (CAPIO_SYSCALL_DEFINE IN LISTS CAPIO_SYSCALL_DEFINES)
+        string(REGEX REPLACE ".* " "" CAPIO_SYSCALL_NUMBER "${CAPIO_SYSCALL_DEFINE}")
+        IF (CAPIO_SYSCALL_NUMBER GREATER_EQUAL CAPIO_SYSCALL_TABLE_SIZE)
+            math(EXPR CAPIO_SYSCALL_TABLE_SIZE "${CAPIO_SYSCALL_NUMBER} + 1")
+        ENDIF ()
+    endforeach ()
+    IF (CAPIO_SYSCALL_TABLE_SIZE EQUAL 0)
+        message(FATAL_ERROR "No system call number found in asm/unistd.h")
+    ENDIF ()
+    message(STATUS "Size of the syscall table: ${CAPIO_SYSCALL_TABLE_SIZE}")
+    add_compile_definitions(CAPIO_SYSCALL_TABLE_SIZE=${CAPIO_SYSCALL_TABLE_SIZE})
 ENDIF ()
-message(STATUS "Size of the syscall table: ${CAPIO_SYSCALL_TABLE_SIZE}")
-add_compile_definitions(CAPIO_SYSCALL_TABLE_SIZE=${CAPIO_SYSCALL_TABLE_SIZE})
 
 set(CAPIO_LOG_ENABLED FALSE)
 IF (CAPIO_LOG AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(CAPIO_LOG_ENABLED TRUE)
     message(STATUS "Enabling CAPIO logger")
     add_compile_definitions(CAPIO_LOG)
-    execute_process(
-            COMMAND bash "${PROJECT_SOURCE_DIR}/scripts/gen_syscallnames.sh"
-            "${PROJECT_BINARY_DIR}/include/syscall/syscallnames.h"
-            ${CMAKE_CXX_COMPILER}
-    )
+    IF (CAPIO_BUILD_POSIX)
+        execute_process(
+                COMMAND bash "${PROJECT_SOURCE_DIR}/scripts/gen_syscallnames.sh"
+                "${PROJECT_BINARY_DIR}/include/syscall/syscallnames.h"
+                ${CMAKE_CXX_COMPILER}
+        )
+    ENDIF ()
 ELSEIF (CAPIO_LOG)
     message(WARNING "CAPIO logger is only available in Debug builds; logging is disabled")
 ENDIF ()
@@ -318,6 +335,10 @@ macro(capio_fetch_server_deps)
     endif ()
     if (_capio_server_fetch_deps)
         FetchContent_MakeAvailable(${_capio_server_fetch_deps})
+    endif ()
+    if (APPLE AND NOT CAPIO_USE_EXTERNAL_CAPIOCL)
+        # It turns on the warnings about extensions again
+        target_compile_options(libcapio_cl PRIVATE -Wno-error)
     endif ()
     if (NOT CAPIO_USE_EXTERNAL_MTCL AND DEFINED mtcl_SOURCE_DIR)
         set(CAPIO_MTCL_INCLUDE_DIR "${mtcl_SOURCE_DIR}/include")

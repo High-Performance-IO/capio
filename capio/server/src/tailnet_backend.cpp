@@ -17,7 +17,6 @@
 
 #include <fcntl.h>
 #include <poll.h>
-#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -151,8 +150,7 @@ TailnetBackend::TailnetBackend(std::unique_ptr<Transport> transport_, std::strin
     if (listener < 0) {
         throw std::runtime_error("tailnet backend cannot listen on port " + std::to_string(port));
     }
-    wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if (wake_fd < 0) {
+    if (!PosixIo::makePipe(wake_pipe, true)) {
         close(listener);
         throw std::runtime_error("tailnet backend cannot create its wake-up event");
     }
@@ -207,13 +205,14 @@ TailnetBackend::~TailnetBackend() {
     }
     connections.clear();
     close(listener);
-    close(wake_fd);
+    close(wake_pipe[0]);
+    close(wake_pipe[1]);
     transport->leave();
 }
 
 void TailnetBackend::wake() {
     const uint64_t one            = 1;
-    [[maybe_unused]] const auto r = write(wake_fd, &one, sizeof(one));
+    [[maybe_unused]] const auto r = write(wake_pipe[1], &one, sizeof(one));
 }
 
 void TailnetBackend::add_connection(const int fd, std::string dialed_host) {
@@ -401,7 +400,7 @@ RemoteRequest TailnetBackend::read_next_request() {
         {
             const std::lock_guard guard(lock);
             descriptors.push_back({listener, POLLIN, 0});
-            descriptors.push_back({wake_fd, POLLIN, 0});
+            descriptors.push_back({wake_pipe[0], POLLIN, 0});
             for (const auto &connection : connections) {
                 descriptors.push_back(
                     {connection->fd,
@@ -418,7 +417,7 @@ RemoteRequest TailnetBackend::read_next_request() {
         const std::lock_guard guard(lock);
         if (descriptors[1].revents & POLLIN) {
             uint64_t counter              = 0;
-            [[maybe_unused]] const auto r = read(wake_fd, &counter, sizeof(counter));
+            [[maybe_unused]] const auto r = read(wake_pipe[0], &counter, sizeof(counter));
         }
         if (descriptors[0].revents & POLLIN) {
             if (const int fd = transport->accept(listener); fd >= 0) {

@@ -234,7 +234,7 @@ TEST(ServerTest, TestCapioFileWaitForDataMultithreadedWithCommit) {
     std::mutex _lock;
     _lock.lock();
 
-    std::thread t([&_lock, &file, &queue] {
+    std::thread t([&_lock, &file] {
         _lock.lock();
         file.setCommitted();
     });
