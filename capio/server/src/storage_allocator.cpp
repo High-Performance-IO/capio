@@ -9,9 +9,6 @@
 #include <string_view>
 #include <sys/mman.h>
 #include <unistd.h>
-#ifdef __APPLE__
-#include <mach/mach.h>
-#endif
 
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
@@ -19,8 +16,8 @@
 
 namespace {
 
-// The NONE config returns early and macOS has no cgroups: they use none of these
-#if !defined(CAPIO_MEMORY_CHECKS_NONE) && !defined(__APPLE__)
+// The NONE config returns early: it uses none of these
+#if !defined(CAPIO_MEMORY_CHECKS_NONE)
 constexpr uint64_t kUnlimited            = UINT64_MAX;
 // cgroup v1 reports "no limit" as PAGE_COUNTER_MAX (~2^63), v2 as "max"
 constexpr uint64_t kV1UnlimitedThreshold = 1ULL << 62;
@@ -203,7 +200,7 @@ const CgroupMem &cgroup() {
     return cg;
 }
 
-#endif // !CAPIO_MEMORY_CHECKS_NONE && !__APPLE__
+#endif // !CAPIO_MEMORY_CHECKS_NONE
 
 } // namespace
 
@@ -231,29 +228,14 @@ off64_t computeAllocableMemQuota(const off64_t requested_size) {
     LOG("Memory checks disabled for CapioFiles. returning requested size...");
     return requested_size;
 #else
-#if defined(__APPLE__) // neither /proc/meminfo nor _SC_AVPHYS_PAGES: the counts of the Mach kernel
-    static const mach_port_t host = mach_host_self(); // each call would take one more reference
-    vm_statistics64_data_t vm{};
-    mach_msg_type_number_t vm_count = HOST_VM_INFO64_COUNT;
-    if (host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &vm_count) !=
-        KERN_SUCCESS) {
-        LOG("Unable to query free memory, using requested size");
-        return requested_size;
-    }
-    // free_count includes the speculative pages
-    const uint64_t mem_available = (static_cast<uint64_t>(vm.free_count) + vm.inactive_count) *
-                                   static_cast<uint64_t>(getpagesize());
-    LOG("Host available memory is: %llu", static_cast<unsigned long long>(mem_available));
-#else
     const CgroupMem &cg = cgroup();
 #if defined(CAPIO_MEMORY_CHECKS_FAST)
-    const long pages     = sysconf(_SC_AVPHYS_PAGES);
-    const long page_size = sysconf(_SC_PAGE_SIZE);
-    if (pages < 0 || page_size < 0) {
+    const auto host_available = PosixMemory::available(false);
+    if (!host_available) {
         LOG("Unable to query free memory, using requested size");
         return requested_size;
     }
-    uint64_t mem_available = static_cast<uint64_t>(pages) * static_cast<uint64_t>(page_size);
+    uint64_t mem_available = *host_available;
     LOG("Host free memory is: %llu", static_cast<unsigned long long>(mem_available));
 
     uint64_t usage;
@@ -265,22 +247,17 @@ off64_t computeAllocableMemQuota(const off64_t requested_size) {
         mem_available = std::min(mem_available, cg_available);
     }
 #else // CAPIO_MEMORY_CHECKS_FULL (default)
-    static const int meminfo_fd = ::open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
-
-    char buf[8192]; // memory.stat is the largest read: ~1.5 KB on v2, ~1 KB on v1
-    // MemAvailable is the third line: 256 bytes is enough
-    const std::string_view meminfo(
-        buf, static_cast<size_t>(std::max<ssize_t>(pread(meminfo_fd, buf, 256, 0), 0)));
-    uint64_t kb = 0;
-    if (!find_key(meminfo, "MemAvailable:", kb)) {
-        LOG("MemAvailable not found in /proc/meminfo, using requested size");
+    const auto host_available = PosixMemory::available(true);
+    if (!host_available) {
+        LOG("Unable to query available memory, using requested size");
         return requested_size;
     }
-    uint64_t mem_available = kb * 1024;
+    uint64_t mem_available = *host_available;
     LOG("Host available memory is: %llu", static_cast<unsigned long long>(mem_available));
 
     uint64_t usage;
     if (cg.active() && pread_u64(cg.usage_fd, usage)) {
+        char buf[8192];        // memory.stat: ~1.5 KB on v2, ~1 KB on v1
         uint64_t inactive = 0; // missing memory.stat: treat no cache as reclaimable
         if (cg.stat_fd >= 0) {
             find_key({buf, pread_all(cg.stat_fd, buf, sizeof(buf))}, cg.inactive_key, inactive);
@@ -293,7 +270,6 @@ off64_t computeAllocableMemQuota(const off64_t requested_size) {
         mem_available = std::min(mem_available, cg_available);
     }
 #endif
-#endif // __APPLE__
 
     if (requested_size < 0 || mem_available >= static_cast<uint64_t>(requested_size)) {
         return requested_size;

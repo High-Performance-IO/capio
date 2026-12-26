@@ -64,8 +64,10 @@ TEST(SemaphoreTest, ANamedSemaphoreCountsAndIsRemovedWithItsObject) {
     EXPECT_EQ(errno, ENOENT);
 }
 
-#ifndef __APPLE__ // it has no unnamed semaphores, and takes these names and values
 TEST(SemaphoreTest, InvalidSemaphoresAreRefused) {
+    if (HostPlatform::isMacOS) {
+        GTEST_SKIP() << "macOS has no unnamed semaphores, and takes these names and values";
+    }
     EXPECT_THROW(NamedSemaphore("/no/slashes/inside", 0), std::runtime_error);
     EXPECT_THROW(Semaphore(static_cast<unsigned>(SEM_VALUE_MAX) + 1), std::runtime_error);
 
@@ -74,26 +76,25 @@ TEST(SemaphoreTest, InvalidSemaphoresAreRefused) {
     Semaphore unnamed(SEM_VALUE_MAX);
     EXPECT_THROW(unnamed.unlock(), std::runtime_error);
 }
-#endif
 
 /*
  * A signal handler interrupts sem_wait even with SA_RESTART: a CAPIO thread waiting on a
  * semaphore must go on waiting, not fail. In children, as the handler is for the whole process.
  */
 TEST(SemaphoreTest, ALockInterruptedByASignalWaitsAgain) {
-#ifndef __APPLE__ // it has no unnamed semaphores
-    EXPECT_EQ(run_in_child([] {
-                  Semaphore semaphore(0);
-                  std::atomic_bool released = false;
-                  interrupted([&] { EXPECT_NO_THROW(semaphore.lock()); },
-                              [&] {
-                                  released = true;
-                                  semaphore.unlock();
-                              });
-                  EXPECT_TRUE(released);
-              }),
-              0);
-#endif
+    if (!HostPlatform::isMacOS) { // it has no unnamed semaphores
+        EXPECT_EQ(run_in_child([] {
+                      Semaphore semaphore(0);
+                      std::atomic_bool released = false;
+                      interrupted([&] { EXPECT_NO_THROW(semaphore.lock()); },
+                                  [&] {
+                                      released = true;
+                                      semaphore.unlock();
+                                  });
+                      EXPECT_TRUE(released);
+                  }),
+                  0);
+    }
     EXPECT_EQ(run_in_child([] {
                   NamedSemaphore semaphore(unique_name("sem"), 0);
                   std::atomic_bool released = false;
@@ -167,10 +168,10 @@ TEST(SharedMemoryTest, ACreatedSegmentIsFoundByName) {
 }
 
 TEST(SharedMemoryTest, SegmentsThatCannotBeMadeOrMappedAreRefused) {
-#ifndef __APPLE__ // such a name is replaced by its hash
-    EXPECT_THROW(create_shm("/no/slashes/inside", 8), std::runtime_error);
-    EXPECT_THROW(get_shm_if_exist("/no/slashes/inside"), std::runtime_error);
-#endif
+    if (!HostPlatform::isMacOS) { // such a name is replaced by its hash
+        EXPECT_THROW(create_shm("/no/slashes/inside", 8), std::runtime_error);
+        EXPECT_THROW(get_shm_if_exist("/no/slashes/inside"), std::runtime_error);
+    }
 
     const std::string negative = unique_name("shm");
     EXPECT_THROW(create_shm(negative, -1), std::runtime_error); // ftruncate
@@ -217,8 +218,10 @@ TEST(ShmCanaryTest, ACanaryIsRefusedWhileItsServerRuns) {
     EXPECT_THROW(CapioShmCanary{workflow}, std::runtime_error);
 }
 
-#ifdef __APPLE__
 TEST(ShmCanaryTest, TheCanaryOfAnEndedServerIsReplaced) {
+    if (!HostPlatform::isMacOS) {
+        GTEST_SKIP() << "On Linux the user removes the canary from /dev/shm";
+    }
     const std::string workflow = unique_name("canary");
     ASSERT_EQ(run_in_child([&workflow] { new CapioShmCanary(workflow); }), 0); // never removed
     EXPECT_NO_THROW(CapioShmCanary{workflow});
@@ -234,4 +237,3 @@ TEST(SemaphoreTest, ADestroyedSemaphoreReleasesItsDescriptor) {
     close(after);
     EXPECT_EQ(before, after);
 }
-#endif

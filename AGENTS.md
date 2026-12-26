@@ -19,6 +19,9 @@ when it writes or changes code. The file is a work in progress: it grows as more
   run on macOS, where `CAPIO_BUILD_POSIX` defaults to `OFF`; CI runs `macos-unit-tests` there.
   `capio/common/platform.hpp` gives macOS the Linux names that it lacks (`gettid`, `off64_t`,
   `st_mtim`, ...), so that the code is written as for Linux. A file that uses one of them includes it.
+  It is the only file with `#ifdef __APPLE__`: a call that differs is wrapped in a class there
+  (`PosixIpc`, `PosixIo`, `PosixSemaphore`, `PosixMemory`), and other code that depends on the system
+  tests `HostPlatform::isMacOS`.
   Every `shm_open`, `sem_open` and unlink takes its name from `PosixIpc::name`, and a pipe is made
   with `PosixIo::makePipe`. Shared and server code does not use `eventfd`, `pipe2`, `sem_init` nor
   `sem_getvalue`.

@@ -36,17 +36,7 @@ inline char *syscall_no_intercept_realpath(const char *path, char *resolved) {
 #define FS_MODE(...) __VA_ARGS__
 #endif
 #else
-#ifdef __APPLE__
-/**
- * Stand-in for SYS_gettid, the only system call of the shared and server code: macOS gives that
- * number another meaning.
- *
- * @return Thread identifier of the calling thread.
- */
-inline long capio_syscall(long) noexcept { return gettid(); }
-#else
-#define capio_syscall syscall
-#endif
+#define capio_syscall platform_syscall
 #define capio_realpath realpath
 #endif
 
