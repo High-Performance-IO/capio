@@ -26,7 +26,7 @@
 #include "utils/types.hpp"
 
 void reply_stat(int tid, const std::filesystem::path &path) {
-    START_LOG(capio_tid(), "call(tid=%d, path=%s)", tid, path.c_str());
+    START_LOG(gettid(), "call(tid=%d, path=%s)", tid, path.c_str());
 
     if (!home_node_service->getHome(path) && !home_node_service->lookup(path)) {
         LOG("path %s is not present in any node", path.c_str());
@@ -74,7 +74,7 @@ void stat_handler(const char *const str) {
 }
 
 void setattr_handler(const char *const str) {
-    START_LOG(capio_tid(), "call(str=%s)", str);
+    START_LOG(gettid(), "call(str=%s)", str);
     int tid, fd, consumed = 0;
     unsigned int mode, uid, gid;
     if (sscanf(str, "%d %d %u %u %u%n", &tid, &fd, &mode, &uid, &gid, &consumed) != 5) {

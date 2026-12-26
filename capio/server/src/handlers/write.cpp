@@ -19,7 +19,7 @@ void write_handler(const char *const str) {
     off64_t count;
     sscanf(str, "%d %d %ld", &tid, &fd, &count);
 
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
+    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
     // check if another process is waiting for this data
     off64_t offset                    = storage_manager->getFileOffset(tid, fd);
     off64_t end_of_write              = offset + count;

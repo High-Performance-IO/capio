@@ -61,7 +61,7 @@ target_include_directories(${TARGET_NAME} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 if (DEFINED capio_cl_SOURCE_DIR)
-    target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${capio_cl_SOURCE_DIR})
+    target_include_directories(${TARGET_NAME} PRIVATE ${capio_cl_SOURCE_DIR})
 endif ()
 target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${CAPIO_MTCL_INCLUDE_DIR})
 

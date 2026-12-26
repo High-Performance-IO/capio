@@ -6,8 +6,6 @@
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
-#include "common/syscall.hpp"
-
 std::uint64_t ThreadManager::enter(const Kind kind, ThreadLabel label,
                                    std::function<void()> on_release) {
     const std::lock_guard lock(_mutex);
@@ -98,7 +96,7 @@ bool ThreadManager::claimAnswer() {
 }
 
 void ThreadManager::release(const std::uint64_t id) {
-    START_LOG(capio_tid(), "call(id=%lu)", id);
+    START_LOG(gettid(), "call(id=%lu)", id);
     std::function<void()> answer;
     {
         const std::lock_guard lock(_mutex);

@@ -20,8 +20,6 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include "common/platform.hpp"
-
 /**
  * Tailnet message layout, the one of the MTCL backend plus a hello frame:
  *
@@ -94,7 +92,7 @@ void set_non_blocking(int fd) {
 
 /// A connection of libtailscale is a socketpair, but a pipe would work as well
 ssize_t write_no_signal(int fd, const unsigned char *data, size_t size) {
-    ssize_t written = PosixIo::sendNoSignal(fd, data, size);
+    ssize_t written = send(fd, data, size, MSG_NOSIGNAL);
     if (written < 0 && errno == ENOTSOCK) {
         written = write(fd, data, size);
     }
@@ -213,7 +211,7 @@ TailnetBackend::~TailnetBackend() {
 }
 
 void TailnetBackend::wake() {
-    const unsigned char one       = 1;
+    const uint64_t one            = 1;
     [[maybe_unused]] const auto r = write(wake_pipe[1], &one, sizeof(one));
 }
 
@@ -294,7 +292,7 @@ bool TailnetBackend::read_from(Connection &connection) {
 }
 
 bool TailnetBackend::decode_frames(Connection &connection) {
-    START_LOG(capio_tid(), "call(peer=%s)", connection.peer.c_str());
+    START_LOG(gettid(), "call(peer=%s)", connection.peer.c_str());
     auto &rx = connection.rx;
     while (connection.rx_have == rx.size()) {
         if (rx.size() == HEADER_SIZE) {
@@ -373,7 +371,7 @@ bool TailnetBackend::decode_frames(Connection &connection) {
 }
 
 RemoteRequest TailnetBackend::read_next_request() {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     {
         const std::lock_guard guard(lock);
         if (pending_file) {
@@ -418,9 +416,8 @@ RemoteRequest TailnetBackend::read_next_request() {
 
         const std::lock_guard guard(lock);
         if (descriptors[1].revents & POLLIN) {
-            unsigned char drain[64];
-            while (read(wake_pipe[0], drain, sizeof(drain)) > 0) {
-            }
+            uint64_t counter              = 0;
+            [[maybe_unused]] const auto r = read(wake_pipe[0], &counter, sizeof(counter));
         }
         if (descriptors[0].revents & POLLIN) {
             if (const int fd = transport->accept(listener); fd >= 0) {

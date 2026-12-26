@@ -30,7 +30,7 @@
 void StorageManager::addDirectoryEntry(const pid_t tid, const std::filesystem::path &file_path,
                                        const std::string &dir, const ManagerDirEntryType type) {
 
-    START_LOG(capio_tid(), "call(file_path=%s, dir=%s, type=%d)", file_path.c_str(), dir.c_str(),
+    START_LOG(gettid(), "call(file_path=%s, dir=%s, type=%d)", file_path.c_str(), dir.c_str(),
               type);
 
     // The entry's own type: "." and ".." are directories, and a regular entry is whatever
@@ -98,7 +98,7 @@ StorageManager::~StorageManager() {
 
 std::optional<std::reference_wrapper<CapioFile>>
 StorageManager::tryGet(const std::filesystem::path &path) const {
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
     const shared_lock_guard slg(_mutex_storage);
     if (const auto it = _storage.find(path); it == _storage.end()) {
         LOG("File %s was not found in files_metadata. returning empty object", path.c_str());
@@ -109,7 +109,7 @@ StorageManager::tryGet(const std::filesystem::path &path) const {
     }
 }
 CapioFile &StorageManager::get(const std::filesystem::path &path) const {
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
     const shared_lock_guard slg(_mutex_storage);
     if (_storage.find(path) == _storage.end()) {
         ERR_EXIT("File %s was not found in local storage", path.c_str());
@@ -118,7 +118,7 @@ CapioFile &StorageManager::get(const std::filesystem::path &path) const {
     return const_cast<CapioFile &>(_storage.at(path));
 }
 CapioFile &StorageManager::get(const pid_t pid, const int fd) const {
-    START_LOG(capio_tid(), "call(pid=%d, fd=%d)", pid, fd);
+    START_LOG(gettid(), "call(pid=%d, fd=%d)", pid, fd);
     const shared_lock_guard slg(_mutex_opened_fd_map);
 
     if (_opened_fd_map[pid].find(fd) == _opened_fd_map[pid].end()) {
@@ -161,7 +161,7 @@ std::unordered_map<int, std::vector<int>> StorageManager::getFileDescriptors() c
 }
 
 off64_t StorageManager::setFileOffset(const pid_t tid, const int fd, const off64_t offset) const {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, offset=%ld)", tid, fd, offset);
+    START_LOG(gettid(), "call(tid=%d, fd=%d, offset=%ld)", tid, fd, offset);
 
     const std::lock_guard lg(_mutex_opened_fd_map);
     return *_opened_fd_map[tid][fd]._offset = offset;
@@ -174,7 +174,7 @@ off64_t StorageManager::getFileOffset(const int tid, const int fd) const {
 
 void StorageManager::rename(const std::filesystem::path &oldpath,
                             const std::filesystem::path &newpath) {
-    START_LOG(capio_tid(), "call(oldpath=%s, newpath=%s)", oldpath.c_str(), newpath.c_str());
+    START_LOG(gettid(), "call(oldpath=%s, newpath=%s)", oldpath.c_str(), newpath.c_str());
 
     const std::lock_guard lg(_mutex_opened_fd_map);
     const std::lock_guard storage_lock(_mutex_storage);
@@ -226,13 +226,13 @@ CapioFile &StorageManager::addDirectory(const std::filesystem::path &path) {
 }
 
 size_t StorageManager::initialFileSize(const std::filesystem::path &path) {
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
     return CapioCLEngine::get().getInitialSize(path);
 }
 
 CapioFile &StorageManager::_add(const std::filesystem::path &path, bool is_dir, size_t init_size) {
 
-    START_LOG(capio_tid(), "call(path=%s, is_dir=%s, init_size=%ld)", path.c_str(),
+    START_LOG(gettid(), "call(path=%s, is_dir=%s, init_size=%ld)", path.c_str(),
               is_dir ? "true" : "false", init_size);
 
     std::string shm_name = path;
@@ -261,7 +261,7 @@ CapioFile &StorageManager::_add(const std::filesystem::path &path, bool is_dir, 
 }
 
 void StorageManager::dup(const pid_t tid, const int old_fd, const int new_fd) {
-    START_LOG(capio_tid(), "call(old_fd=%d, new_fd=%d)", old_fd, new_fd);
+    START_LOG(gettid(), "call(old_fd=%d, new_fd=%d)", old_fd, new_fd);
     const std::lock_guard lg(_mutex_opened_fd_map);
 
     _opened_fd_map[tid][new_fd]._path    = _opened_fd_map[tid][old_fd]._path;
@@ -273,7 +273,7 @@ void StorageManager::dup(const pid_t tid, const int old_fd, const int new_fd) {
 }
 
 void StorageManager::clone(const pid_t parent_tid, const pid_t child_tid) {
-    START_LOG(capio_tid(), "call(parent_tid=%d, child_tid=%d)", parent_tid, child_tid);
+    START_LOG(gettid(), "call(parent_tid=%d, child_tid=%d)", parent_tid, child_tid);
     const auto file_descriptors = getFileDescriptors(parent_tid);
 
     std::lock_guard lg_opened_fd_map(_mutex_opened_fd_map);
@@ -300,7 +300,7 @@ std::vector<std::filesystem::path> StorageManager::getPaths() const {
 
 std::pair<std::vector<StorageManager::FileInfo>, bool>
 StorageManager::files(const std::string &prefix, const size_t limit) const {
-    START_LOG(capio_tid(), "call(prefix=%s, limit=%zu)", prefix.c_str(), limit);
+    START_LOG(gettid(), "call(prefix=%s, limit=%zu)", prefix.c_str(), limit);
     const shared_lock_guard slg(_mutex_storage); // the files are not removed meanwhile
     std::map<std::string_view, const CapioFile *> first;
     bool more = false;
@@ -329,7 +329,7 @@ StorageManager::files(const std::string &prefix, const size_t limit) const {
 
 std::optional<StorageManager::FileBytes>
 StorageManager::peek(const std::string &path, const off64_t offset, const off64_t count) const {
-    START_LOG(capio_tid(), "call(path=%s, offset=%ld, count=%ld)", path.c_str(), offset, count);
+    START_LOG(gettid(), "call(path=%s, offset=%ld, count=%ld)", path.c_str(), offset, count);
     const shared_lock_guard slg(_mutex_storage); // the file is not removed meanwhile
     const auto it = _storage.find(path);
     if (it == _storage.end()) {
@@ -346,7 +346,7 @@ StorageManager::peek(const std::string &path, const off64_t offset, const off64_
 void StorageManager::remove(const std::filesystem::path &name) {
     // A copy: name may be one of the descriptor table (getPath), which this erases
     const std::filesystem::path path = name;
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
     const CapioFile &c_file = get(path);
 
     {
@@ -362,7 +362,7 @@ void StorageManager::remove(const std::filesystem::path &name) {
     }
 }
 void StorageManager::_removeFromTid(const pid_t tid, const int fd) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d)", tid, fd);
+    START_LOG(gettid(), "call(tid=%d, fd=%d)", tid, fd);
     if (_opened_fd_map[tid][fd]._path.empty()) {
         LOG("PATH is empty. returning");
         return;
@@ -373,7 +373,7 @@ void StorageManager::_removeFromTid(const pid_t tid, const int fd) {
 }
 
 void StorageManager::removeFromTid(const pid_t tid, const int fd) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d)", tid, fd);
+    START_LOG(gettid(), "call(tid=%d, fd=%d)", tid, fd);
     const std::lock_guard lg(_mutex_opened_fd_map);
     _removeFromTid(tid, fd);
 }
@@ -396,8 +396,7 @@ void StorageManager::_addNewFdToStorage(const pid_t tid, const int fd,
 
 void StorageManager::addFileToTid(const pid_t tid, const int fd, const std::filesystem::path &path,
                                   const off64_t offset) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, path=%s, offset=%ld)", tid, fd, path.c_str(),
-              offset);
+    START_LOG(gettid(), "call(tid=%d, fd=%d, path=%s, offset=%ld)", tid, fd, path.c_str(), offset);
 
     {
         const std::lock_guard lg(_mutex_storage);
@@ -441,7 +440,7 @@ namespace {
 /// (@p code is CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD or _REMOVE): "<path of the file>"
 void send_directory_entry(const int code, const std::filesystem::path &file_path,
                           const std::string &home) {
-    START_LOG(capio_tid(), "call(code=%d, file_path=%s, home=%s)", code, file_path.c_str(),
+    START_LOG(gettid(), "call(code=%d, file_path=%s, home=%s)", code, file_path.c_str(),
               home.c_str());
     char header[8];
     snprintf(header, sizeof(header), "%04d ", code);
@@ -461,7 +460,7 @@ void broadcast_directory_entry(const int code, const std::filesystem::path &file
 } // namespace
 
 void StorageManager::removeFromDirectory(const std::filesystem::path &file_path) {
-    START_LOG(capio_tid(), "call(file_path=%s)", file_path.c_str());
+    START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
     const auto dir = get_parent_dir_path(file_path);
     if (const auto home = home_node_service->getHome(dir);
         home && *home != backend->get_node_name()) {
@@ -475,7 +474,7 @@ void StorageManager::removeFromDirectory(const std::filesystem::path &file_path)
 }
 
 void StorageManager::removeLocalDirectoryEntry(const std::filesystem::path &file_path) {
-    START_LOG(capio_tid(), "call(file_path=%s)", file_path.c_str());
+    START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
     if (const auto c_dir = tryGet(get_parent_dir_path(file_path))) {
         const std::lock_guard lock(_mutex_directories);
         c_dir->get().removeDirectoryEntry(file_path.filename());
@@ -483,7 +482,7 @@ void StorageManager::removeLocalDirectoryEntry(const std::filesystem::path &file
 }
 
 void StorageManager::addRemoteDirectoryEntry(const std::filesystem::path &file_path) {
-    START_LOG(capio_tid(), "call(file_path=%s)", file_path.c_str());
+    START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
     const auto dir = get_parent_dir_path(file_path);
     if (!tryGet(dir)) {
         LOG("Directory %s is not held by this server: entry ignored", dir.c_str());
@@ -494,7 +493,7 @@ void StorageManager::addRemoteDirectoryEntry(const std::filesystem::path &file_p
 }
 
 void StorageManager::updateDirectory(const pid_t tid, const std::filesystem::path &file_path) {
-    START_LOG(capio_tid(), "call(file_path=%s)", file_path.c_str());
+    START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
     const auto &dir = get_parent_dir_path(file_path);
 
     // A directory made through another server, its home: this server keeps a stand-in for it, an

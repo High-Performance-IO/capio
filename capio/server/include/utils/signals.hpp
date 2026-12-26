@@ -31,8 +31,8 @@ inline void sig_term_handler(int signum, siginfo_t *info, void *ptr) {
     // delivered to any thread that does not block them: a second SIGTERM (e.g. a launcher and a
     // cleanup script both terminating the server), or a fault in a worker thread using a manager
     // that is being freed, would otherwise run a second, concurrent teardown (double free).
-    if (pid_t expected = 0; !shutdown_thread.compare_exchange_strong(expected, capio_tid())) {
-        if (expected == capio_tid()) {
+    if (pid_t expected = 0; !shutdown_thread.compare_exchange_strong(expected, gettid())) {
+        if (expected == gettid()) {
             // the teardown itself raised a fault: running it again cannot succeed
             _exit(EXIT_FAILURE);
         }
@@ -45,7 +45,7 @@ inline void sig_term_handler(int signum, siginfo_t *info, void *ptr) {
         }
     }
 
-    START_LOG(capio_tid(), "call(signal=[%d] (%s) from process with pid=%ld)", signum,
+    START_LOG(gettid(), "call(signal=[%d] (%s) from process with pid=%ld)", signum,
               strsignal(signum), info != nullptr ? info->si_pid : -1);
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "shutting down server");
 
@@ -95,7 +95,7 @@ inline void sig_term_handler(int signum, siginfo_t *info, void *ptr) {
 /// @brief Install sig_term_handler() for the termination signals and the faults, and ignore
 /// SIGPIPE.
 inline void setup_signal_handlers() {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     static struct sigaction sigact;
     memset(&sigact, 0, sizeof(sigact));
     sigact.sa_sigaction = sig_term_handler;

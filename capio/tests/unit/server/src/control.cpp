@@ -22,7 +22,6 @@
 #include "child.hpp"
 #include "client-manager/client_manager.hpp"
 #include "common/control.hpp"
-#include "common/platform.hpp"
 #include "common/requests.hpp"
 #include "control/control_relay.hpp"
 #include "control/control_requests.hpp"
@@ -99,7 +98,7 @@ class NetworkBackend : public RecordingBackend {
     [[nodiscard]] bool hasNetwork() const override { return true; }
     int listenService(const unsigned int asked) override {
         asked_port         = asked;
-        const int listener = PosixIo::makeSocket(AF_INET, SOCK_STREAM, 0);
+        const int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
         sockaddr_in address{};
         address.sin_family      = AF_INET;
         address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -113,7 +112,7 @@ class NetworkBackend : public RecordingBackend {
     int acceptService(const int listener) override { return accept(listener, nullptr, nullptr); }
 
     [[nodiscard]] int dial() const {
-        const int fd = PosixIo::makeSocket(AF_INET, SOCK_STREAM, 0);
+        const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
         sockaddr_in address{};
         address.sin_family      = AF_INET;
         address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -799,7 +798,7 @@ TEST_F(ControlServiceTest, AMalformedFrameClosesTheConnection) {
     service.start();
     const auto send_size = [](const int fd, const std::uint32_t size) {
         const std::uint32_t bytes = htonl(size);
-        EXPECT_EQ(PosixIo::sendNoSignal(fd, &bytes, sizeof(bytes)), 4);
+        EXPECT_EQ(send(fd, &bytes, sizeof(bytes), MSG_NOSIGNAL), 4);
     };
     int fd = service.connect();
     send_size(fd, CAPIO_CONTROL_MAX_REQUEST_SIZE + 1);
@@ -814,7 +813,7 @@ TEST_F(ControlServiceTest, AMalformedFrameClosesTheConnection) {
 
     fd = service.connect(); // the monitor leaves in the middle of a frame
     send_size(fd, 100);
-    EXPECT_EQ(PosixIo::sendNoSignal(fd, "0 .", 3), 3);
+    EXPECT_EQ(send(fd, "0 .", 3, MSG_NOSIGNAL), 3);
     shutdown(fd, SHUT_WR);
     EXPECT_TRUE(is_closed(fd));
     close(fd);

@@ -28,10 +28,10 @@ class ClientRequestManager {
      */
     static bool stop(std::chrono::milliseconds timeout);
 
-    /// @brief Serve the requests of the clients, as they arrive, until stop() ends the loop. A code
+    /// @brief Serve the requests of the clients, as they arrive, until the server exits. A code
     /// that is not a request ends the server: the client and the server do not agree on the
     /// protocol.
-    static void start();
+    [[noreturn]] static void start();
 };
 
 #endif // CAPIO_SERVER_CLIENT_MANAGER_REQUEST_MANAGER_HPP

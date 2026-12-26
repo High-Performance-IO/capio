@@ -5,9 +5,9 @@
 
 #include <chrono>
 #include <condition_variable>
-#include <memory>
 #include <mutex>
 #include <optional>
+#include <semaphore.h>
 #include <string>
 #include <thread>
 #include <vector>
@@ -16,6 +16,7 @@
 #include "common/constants.hpp"
 #include "common/queue.hpp"
 #include "remote/backend.hpp"
+#include "semaphore_value.hpp"
 #include "utils/capiocl_adapter.hpp"
 
 extern Backend *backend;
@@ -102,7 +103,8 @@ class ScopedTestBackend {
 
 /// @brief A registered client, seen from its side of the response queue
 class TestClient {
-    std::unique_ptr<CircularBuffer<off_t>> responses;
+    CircularBuffer<off_t> *responses = nullptr;
+    sem_t *available                 = nullptr;
 
   public:
     const pid_t tid;
@@ -111,51 +113,54 @@ class TestClient {
         client_manager->registerClient(tid, "test-client");
         const std::string channel = SHM_COMM_CHAN_NAME_RESP + std::to_string(tid);
         const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
-        responses = std::make_unique<CircularBuffer<off_t>>(channel, CAPIO_REQ_BUFF_CNT,
-                                                            sizeof(off_t), workflow_name, false);
+        // It does not unlink the shared memory, that client_manager owns
+        responses = new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t),
+                                              workflow_name, false);
+        available = sem_open(PosixIpc::name(workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
+        EXPECT_NE(available, SEM_FAILED);
     }
 
     ~TestClient() {
-        off_t ignored{};
-        while (responses->tryRead(&ignored)) {
+        while (pending() > 0) {
+            off_t ignored;
+            responses->read(&ignored);
         }
-        responses.reset();
+        sem_close(available);
+        delete responses;
         client_manager->removeClient(tid);
     }
 
     TestClient(const TestClient &)            = delete;
     TestClient &operator=(const TestClient &) = delete;
 
-    [[nodiscard]] int pending() const { return responses->hasData() ? 1 : 0; }
+    int pending() const { return semaphore_value(available); }
 
     /// @brief The next reply to the client, or nullopt if none arrives within @p timeout
     std::optional<off_t> reply(const std::chrono::milliseconds timeout = std::chrono::seconds(2)) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
-        off_t value{};
-        while (!responses->tryRead(&value)) {
+        while (pending() == 0) {
             if (std::chrono::steady_clock::now() > deadline) {
                 return std::nullopt;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        off_t value;
+        responses->read(&value);
         return value;
     }
 
     /// @brief The next reply to a stat, or nullopt if it does not arrive
     std::optional<struct stat> statReply() {
-        constexpr std::size_t values = sizeof(struct stat) / sizeof(off_t);
-        const auto deadline          = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        std::array<off_t, values> words{};
-        for (std::size_t i = 0; i < values; ++i) {
-            while (!responses->tryRead(&words[i])) {
-                if (std::chrono::steady_clock::now() > deadline) {
-                    return std::nullopt;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        constexpr int values = sizeof(struct stat) / sizeof(off_t);
+        const auto deadline  = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (pending() < values) {
+            if (std::chrono::steady_clock::now() > deadline) {
+                return std::nullopt;
             }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         struct stat statbuf{};
-        std::memcpy(&statbuf, words.data(), sizeof(statbuf));
+        responses->read(reinterpret_cast<off_t *>(&statbuf), sizeof(statbuf));
         return statbuf;
     }
 };

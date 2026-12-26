@@ -16,7 +16,7 @@
 #include "utils/server_state.hpp"
 
 void handle_close(int tid, int fd) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d)", tid, fd);
+    START_LOG(gettid(), "call(tid=%d, fd=%d)", tid, fd);
 
     const std::filesystem::path path = storage_manager->getPath(tid, fd);
     if (path.empty()) { // avoid to try to close a file that does not exists

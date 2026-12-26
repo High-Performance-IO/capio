@@ -22,7 +22,7 @@ std::string headscale_peer_token(const std::string &own_token, const std::string
 namespace {
 void headscale_discovery_service(const std::atomic_bool *terminate, const std::string &tag,
                                  const std::string &own_token, const unsigned int delay_ms) {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     bool failing = false;
     // The servers announced so far, so that each one is announced once per time it comes online
     std::set<std::string> announced;

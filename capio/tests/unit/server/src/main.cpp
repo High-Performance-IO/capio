@@ -1,4 +1,3 @@
-#include <csignal>
 #include <gtest/gtest.h>
 
 #include "capiocl.hpp"
@@ -59,8 +58,6 @@ class ServerUnitTestEnvironment : public testing::Environment {
 };
 
 int main(int argc, char **argv, char **envp) {
-    (void) envp;
-    std::signal(SIGPIPE, SIG_IGN);
     testing::InitGoogleTest(&argc, argv);
 
     testing::AddGlobalTestEnvironment(new ServerUnitTestEnvironment());

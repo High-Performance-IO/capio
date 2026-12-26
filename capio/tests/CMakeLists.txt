@@ -5,7 +5,7 @@ find_package(GTest QUIET)
 if (TARGET GTest::gtest_main)
     message(STATUS "Using pre-installed GTest")
 else ()
-    capio_fetch_make_available(googletest)
+    FetchContent_MakeAvailable(GoogleTest)
 endif ()
 
 #####################################

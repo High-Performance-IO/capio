@@ -24,8 +24,8 @@
 
 void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bool is_creat,
                           off64_t offset, const mode_t mode) {
-    START_LOG(capio_tid(), "call(path=%s, client_tid=%d fd=%d, is_creat=%s, offset=%ld)",
-              path.c_str(), tid, fd, is_creat ? "true" : "false", offset);
+    START_LOG(gettid(), "call(path=%s, client_tid=%d fd=%d, is_creat=%s, offset=%ld)", path.c_str(),
+              tid, fd, is_creat ? "true" : "false", offset);
 
     auto c_file_opt   = storage_manager->tryGet(path);
     CapioFile &c_file = c_file_opt ? c_file_opt->get() : storage_manager->addFile(path);
@@ -38,7 +38,7 @@ void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bo
 }
 
 void handle_create(int tid, int fd, const std::filesystem::path &path, const mode_t mode) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
+    START_LOG(gettid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
 
     // The other servers are asked only when the configuration does not name this client as a
     // producer of the file: lookup() blocks this thread, and with it every client of this
@@ -52,7 +52,7 @@ void handle_create(int tid, int fd, const std::filesystem::path &path, const mod
 
 void handle_create_exclusive(int tid, int fd, const std::filesystem::path &path,
                              const mode_t mode) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
+    START_LOG(gettid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
 
     if (storage_manager->tryGet(path) || home_node_service->getHome(path)) {
         client_manager->replyToClient(tid, 1);
@@ -63,7 +63,7 @@ void handle_create_exclusive(int tid, int fd, const std::filesystem::path &path,
 }
 
 void handle_open(int tid, int fd, const std::filesystem::path &path) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
+    START_LOG(gettid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
 
     // lookup() is last because it may ask the other servers (short circuit evaluation)
     if (home_node_service->getHome(path) || home_node_service->lookup(path)) {

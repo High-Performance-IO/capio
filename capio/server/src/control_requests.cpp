@@ -233,7 +233,7 @@ std::string ControlRequests::error(const std::string &message) {
 }
 
 std::string ControlRequests::execute(const std::string &request, const long payload_bytes) const {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     std::istringstream words(request);
     std::string code, target, args;
     words >> code >> target >> std::ws;
@@ -427,7 +427,7 @@ std::string ControlRequests::read(const std::string &args) {
 }
 
 std::string ControlRequests::commit(const std::string &path) {
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
     if (const auto c_file = storage_manager->tryGet(path)) {
         c_file->get().commitOnTermination();
     } else if (on_disk(path)) {

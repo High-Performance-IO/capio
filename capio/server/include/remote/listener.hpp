@@ -63,7 +63,7 @@ build_server_request_handlers_table() {
 inline void select_backend(int argc, char *argv[]) {
     const auto &configuration = RuntimeConfiguration::get();
     const auto &backend_name  = configuration.getBackendName();
-    START_LOG(capio_tid(), "call(backend_name=%s)", backend_name.c_str());
+    START_LOG(gettid(), "call(backend_name=%s)", backend_name.c_str());
 
     if (backend_name.empty() || backend_name == "none") {
         LOG("backend selected: none");
@@ -151,9 +151,9 @@ class RemoteListener {
             return;
         }
 
-        START_LOG(capio_tid(), "call()");
+        START_LOG(gettid(), "call()");
         const std::lock_guard running(_running);
-        _thread = capio_tid();
+        _thread = gettid();
 
         while (true) {
             auto request = backend->read_next_request();
@@ -183,7 +183,7 @@ class RemoteListener {
      */
     static bool stop(const std::chrono::milliseconds timeout) {
         _stopping = true;
-        if (!backend->interrupt() || _thread == capio_tid()) {
+        if (!backend->interrupt() || _thread == gettid()) {
             return false;
         }
         return _running.try_lock_for(timeout); // never unlocked: the server exits

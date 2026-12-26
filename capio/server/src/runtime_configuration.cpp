@@ -819,7 +819,7 @@ void RuntimeConfiguration::initialize(int argc, char **argv) {
     for (const auto line : CAPIO_LOG_SERVER_CLI_LOGGING_ENABLED_WARNING) {
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "%s", line);
     }
-    auto log = new Logger(__func__, __FILE__, __LINE__, capio_tid(), "Created new log file");
+    auto log = new Logger(__func__, __FILE__, __LINE__, gettid(), "Created new log file");
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "started logging to logfile %s",
                      log->getLogFileName().c_str());
 #endif

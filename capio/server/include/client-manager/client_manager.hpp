@@ -1,7 +1,6 @@
 #ifndef CLIENT_MANAGER_HPP
 #define CLIENT_MANAGER_HPP
 
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -45,7 +44,6 @@ class ClientManager {
      * Request and Response buffer variables
      */
     CircularBuffer<char> requests;
-    std::atomic_bool _stopped{false}; ///< Set by stop() to unblock readNextRequest() at teardown.
     std::unordered_map<int, CircularBuffer<off64_t>> responses;
     /// @brief Replies (shared) also come from threads other than the request thread, which adds
     /// and removes clients (unique): a client is removed only once its replies are written.
@@ -227,21 +225,6 @@ class ClientManager {
     /// @return a copy of the clients that connected, oldest first, up to a limit; empty if the
     /// control service is off. Any thread can call it
     [[nodiscard]] std::vector<PastClient> history() const;
-
-    /**
-     * Unblock any thread waiting in readNextRequest() so the server can close request semaphores
-     * cleanly during teardown.
-     */
-    void stop();
-
-    /**
-     * Whether stop() has been called on this manager.
-     *
-     * @return True once teardown has stopped request reading.
-     */
-    [[nodiscard]] bool isStopped() const noexcept {
-        return _stopped.load(std::memory_order_acquire);
-    }
 
     /**
      * Fetch next request from a connected posix client

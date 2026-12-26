@@ -10,7 +10,7 @@
 #include "utils/runtime_configuration.hpp"
 
 inline std::filesystem::path get_parent_dir_path(const std::filesystem::path &file_path) {
-    START_LOG(capio_tid(), "call(file_path=%s)", file_path.c_str());
+    START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
     if (file_path == file_path.root_path()) {
         return file_path;
     }

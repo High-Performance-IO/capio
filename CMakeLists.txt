@@ -26,6 +26,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 # Set compiler flags
 set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -Wall -pedantic -O0 -Werror")
 set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -Werror")
+if (APPLE)
+    # Apple Clang warns about language extensions, and about sprintf, that the code and its
+    # dependencies use
+    add_compile_options(-Wno-unknown-warning-option -Wno-gnu-zero-variadic-macro-arguments
+            -Wno-variadic-macro-arguments-omitted -Wno-c++20-extensions -Wno-deprecated-declarations)
+endif ()
 
 #####################################
 # Options
@@ -57,18 +63,6 @@ set(CAPIO_SANITIZERS "" CACHE STRING
 #####################################
 include(FetchContent)
 include(GNUInstallDirs)
-
-# Fetch third-party subprojects without inheriting CAPIO's -Werror, while keeping -Werror on every
-# CAPIO target across Linux and macOS.
-macro(capio_fetch_make_available)
-    get_directory_property(_capio_saved_compile_options COMPILE_OPTIONS)
-    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        add_compile_options(-Wno-error)
-    endif ()
-    FetchContent_MakeAvailable(${ARGV})
-    set_property(DIRECTORY PROPERTY COMPILE_OPTIONS "${_capio_saved_compile_options}")
-    unset(_capio_saved_compile_options)
-endmacro()
 
 #####################################
 # Dependencies
@@ -252,7 +246,7 @@ else ()
     endif ()
     option(CALF_PROTOBUF "Build the Google Protobuf C++ logging component. Fallback to JSON logging when turned OFF" ${_CAPIO_CALF_PROTOBUF_DEFAULT})
     unset(_CAPIO_CALF_PROTOBUF_DEFAULT)
-    capio_fetch_make_available(calf)
+    FetchContent_MakeAvailable(calf)
 endif ()
 
 set(CAPIO_USE_EXTERNAL_CAPIOCL FALSE)
@@ -340,19 +334,11 @@ macro(capio_fetch_server_deps)
         list(APPEND _capio_server_fetch_deps mtcl)
     endif ()
     if (_capio_server_fetch_deps)
-        capio_fetch_make_available(${_capio_server_fetch_deps})
+        FetchContent_MakeAvailable(${_capio_server_fetch_deps})
     endif ()
-    if (TARGET libcapio_cl)
-        get_target_property(_capio_cl_imported libcapio_cl IMPORTED)
-        if (NOT _capio_cl_imported)
-            get_target_property(_capio_cl_inc libcapio_cl INTERFACE_INCLUDE_DIRECTORIES)
-            if (_capio_cl_inc)
-                set_target_properties(libcapio_cl PROPERTIES
-                        INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_capio_cl_inc}")
-            endif ()
-            unset(_capio_cl_inc)
-        endif ()
-        unset(_capio_cl_imported)
+    if (APPLE AND NOT CAPIO_USE_EXTERNAL_CAPIOCL)
+        # It turns on the warnings about extensions again
+        target_compile_options(libcapio_cl PRIVATE -Wno-error)
     endif ()
     if (NOT CAPIO_USE_EXTERNAL_MTCL AND DEFINED mtcl_SOURCE_DIR)
         set(CAPIO_MTCL_INCLUDE_DIR "${mtcl_SOURCE_DIR}/include")

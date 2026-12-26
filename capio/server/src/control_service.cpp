@@ -15,7 +15,6 @@
 #include "calf/StlLogger.h"
 
 #include "common/control.hpp"
-#include "common/syscall.hpp"
 #include "remote/backend.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
@@ -49,7 +48,7 @@ ControlService::ControlService()
 ControlService::~ControlService() { stop(); }
 
 void ControlService::start() {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     if (_started) {
         return;
     }
@@ -92,7 +91,7 @@ void ControlService::stop() {
     if (!_started || _stopping.exchange(true)) {
         return;
     }
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     if (_wake[1] >= 0) {
         const char wake                     = 1;
         [[maybe_unused]] const auto written = write(_wake[1], &wake, 1);
@@ -115,7 +114,7 @@ void ControlService::stop() {
 }
 
 void ControlService::_acceptLoop() {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     while (!_stopping) {
         std::array<pollfd, 2> fds = {{{_wake[0], POLLIN, 0}, {_tailnet_fd, POLLIN, 0}}};
         if (poll(fds.data(), fds.size(), -1) < 0) {
@@ -140,9 +139,9 @@ void ControlService::_acceptLoop() {
 }
 
 int ControlService::connect() {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     int fds[2];
-    if (!_started || !PosixIo::makeSocketPair(AF_UNIX, SOCK_STREAM, 0, fds)) {
+    if (!_started || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0) {
         return -1;
     }
     if (!_adopt(fds[0])) {
@@ -153,7 +152,7 @@ int ControlService::connect() {
 }
 
 bool ControlService::_adopt(const int fd) {
-    START_LOG(capio_tid(), "call(fd=%d)", fd);
+    START_LOG(gettid(), "call(fd=%d)", fd);
     // stop() sets _stopping before it takes the lock: no connection is added after it closed them
     const std::lock_guard lock(_mutex);
     if (_stopping || _connections.size() >= _MAX_CONNECTIONS) {
@@ -172,7 +171,7 @@ bool ControlService::_adopt(const int fd) {
 }
 
 void ControlService::_serve(const int fd) {
-    START_LOG(capio_tid(), "call(fd=%d)", fd);
+    START_LOG(gettid(), "call(fd=%d)", fd);
     bool authenticated = false;
     std::string request;
     while (!_stopping && readFrame(fd, request, CAPIO_CONTROL_MAX_REQUEST_SIZE)) {
@@ -247,7 +246,7 @@ bool ControlService::writeFrame(const int fd, const std::string &frame) {
     size_t size      = bytes.size();
     while (size > 0) {
         // send() on a socket does not raise SIGPIPE; a tailnet connection is a socket too
-        ssize_t sent = PosixIo::sendNoSignal(fd, data, size);
+        ssize_t sent = send(fd, data, size, MSG_NOSIGNAL);
         if (sent < 0 && errno == ENOTSOCK) {
             sent = write(fd, data, size);
         }

@@ -3,9 +3,9 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <memory>
 #include <mutex>
 #include <optional>
+#include <semaphore.h>
 #include <string>
 #include <thread>
 #include <vector>
@@ -20,6 +20,7 @@
 #include "utils/capiocl_adapter.hpp"
 
 #include "handlers.hpp"
+#include "semaphore_value.hpp"
 
 extern StorageManager *storage_manager;
 extern ClientManager *client_manager;
@@ -69,7 +70,8 @@ class ProducerOpenTest : public testing::Test {
 
     std::string producer = "producer";
     std::string path;
-    std::unique_ptr<CircularBuffer<off_t>> responses;
+    CircularBuffer<off_t> *responses = nullptr;
+    sem_t *responses_available       = nullptr;
 
     void SetUp() override {
         ASSERT_EQ(backend, nullptr);
@@ -86,26 +88,32 @@ class ProducerOpenTest : public testing::Test {
         client_manager->registerClient(PRODUCER_TID, producer);
         const std::string channel = SHM_COMM_CHAN_NAME_RESP + std::to_string(PRODUCER_TID);
         const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
-        responses = std::make_unique<CircularBuffer<off_t>>(channel, CAPIO_REQ_BUFF_CNT,
-                                                            sizeof(off_t), workflow_name, false);
+        responses =
+            new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t), workflow_name);
+        responses_available =
+            sem_open(PosixIpc::name(workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
+        ASSERT_NE(responses_available, SEM_FAILED);
     }
 
     void TearDown() override {
-        responses.reset();
+        sem_close(responses_available);
         client_manager->removeClient(PRODUCER_TID);
         backend = nullptr;
     }
 
+    int pending_responses() const { return semaphore_value(responses_available); }
+
     // The next reply to the producer, or nullopt if none arrives within the timeout.
     std::optional<off_t> next_response(std::chrono::milliseconds timeout) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
-        off_t reply{};
-        while (!responses->tryRead(&reply)) {
+        while (pending_responses() == 0) {
             if (std::chrono::steady_clock::now() > deadline) {
                 return std::nullopt;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        off_t reply;
+        responses->read(&reply);
         return reply;
     }
 

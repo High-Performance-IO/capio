@@ -13,7 +13,7 @@ extern StorageManager *storage_manager;
 /// Another server created a file in a directory this one is home of, or in the root, which every
 /// server holds: "<path of the file>"
 inline void remote_directory_entry_add_handler(const RemoteRequest &request) {
-    START_LOG(capio_tid(), "call(source=%s, path=%s)", request.get_source().c_str(),
+    START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
     storage_manager->addRemoteDirectoryEntry(request.get_content());
 }
@@ -21,7 +21,7 @@ inline void remote_directory_entry_add_handler(const RemoteRequest &request) {
 /// Another server removed a file from a directory this one is home of, or from the root: "<path of
 /// the file>". Only this server's listing changes: the others were told by the sender.
 inline void remote_directory_entry_remove_handler(const RemoteRequest &request) {
-    START_LOG(capio_tid(), "call(source=%s, path=%s)", request.get_source().c_str(),
+    START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
     storage_manager->removeLocalDirectoryEntry(request.get_content());
 }

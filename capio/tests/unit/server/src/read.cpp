@@ -4,11 +4,10 @@
 
 #include <atomic>
 #include <chrono>
-#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
-#include <memory>
 #include <optional>
+#include <semaphore.h>
 #include <thread>
 
 #include "capiocl.hpp"
@@ -22,6 +21,7 @@
 
 #include "handlers.hpp"
 #include "remote/handlers/read.hpp"
+#include "semaphore_value.hpp"
 
 extern StorageManager *storage_manager;
 extern ClientManager *client_manager;
@@ -40,7 +40,10 @@ class StreamingReadTest : public testing::Test {
     static constexpr int FD             = 3;
 
     std::string path;
-    std::unique_ptr<CircularBuffer<off_t>> responses;
+    // Attaches to the consumer's response channel, the one the POSIX client reads replies from.
+    // Not deleted: the destructor would unlink the shared memory still owned by client_manager.
+    CircularBuffer<off_t> *responses = nullptr;
+    sem_t *responses_available       = nullptr;
 
     void SetUp() override {
         ASSERT_EQ(backend, nullptr);
@@ -66,22 +69,24 @@ class StreamingReadTest : public testing::Test {
 
         const std::string channel = SHM_COMM_CHAN_NAME_RESP + std::to_string(CONSUMER_TID);
         const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
-        responses = std::make_unique<CircularBuffer<off_t>>(channel, CAPIO_REQ_BUFF_CNT,
-                                                            sizeof(off_t), workflow_name, false);
+        responses =
+            new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t), workflow_name);
+        responses_available =
+            sem_open(PosixIpc::name(workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
+        ASSERT_NE(responses_available, SEM_FAILED);
     }
 
     void TearDown() override {
         // Release any read still waiting on the file before its client goes away.
         storage_manager->get(path).setCommitted();
-        off_t ignored{};
-        while (responses->tryRead(&ignored)) {
+        while (pending_responses() > 0) {
+            off_t ignored;
+            responses->read(&ignored);
         }
         // A handler thread replies before it moves the file offset: give a reply released by
         // the commit above time to finish before the file it uses is removed.
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        while (responses->tryRead(&ignored)) {
-        }
-        responses.reset();
+        sem_close(responses_available);
         // Leave the shared storage as it was: other suites count the files it holds.
         storage_manager->remove(path);
         client_manager->removeClient(PRODUCER_TID);
@@ -102,16 +107,19 @@ class StreamingReadTest : public testing::Test {
         return true;
     }
 
+    int pending_responses() const { return semaphore_value(responses_available); }
+
     // The next reply to the consumer, or nullopt if none arrives within the timeout.
     std::optional<off_t> next_response(std::chrono::milliseconds timeout) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
-        off_t offset{};
-        while (!responses->tryRead(&offset)) {
+        while (pending_responses() == 0) {
             if (std::chrono::steady_clock::now() > deadline) {
                 return std::nullopt;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        off_t offset;
+        responses->read(&offset);
         return offset;
     }
 
@@ -131,7 +139,7 @@ class StreamingReadTest : public testing::Test {
         const std::vector<char> data(count, 'x');
         client_manager->getClientToServerDataBuffers(PRODUCER_TID).write(data.data(), count);
         char request[CAPIO_REQ_MAX_SIZE];
-        std::snprintf(request, sizeof(request), "%d %d %ld", PRODUCER_TID, FD, count);
+        sprintf(request, "%d %d %ld", PRODUCER_TID, FD, count);
         write_handler(request);
     }
 

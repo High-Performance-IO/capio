@@ -32,7 +32,7 @@
  * @param home the input's home node, which the data is asked from
  */
 inline void handle_remote_copy_file_range(const CSCopyFileRange_t &copy, const std::string &home) {
-    START_LOG(capio_tid(), "call(tid=%d, path_in=%s, offset_in=%ld, count=%ld)", copy.tid,
+    START_LOG(gettid(), "call(tid=%d, path_in=%s, offset_in=%ld, count=%ld)", copy.tid,
               copy.path_in.c_str(), copy.offset_in, copy.count);
 
     const CapioFile &c_file_in  = storage_manager->get(copy.path_in);
@@ -70,7 +70,7 @@ inline void handle_remote_copy_file_range_data(const std::filesystem::path &path
                                                const int fd_in, const int fd_out,
                                                const off64_t offset_in, const off64_t offset_out,
                                                const off64_t count) {
-    START_LOG(capio_tid(), "call(path_in=%s, dest=%s, tid=%d, offset_in=%ld, count=%ld)",
+    START_LOG(gettid(), "call(path_in=%s, dest=%s, tid=%d, offset_in=%ld, count=%ld)",
               path_in.c_str(), dest.c_str(), tid, offset_in, count);
 
     const auto serve = [path_in, dest, tid, fd_in, fd_out, offset_in, offset_out, count] {
@@ -117,7 +117,7 @@ inline void handle_remote_copy_file_range_reply(const std::string &source, const
                                                 const off64_t offset_in, const off64_t offset_out,
                                                 const off64_t count, const off64_t nbytes,
                                                 const off64_t file_size, const bool complete) {
-    START_LOG(capio_tid(), "call(source=%s, tid=%d, offset_in=%ld, nbytes=%ld, complete=%s)",
+    START_LOG(gettid(), "call(source=%s, tid=%d, offset_in=%ld, nbytes=%ld, complete=%s)",
               source.c_str(), tid, offset_in, nbytes, complete ? "true" : "false");
 
     const CSCopyFileRange_t copy{tid,

@@ -16,7 +16,7 @@
 inline void serve_remote_read(const std::filesystem::path &path, const std::string &dest, int tid,
                               int fd, off64_t count, off64_t offset, bool complete,
                               bool is_getdents) {
-    START_LOG(capio_tid(),
+    START_LOG(gettid(),
               "call(path=%s, dest=%s, tid=%d, fd=%d, count=%ld, offset=%ld, complete=%s, "
               "is_getdents=%s)",
               path.c_str(), dest.c_str(), tid, fd, count, offset, complete ? "true" : "false",
@@ -38,7 +38,7 @@ inline void serve_remote_read(const std::filesystem::path &path, const std::stri
 inline void handle_read_reply(int tid, int fd, long count, off64_t file_size, off64_t nbytes,
                               bool complete, bool is_getdents) {
     START_LOG(
-        capio_tid(),
+        gettid(),
         "call(tid=%d, fd=%d, count=%ld, file_size=%ld, nbytes=%ld, complete=%s, is_getdents=%s)",
         tid, fd, count, file_size, nbytes, complete ? "true" : "false",
         is_getdents ? "true" : "false");
@@ -76,7 +76,7 @@ inline void handle_read_reply(int tid, int fd, long count, off64_t file_size, of
 inline void wait_for_data(const std::filesystem::path &path, const std::string &dest, int tid,
                           int fd, off64_t count, off64_t offset, off64_t wanted, bool is_getdents,
                           bool streams) {
-    START_LOG(capio_tid(),
+    START_LOG(gettid(),
               "call(path=%s, dest=%s, tid=%d, fs=%d, count=%ld, offset=%ld, is_getdents=%s)",
               path.c_str(), dest.c_str(), tid, fd, count, offset, is_getdents ? "true" : "false");
 
@@ -96,7 +96,7 @@ inline void wait_for_data(const std::filesystem::path &path, const std::string &
 inline void handle_remote_read(const std::filesystem::path &path, const std::string &source,
                                int tid, int fd, off64_t count, off64_t offset, int flags) {
     const bool is_getdents = flags & REMOTE_READ_GETDENTS;
-    START_LOG(capio_tid(),
+    START_LOG(gettid(),
               "call(path=%s, source=%s, tid=%d, fd=%d, count=%ld, offset=%ld, is_getdents=%s)",
               path.c_str(), source.c_str(), tid, fd, count, offset, is_getdents ? "true" : "false");
 
@@ -120,7 +120,7 @@ inline void handle_remote_read(const std::filesystem::path &path, const std::str
 inline void handle_remote_read_reply(const std::string &source, int tid, int fd, off64_t count,
                                      off64_t nbytes, off64_t file_size, bool complete,
                                      bool is_getdents) {
-    START_LOG(capio_tid(),
+    START_LOG(gettid(),
               "call(source=%s, tid=%d, fd=%d, count=%ld, nbytes=%ld, file_size=%ld, complete=%s, "
               "is_getdents=%s)",
               source.c_str(), tid, fd, count, nbytes, file_size, complete ? "true" : "false",

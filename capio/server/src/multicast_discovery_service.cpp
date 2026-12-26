@@ -1,6 +1,5 @@
 
 #include <arpa/inet.h>
-#include <cstring>
 #include <sys/socket.h>
 
 #include "calf/StdOutLogger.h"
@@ -36,7 +35,7 @@ void advertise(const std::atomic_bool *terminate, const unsigned int delay_ms,
 
 void mcast_thread_discovery_service(const std::atomic_bool *terminate, const std::string &adv_addr,
                                     const unsigned int adv_port) {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
 
     int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
 
@@ -68,7 +67,7 @@ void mcast_thread_discovery_service(const std::atomic_bool *terminate, const std
 
     while (!*terminate) {
 
-        std::memset(incoming_token, 0, sizeof(incoming_token));
+        bzero(incoming_token, 2 * HOST_NAME_MAX);
 
         if (recvfrom(sockfd, incoming_token, sizeof(incoming_token) - 1, 0, nullptr, nullptr) > 0) {
             backend->connect_to(incoming_token);

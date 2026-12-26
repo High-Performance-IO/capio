@@ -19,7 +19,6 @@
 #include <unistd.h>
 #include <vector>
 
-#include "common/platform.hpp"
 #include "common/requests.hpp"
 #include "remote/backend/tailnet.hpp"
 #include "remote/remote_replies.hpp"
@@ -317,7 +316,7 @@ void write_frame(int fd, unsigned char type, const std::string &request, uint64_
     put_u64(frame, file.size());
     frame.insert(frame.end(), request.begin(), request.end());
     frame.insert(frame.end(), file.begin(), file.end());
-    ASSERT_EQ(PosixIo::sendNoSignal(fd, frame.data(), frame.size()),
+    ASSERT_EQ(send(fd, frame.data(), frame.size(), MSG_NOSIGNAL),
               static_cast<ssize_t>(frame.size()));
 }
 

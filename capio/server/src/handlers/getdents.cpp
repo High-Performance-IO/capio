@@ -19,7 +19,7 @@
 #include "utils/thread_manager.hpp"
 
 void handle_getdents(int tid, int fd, long int count) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
+    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
 
     const std::filesystem::path &path_to_check = storage_manager->getPath(tid, fd);
     if (path_to_check.empty()) {

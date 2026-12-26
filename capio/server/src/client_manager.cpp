@@ -36,7 +36,7 @@ ClientManager::~ClientManager() { CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "tear
 
 void ClientManager::registerClient(pid_t tid, const std::string &app_name, const bool wait,
                                    const pid_t pid, const char variant) {
-    START_LOG(capio_tid(), "call(tid=%ld, app_name=%s, pid=%ld)", tid, app_name.c_str(), pid);
+    START_LOG(gettid(), "call(tid=%ld, app_name=%s, pid=%ld)", tid, app_name.c_str(), pid);
     data_buffers.try_emplace(tid, SHM_SPSC_PREFIX_WRITE + std::to_string(tid),
                              SHM_SPSC_PREFIX_READ + std::to_string(tid),
                              CapioCLEngine::get().getWorkflowName());
@@ -104,7 +104,7 @@ void ClientManager::unlockClonedChild(const pid_t tid) {
 }
 
 void ClientManager::removeClient(const pid_t tid) {
-    START_LOG(capio_tid(), "call(tid=%ld)", tid);
+    START_LOG(gettid(), "call(tid=%ld)", tid);
     if (const auto it_resp = data_buffers.find(tid); it_resp != data_buffers.end()) {
         data_buffers.erase(it_resp);
     }
@@ -143,7 +143,7 @@ void ClientManager::removeClient(const pid_t tid) {
 }
 
 bool ClientManager::_reply(const pid_t tid, const void *reply, const size_t size) {
-    START_LOG(capio_tid(), "call(tid=%d, size=%zu)", tid, size);
+    START_LOG(gettid(), "call(tid=%d, size=%zu)", tid, size);
     const std::shared_lock lock(responses_mutex);
     const auto response = responses.find(tid);
     if (response == responses.end()) {
@@ -156,7 +156,7 @@ bool ClientManager::_reply(const pid_t tid, const void *reply, const size_t size
 
 void ClientManager::replyToClientWithData(const pid_t tid, const off64_t end_offset,
                                           const char *data, const off64_t size) {
-    START_LOG(capio_tid(), "call(tid=%d, end_offset=%ld, size=%ld)", tid, end_offset, size);
+    START_LOG(gettid(), "call(tid=%d, end_offset=%ld, size=%ld)", tid, end_offset, size);
     const auto out = data_buffers.find(tid);
     if (out == data_buffers.end() || !replyToClient(tid, end_offset)) {
         LOG("Client %d is gone: reply dropped", tid);
@@ -170,7 +170,7 @@ void ClientManager::replyToClientWithData(const pid_t tid, const off64_t end_off
 // NOTE: do not use const reference for path here as the emplace method leaves the original in an
 // invalid state
 void ClientManager::registerProducedFile(const pid_t tid, std::string path) {
-    START_LOG(capio_tid(), "call(tid=%ld, path=%s)", tid, path.c_str());
+    START_LOG(gettid(), "call(tid=%ld, path=%s)", tid, path.c_str());
     if (const auto itm = files_created_by_producer.find(tid);
         itm != files_created_by_producer.end()) {
         const std::unique_lock lock(_clients_mutex);
@@ -263,14 +263,14 @@ void ClientManager::forgetProducedFiles(const std::string &path) {
 }
 
 const std::unordered_set<std::string> &ClientManager::getProducedFiles(const pid_t tid) const {
-    START_LOG(capio_tid(), "call(tid=%ld)", tid);
+    START_LOG(gettid(), "call(tid=%ld)", tid);
     static const std::unordered_set<std::string> none;
     const auto files = files_created_by_producer.find(tid);
     return files == files_created_by_producer.end() ? none : files->second;
 }
 
 const std::string &ClientManager::getAppName(const pid_t tid) const {
-    START_LOG(capio_tid(), "call(tid=%ld)", tid);
+    START_LOG(gettid(), "call(tid=%ld)", tid);
     if (const auto itm = app_names.find(tid); itm != app_names.end()) {
         return itm->second;
     } else {
@@ -293,7 +293,7 @@ size_t ClientManager::getConnectedPosixClients() const {
 }
 
 std::vector<ConnectedClient> ClientManager::clients() const {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     std::vector<ConnectedClient> clients;
     {
         const std::shared_lock lock(_clients_mutex);
@@ -316,18 +316,10 @@ std::vector<PastClient> ClientManager::history() const {
     return {_history.begin(), _history.end()};
 }
 
-void ClientManager::stop() {
-    _stopped.store(true, std::memory_order_release);
-    requests.stop();
-}
-
 int ClientManager::readNextRequest(char *str) {
-    char req[CAPIO_REQ_MAX_SIZE]{};
+    char req[CAPIO_REQ_MAX_SIZE];
     requests.read(req);
-    if (_stopped.load(std::memory_order_acquire)) {
-        return -1;
-    }
-    START_LOG(capio_tid(), "call(req=%s)", req);
+    START_LOG(gettid(), "call(req=%s)", req);
     int code       = -1;
     auto [ptr, ec] = std::from_chars(req, req + 4, code);
     if (ec == std::errc()) {

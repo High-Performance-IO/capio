@@ -18,7 +18,7 @@ Backend::Backend(const unsigned int node_name_max_length)
 }
 
 [[nodiscard]] const std::string &Backend::get_node_name() const {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     LOG("THIS node_name = %s", node_name.c_str());
     return node_name;
 }

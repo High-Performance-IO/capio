@@ -14,7 +14,7 @@
 void RemoteReplies::make() { remote_replies = new RemoteReplies(); }
 
 void RemoteReplies::_fail(const Awaited &awaited) {
-    START_LOG(capio_tid(), "call(tid=%d, server=%s)", awaited.tid, awaited.server.c_str());
+    START_LOG(gettid(), "call(tid=%d, server=%s)", awaited.tid, awaited.server.c_str());
     if (awaited.format == ReplyFormat::STAT) {
         struct stat statbuf{};
         statbuf.st_size = CAPIO_REPLY_SERVER_LOST;
@@ -26,7 +26,7 @@ void RemoteReplies::_fail(const Awaited &awaited) {
 
 std::optional<int> RemoteReplies::expect(const pid_t tid, const std::string &server,
                                          const ReplyFormat format) {
-    START_LOG(capio_tid(), "call(tid=%d, server=%s)", tid, server.c_str());
+    START_LOG(gettid(), "call(tid=%d, server=%s)", tid, server.c_str());
     int id;
     {
         const std::lock_guard lock(_mutex);
@@ -49,7 +49,7 @@ std::optional<int> RemoteReplies::expect(const pid_t tid, const std::string &ser
 }
 
 std::optional<pid_t> RemoteReplies::arrived(const int id) {
-    START_LOG(capio_tid(), "call(id=%d)", id);
+    START_LOG(gettid(), "call(id=%d)", id);
     const std::lock_guard lock(_mutex);
     const auto awaited = _awaited.find(id);
     if (awaited == _awaited.end()) {
@@ -62,7 +62,7 @@ std::optional<pid_t> RemoteReplies::arrived(const int id) {
 }
 
 void RemoteReplies::serverLost(const std::string &server) {
-    START_LOG(capio_tid(), "call(server=%s)", server.c_str());
+    START_LOG(gettid(), "call(server=%s)", server.c_str());
     std::vector<Awaited> lost;
     {
         const std::lock_guard lock(_mutex);
@@ -81,7 +81,7 @@ void RemoteReplies::serverLost(const std::string &server) {
 }
 
 void RemoteReplies::forgetClient(const pid_t tid) {
-    START_LOG(capio_tid(), "call(tid=%d)", tid);
+    START_LOG(gettid(), "call(tid=%d)", tid);
     const std::lock_guard lock(_mutex);
     for (auto it = _awaited.begin(); it != _awaited.end();) {
         it = it->second.tid == tid ? _awaited.erase(it) : std::next(it);

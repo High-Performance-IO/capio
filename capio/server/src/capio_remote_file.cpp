@@ -16,7 +16,7 @@ CapioRemoteFile::CapioRemoteFile(const std::filesystem::path &path, std::string 
     : _path(path), _home(std::move(home)) {}
 
 void CapioRemoteFile::forwardData(const CapioFile &file, off64_t offset, const off64_t end) const {
-    START_LOG(capio_tid(), "call(path=%s, offset=%ld, end=%ld)", _path.c_str(), offset, end);
+    START_LOG(gettid(), "call(path=%s, offset=%ld, end=%ld)", _path.c_str(), offset, end);
     while (offset < end) {
         const off64_t nbytes = std::min<off64_t>(end - offset, backend->max_file_transfer_size());
         const std::string message =
@@ -40,7 +40,7 @@ void CapioRemoteFile::close() const {
 }
 
 void CapioRemoteFile::unlink(const int tid) const {
-    START_LOG(capio_tid(), "call(tid=%d, path=%s)", tid, _path.c_str());
+    START_LOG(gettid(), "call(tid=%d, path=%s)", tid, _path.c_str());
     int id = -1; // no reply is needed
     if (tid >= 0) {
         const auto expected =
@@ -55,7 +55,7 @@ void CapioRemoteFile::unlink(const int tid) const {
 }
 
 void CapioRemoteFile::truncate(const int tid) const {
-    START_LOG(capio_tid(), "call(tid=%d, path=%s)", tid, _path.c_str());
+    START_LOG(gettid(), "call(tid=%d, path=%s)", tid, _path.c_str());
     const auto id = remote_replies->expect(tid, _home, RemoteReplies::ReplyFormat::NUMBER);
     if (!id) {
         return;
@@ -65,7 +65,7 @@ void CapioRemoteFile::truncate(const int tid) const {
 }
 
 void CapioRemoteFile::rename(const int tid, const std::filesystem::path &newpath) const {
-    START_LOG(capio_tid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
+    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
               newpath.c_str());
     const auto id = remote_replies->expect(tid, _home, RemoteReplies::ReplyFormat::NUMBER);
     if (!id) {
@@ -86,8 +86,7 @@ void CapioRemoteFile::publishCommit() const { CapioCLEngine::get().setCommitted(
 
 void CapioRemoteFile::serve(CapioFile &file, const int tid, const int fd,
                             const off64_t count) const {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, count=%ld, home=%s)", tid, fd, count,
-              _home.c_str());
+    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld, home=%s)", tid, fd, count, _home.c_str());
     const off64_t offset        = storage_manager->getFileOffset(tid, fd);
     const off64_t end_of_read   = offset + count;
     const off64_t end_of_sector = file.getSectorEnd(offset);
@@ -112,8 +111,7 @@ void CapioRemoteFile::serve(CapioFile &file, const int tid, const int fd,
 
 void CapioRemoteFile::getdents(CapioFile &file, const int tid, const int fd,
                                const off64_t count) const {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, count=%ld, home=%s)", tid, fd, count,
-              _home.c_str());
+    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld, home=%s)", tid, fd, count, _home.c_str());
     const off64_t offset        = storage_manager->getFileOffset(tid, fd);
     const off64_t end_of_read   = offset + count;
     const off64_t end_of_sector = file.getSectorEnd(offset);

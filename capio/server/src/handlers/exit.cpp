@@ -15,7 +15,7 @@
 #include "utils/server_state.hpp"
 
 void handle_exit_group(int tid) {
-    START_LOG(capio_tid(), "call(tid=%d)", tid);
+    START_LOG(gettid(), "call(tid=%d)", tid);
 
     LOG("retrieving files from writers for process with pid = %d", tid);
     auto files = client_manager->getProducedFiles(tid);

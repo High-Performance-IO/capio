@@ -1,16 +1,7 @@
 #ifndef CAPIO_COMMON_SYSCALL_HPP
 #define CAPIO_COMMON_SYSCALL_HPP
 
-#include <cstdint>
-#include <cstdlib>
-
-#ifdef __APPLE__
-#include <pthread.h>
-#else
 #include <sys/syscall.h>
-#endif
-#include <sys/types.h>
-#include <unistd.h>
 
 #include "common/platform.hpp"
 
@@ -44,45 +35,24 @@ inline char *syscall_no_intercept_realpath(const char *path, char *resolved) {
 #define MEMORY_MODE(...)
 #define FS_MODE(...) __VA_ARGS__
 #endif
-
-/**
- * Return the kernel thread identifier without triggering syscall interception.
- *
- * @return Thread identifier of the calling thread.
- */
-inline pid_t capio_tid() noexcept { return static_cast<pid_t>(capio_syscall(SYS_gettid)); }
-
 #else
-
-#define capio_realpath realpath
-
 #ifdef __APPLE__
 /**
- * Return the thread identifier of the calling thread.
+ * Stand-in for SYS_gettid, the only system call of the shared and server code: macOS gives that
+ * number another meaning.
  *
  * @return Thread identifier of the calling thread.
  */
-inline pid_t capio_tid() noexcept {
-    std::uint64_t tid = 0;
-    pthread_threadid_np(nullptr, &tid);
-    return static_cast<pid_t>(tid);
-}
+inline long capio_syscall(long) noexcept { return gettid(); }
 #else
 #define capio_syscall syscall
-
-// The gettid function was introduced in glibc v2.30.
-#if defined(__GLIBC__) && (__GLIBC__ == 2 && __GLIBC_MINOR__ < 30)
-inline pid_t gettid() noexcept { return static_cast<pid_t>(::syscall(SYS_gettid)); }
+#endif
+#define capio_realpath realpath
 #endif
 
-/**
- * Return the thread identifier of the calling thread.
- *
- * @return Thread identifier of the calling thread.
- */
-inline pid_t capio_tid() noexcept { return static_cast<pid_t>(::syscall(SYS_gettid)); }
+// The gettid function has been introduced in glibc v2.30
+#if __GLIBC__ == 2 && __GLIBC_MINOR__ < 30
+#define gettid() capio_syscall(SYS_gettid)
 #endif
-
-#endif // __CAPIO_POSIX
 
 #endif // CAPIO_COMMON_SYSCALL_HPP

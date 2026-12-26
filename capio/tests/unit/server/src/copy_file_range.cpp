@@ -1,10 +1,9 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <cstdio>
 #include <cstring>
-#include <memory>
 #include <optional>
+#include <semaphore.h>
 #include <string>
 #include <thread>
 #include <vector>
@@ -22,6 +21,7 @@
 
 #include "handlers.hpp"
 #include "remote/handlers/copy_file_range.hpp"
+#include "semaphore_value.hpp"
 
 extern StorageManager *storage_manager;
 extern ClientManager *client_manager;
@@ -99,7 +99,10 @@ class CopyFileRangeTest : public testing::Test {
     static constexpr char REMOTE_NODE[] = "capio-copy-file-range-remote-node";
 
     std::string path_in, path_out;
-    std::unique_ptr<CircularBuffer<off_t>> responses;
+    // Attaches to the copier's response channel, the one the POSIX client reads replies from.
+    // Not deleted: the destructor would unlink the shared memory still owned by client_manager.
+    CircularBuffer<off_t> *responses = nullptr;
+    sem_t *responses_available       = nullptr;
     RecordingBackend test_backend;
 
     void SetUp() override {
@@ -127,21 +130,23 @@ class CopyFileRangeTest : public testing::Test {
 
         const std::string channel = SHM_COMM_CHAN_NAME_RESP + std::to_string(COPIER_TID);
         const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
-        responses = std::make_unique<CircularBuffer<off_t>>(channel, CAPIO_REQ_BUFF_CNT,
-                                                            sizeof(off_t), workflow_name, false);
+        responses =
+            new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t), workflow_name);
+        responses_available =
+            sem_open(PosixIpc::name(workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
+        ASSERT_NE(responses_available, SEM_FAILED);
     }
 
     void TearDown() override {
         // Release any copy still waiting on the input before its client goes away.
         storage_manager->get(path_in).setCommitted();
-        off_t ignored{};
-        while (responses->tryRead(&ignored)) {
+        while (pending_responses() > 0) {
+            off_t ignored;
+            responses->read(&ignored);
         }
         // Give a copy released by the commit above time to finish before its files are removed.
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        while (responses->tryRead(&ignored)) {
-        }
-        responses.reset();
+        sem_close(responses_available);
         home_node_service->remove(path_in);
         storage_manager->remove(path_in);
         storage_manager->remove(path_out);
@@ -156,16 +161,19 @@ class CopyFileRangeTest : public testing::Test {
     // The input is stored on another node.
     void input_is_remote() { home_node_service->learn(path_in, REMOTE_NODE); }
 
+    int pending_responses() const { return semaphore_value(responses_available); }
+
     // The next reply to the copier, or nullopt if none arrives within the timeout.
     std::optional<off_t> next_response(std::chrono::milliseconds timeout) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
-        off_t value{};
-        while (!responses->tryRead(&value)) {
+        while (pending_responses() == 0) {
             if (std::chrono::steady_clock::now() > deadline) {
                 return std::nullopt;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        off_t value;
+        responses->read(&value);
         return value;
     }
 
@@ -173,16 +181,15 @@ class CopyFileRangeTest : public testing::Test {
     void produce(const std::string &data) {
         client_manager->getClientToServerDataBuffers(PRODUCER_TID).write(data.data(), data.size());
         char request[CAPIO_REQ_MAX_SIZE];
-        std::snprintf(request, sizeof(request), "%d %d %ld", PRODUCER_TID, FD_IN,
-                      static_cast<long>(data.size()));
+        sprintf(request, "%d %d %ld", PRODUCER_TID, FD_IN, static_cast<long>(data.size()));
         write_handler(request);
     }
 
     // What the copier's copy_file_range request does on the server side.
     void copy(const off64_t offset_in, const off64_t offset_out, const off64_t count) {
         char request[CAPIO_REQ_MAX_SIZE];
-        std::snprintf(request, sizeof(request), "%d %d %d %ld %ld %ld", COPIER_TID, FD_IN, FD_OUT,
-                      offset_in, offset_out, count);
+        sprintf(request, "%d %d %d %ld %ld %ld", COPIER_TID, FD_IN, FD_OUT, offset_in, offset_out,
+                count);
         copy_file_range_handler(request);
     }
 
@@ -247,9 +254,8 @@ TEST_F(CopyFileRangeTest, copyOfARemoteInputAsksItsNodeForTheData) {
     char expected[CAPIO_REQ_MAX_SIZE];
     int id = 0;
     ASSERT_EQ(sscanf(test_backend.requests[0].c_str(), "%*d %d", &id), 1);
-    std::snprintf(expected, sizeof(expected), "%04d %d %d %d %ld %ld %ld %s",
-                  CAPIO_SERVER_REQUEST_COPY_FILE_RANGE, id, FD_IN, FD_OUT, 2L, 0L, 4L,
-                  path_in.c_str());
+    sprintf(expected, "%04d %d %d %d %ld %ld %ld %s", CAPIO_SERVER_REQUEST_COPY_FILE_RANGE, id,
+            FD_IN, FD_OUT, 2L, 0L, 4L, path_in.c_str());
     EXPECT_EQ(test_backend.requests[0], expected);
 
     // The client waits for the data, and no file offset moved.
@@ -288,9 +294,9 @@ TEST_F(CopyFileRangeTest, nodeOfTheInputSendsItsDataForACopy) {
     ASSERT_EQ(test_backend.requests.size(), 1);
     EXPECT_EQ(test_backend.targets[0], "client-node");
     char expected[CAPIO_REQ_MAX_SIZE];
-    std::snprintf(expected, sizeof(expected), "%04d %d %d %d %ld %ld %ld %ld %ld %d",
-                  CAPIO_SERVER_REQUEST_COPY_FILE_RANGE_REPLY, COPIER_TID, FD_IN, FD_OUT, 2L, 0L, 4L,
-                  6L, 8L, 0);
+    sprintf(expected, "%04d %d %d %d %ld %ld %ld %ld %ld %d",
+            CAPIO_SERVER_REQUEST_COPY_FILE_RANGE_REPLY, COPIER_TID, FD_IN, FD_OUT, 2L, 0L, 4L, 6L,
+            8L, 0);
     EXPECT_EQ(test_backend.requests[0], expected);
     EXPECT_EQ(test_backend.data[0], "cdefgh");
 }

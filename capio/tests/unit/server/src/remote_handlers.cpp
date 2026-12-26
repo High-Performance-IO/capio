@@ -62,9 +62,9 @@ class RemoteHandlersTest : public testing::Test {
     /// @brief The times of the file, as a message carries them
     std::string times() const {
         const auto statbuf = storage_manager->get(path).getStat();
-        return std::to_string(to_nanoseconds(StatTimes::access(statbuf))) + " " +
-               std::to_string(to_nanoseconds(StatTimes::modify(statbuf))) + " " +
-               std::to_string(to_nanoseconds(StatTimes::change(statbuf)));
+        return std::to_string(to_nanoseconds(statbuf.st_atim)) + " " +
+               std::to_string(to_nanoseconds(statbuf.st_mtim)) + " " +
+               std::to_string(to_nanoseconds(statbuf.st_ctim));
     }
 
     static RemoteRequest request(const int code, const std::string &content) {
@@ -126,10 +126,10 @@ TEST_F(RemoteHandlersTest, AStatReplyGoesToTheClient) {
     EXPECT_EQ(statbuf->st_mode, static_cast<mode_t>(S_IFDIR | 0750));
     EXPECT_EQ(statbuf->st_uid, 7);
     EXPECT_EQ(statbuf->st_gid, 8);
-    EXPECT_EQ(StatTimes::access(*statbuf).tv_sec, 1);
-    EXPECT_EQ(StatTimes::access(*statbuf).tv_nsec, 5);
-    EXPECT_EQ(StatTimes::modify(*statbuf).tv_sec, 2);
-    EXPECT_EQ(StatTimes::change(*statbuf).tv_sec, 3);
+    EXPECT_EQ(statbuf->st_atim.tv_sec, 1);
+    EXPECT_EQ(statbuf->st_atim.tv_nsec, 5);
+    EXPECT_EQ(statbuf->st_mtim.tv_sec, 2);
+    EXPECT_EQ(statbuf->st_ctim.tv_sec, 3);
 }
 
 TEST_F(RemoteHandlersTest, AnotherServerChangesTheAttributesOfAFileHeldHere) {

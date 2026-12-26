@@ -18,7 +18,7 @@ ControlRelay::ControlRelay(const std::chrono::milliseconds timeout) : _timeout(t
 
 std::string ControlRelay::ask(const std::string &node, const std::string &request,
                               const long payload_bytes) {
-    START_LOG(capio_tid(), "call(node=%s, payload_bytes=%ld)", node.c_str(), payload_bytes);
+    START_LOG(gettid(), "call(node=%s, payload_bytes=%ld)", node.c_str(), payload_bytes);
     if (backend == nullptr || !backend->isConnected(node)) {
         throw std::runtime_error("this server is not connected to '" + node + "'");
     }
@@ -76,7 +76,7 @@ void ControlRelay::stop() {
 
 void ControlRelay::serve(const std::string &source, const long id, const std::string &request,
                          const long payload_bytes) {
-    START_LOG(capio_tid(), "call(source=%s, id=%ld)", source.c_str(), id);
+    START_LOG(gettid(), "call(source=%s, id=%ld)", source.c_str(), id);
     thread_manager().startTask(
         "control request of " + source, [source, id, request, payload_bytes] {
             std::string reply =

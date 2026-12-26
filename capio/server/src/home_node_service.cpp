@@ -50,7 +50,7 @@ HomeNodeService::HomeNodeService(const std::chrono::milliseconds query_timeout,
     : _query_timeout(query_timeout), _requery_interval(requery_interval) {}
 
 std::optional<std::string> HomeNodeService::getHome(const std::filesystem::path &path) const {
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
     const std::lock_guard lg(_mutex);
     if (const auto it = _homes.find(path); it != _homes.end()) {
         LOG("path %s is on node %s", path.c_str(), it->second.c_str());
@@ -61,7 +61,7 @@ std::optional<std::string> HomeNodeService::getHome(const std::filesystem::path 
 }
 
 std::optional<std::string> HomeNodeService::lookup(const std::filesystem::path &path) {
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
 
     const auto servers = other_servers();
     long query_id;
@@ -106,7 +106,7 @@ std::optional<std::string> HomeNodeService::lookup(const std::filesystem::path &
 }
 
 std::string HomeNodeService::waitForHome(const std::filesystem::path &path) {
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
     while (true) {
         if (auto home = lookup(path)) {
             return *home;
@@ -122,7 +122,7 @@ std::string HomeNodeService::waitForHome(const std::filesystem::path &path) {
 }
 
 void HomeNodeService::setHome(const std::filesystem::path &path) {
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
     {
         const std::lock_guard lg(_mutex);
         _homes[path] = backend->get_node_name();
@@ -151,7 +151,7 @@ bool HomeNodeService::_waitForServer(const std::string &node) const {
 }
 
 bool HomeNodeService::claimHome(const std::filesystem::path &path) {
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
     if (const auto home = getHome(path)) {
         return *home == backend->get_node_name();
     }
@@ -183,7 +183,7 @@ bool HomeNodeService::claimHome(const std::filesystem::path &path) {
 }
 
 bool HomeNodeService::settleConflict(const std::filesystem::path &path, const std::string &other) {
-    START_LOG(capio_tid(), "call(path=%s, other=%s)", path.c_str(), other.c_str());
+    START_LOG(gettid(), "call(path=%s, other=%s)", path.c_str(), other.c_str());
     const auto designated = _designatedHome(path);
     bool give_up;
     {
@@ -212,7 +212,7 @@ bool HomeNodeService::isHomeNode(const std::filesystem::path &path) const {
 }
 
 int HomeNodeService::remove(const std::filesystem::path &path) {
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
     bool was_home;
     {
         const std::lock_guard lg(_mutex);
@@ -232,7 +232,7 @@ int HomeNodeService::remove(const std::filesystem::path &path) {
 
 void HomeNodeService::rename(const std::filesystem::path &oldpath,
                              const std::filesystem::path &newpath) {
-    START_LOG(capio_tid(), "call(oldpath=%s, newpath=%s)", oldpath.c_str(), newpath.c_str());
+    START_LOG(gettid(), "call(oldpath=%s, newpath=%s)", oldpath.c_str(), newpath.c_str());
     remove(oldpath);
     if (!getHome(newpath)) {
         setHome(newpath);
@@ -240,7 +240,7 @@ void HomeNodeService::rename(const std::filesystem::path &oldpath,
 }
 
 void HomeNodeService::learn(const std::filesystem::path &path, const std::string &home) {
-    START_LOG(capio_tid(), "call(path=%s, home=%s)", path.c_str(), home.c_str());
+    START_LOG(gettid(), "call(path=%s, home=%s)", path.c_str(), home.c_str());
     {
         const std::lock_guard lg(_mutex);
         const auto [it, inserted] = _homes.emplace(path, home);
@@ -252,7 +252,7 @@ void HomeNodeService::learn(const std::filesystem::path &path, const std::string
 }
 
 bool HomeNodeService::forget(const std::filesystem::path &path, const std::string &home) {
-    START_LOG(capio_tid(), "call(path=%s, home=%s)", path.c_str(), home.c_str());
+    START_LOG(gettid(), "call(path=%s, home=%s)", path.c_str(), home.c_str());
     const std::lock_guard lg(_mutex);
     if (const auto it = _homes.find(path); it != _homes.end() && it->second == home) {
         _homes.erase(it);
@@ -263,7 +263,7 @@ bool HomeNodeService::forget(const std::filesystem::path &path, const std::strin
 
 void HomeNodeService::answerQuery(const long query_id, const std::filesystem::path &path,
                                   const std::string &source) const {
-    START_LOG(capio_tid(), "call(query_id=%ld, path=%s, source=%s)", query_id, path.c_str(),
+    START_LOG(gettid(), "call(query_id=%ld, path=%s, source=%s)", query_id, path.c_str(),
               source.c_str());
     bool holds;
     {
@@ -278,7 +278,7 @@ void HomeNodeService::answerQuery(const long query_id, const std::filesystem::pa
 
 void HomeNodeService::receiveAnswer(const long query_id, const bool holds,
                                     const std::string &source) {
-    START_LOG(capio_tid(), "call(query_id=%ld, holds=%s, source=%s)", query_id,
+    START_LOG(gettid(), "call(query_id=%ld, holds=%s, source=%s)", query_id,
               holds ? "true" : "false", source.c_str());
     {
         const std::lock_guard lg(_mutex);

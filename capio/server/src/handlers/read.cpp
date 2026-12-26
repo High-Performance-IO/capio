@@ -99,7 +99,7 @@ void serve_read(const int tid, const int fd, const off64_t process_offset, const
 } // namespace
 
 void handle_pending_read(int tid, int fd, long int process_offset, long int count) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, process_offset=%ld, count=%ld)", tid, fd,
+    START_LOG(gettid(), "call(tid=%d, fd=%d, process_offset=%ld, count=%ld)", tid, fd,
               process_offset, count);
 
     const std::filesystem::path &path = storage_manager->getPath(tid, fd);
@@ -113,7 +113,7 @@ void handle_pending_read(int tid, int fd, long int process_offset, long int coun
 }
 
 void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, count=%ld, is_prod=%s)", tid, fd, count,
+    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld, is_prod=%s)", tid, fd, count,
               is_prod ? "true" : "false");
 
     const std::lock_guard<std::mutex> lg(local_read_mutex);
@@ -176,7 +176,7 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
 }
 
 void handle_read(int tid, int fd, off64_t count) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
+    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
 
     const std::filesystem::path &path = storage_manager->getPath(tid, fd);
     if (path.empty()) {

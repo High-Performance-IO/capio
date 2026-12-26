@@ -41,7 +41,7 @@ target_include_directories(${TARGET_NAME} PRIVATE
         "${TARGET_INCLUDE_FOLDER}/include"
 )
 if (DEFINED capio_cl_SOURCE_DIR)
-    target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${capio_cl_SOURCE_DIR})
+    target_include_directories(${TARGET_NAME} PRIVATE ${capio_cl_SOURCE_DIR})
 endif ()
 target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${CAPIO_MTCL_INCLUDE_DIR})
 

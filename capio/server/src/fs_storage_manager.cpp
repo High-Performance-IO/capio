@@ -162,7 +162,7 @@ bool FsStorageManager::isDeclared(const std::filesystem::path &path) {
 }
 
 void FsStorageManager::commit(const std::filesystem::path &path) {
-    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
     if (_failed_closes.count(path) == 0) {
         CapioCLEngine::get().setCommitted(path);
     }
@@ -201,7 +201,7 @@ void FsStorageManager::countClose(const std::filesystem::path &path) {
 }
 
 void FsStorageManager::closed(const pid_t tid, const std::filesystem::path &path) {
-    START_LOG(capio_tid(), "call(tid=%d, path=%s)", tid, path.c_str());
+    START_LOG(gettid(), "call(tid=%d, path=%s)", tid, path.c_str());
     if (!CapioCLEngine::get().isExcluded(path) && isProducer(tid, path)) {
         countClose(path);
     }
@@ -209,12 +209,12 @@ void FsStorageManager::closed(const pid_t tid, const std::filesystem::path &path
 
 void FsStorageManager::addFileToPid(const pid_t pid, const int fd,
                                     const std::filesystem::path &path) {
-    START_LOG(capio_tid(), "call(pid=%d, fd=%d, path=%s)", pid, fd, path.c_str());
+    START_LOG(gettid(), "call(pid=%d, fd=%d, path=%s)", pid, fd, path.c_str());
     _opened_fd_map[pid][fd] = path;
 }
 
 void FsStorageManager::dup(const pid_t pid, const int old_fd, const int new_fd) {
-    START_LOG(capio_tid(), "call(pid=%d, old_fd=%d, new_fd=%d)", pid, old_fd, new_fd);
+    START_LOG(gettid(), "call(pid=%d, old_fd=%d, new_fd=%d)", pid, old_fd, new_fd);
     if (const auto path = getPath(pid, old_fd); !path.empty() && old_fd != new_fd) {
         _opened_fd_map[pid][new_fd] = path;
     }
@@ -235,7 +235,7 @@ bool FsStorageManager::ownsDescriptor(const pid_t pid, const int fd) const {
 }
 
 void FsStorageManager::closed(const pid_t tid, const pid_t pid, const int fd, const int error) {
-    START_LOG(capio_tid(), "call(tid=%d, pid=%d, fd=%d, error=%d)", tid, pid, fd, error);
+    START_LOG(gettid(), "call(tid=%d, pid=%d, fd=%d, error=%d)", tid, pid, fd, error);
     {
         const std::lock_guard lock(_listings_mutex);
         _listings.erase({pid, fd});
@@ -299,7 +299,7 @@ void FsStorageManager::moveHistory(const std::string &from, const std::string &t
 
 void FsStorageManager::rename(const pid_t tid, const std::string &from, const bool from_capio,
                               const std::string &to, const bool to_capio) {
-    START_LOG(capio_tid(), "call(tid=%d, from=%s, to=%s)", tid, from.c_str(), to.c_str());
+    START_LOG(gettid(), "call(tid=%d, from=%s, to=%s)", tid, from.c_str(), to.c_str());
     // The rename replaces whatever was at the new name, so forget it. Then move the old name's
     // history to the new name, or forget it if the file has left CAPIO_DIR.
     if (to_capio) {
@@ -362,8 +362,7 @@ void FsStorageManager::noteNewEntry(const std::filesystem::path &path) {
 void FsStorageManager::list(const pid_t tid, const pid_t pid, const int fd, const off64_t offset,
                             const off64_t count) {
     const std::string path = getPath(pid, fd);
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, path=%s, offset=%ld)", tid, fd, path.c_str(),
-              offset);
+    START_LOG(gettid(), "call(tid=%d, fd=%d, path=%s, offset=%ld)", tid, fd, path.c_str(), offset);
     // Decided here: CAPIO-CL's count of entries and the producers are for the request thread only
     const auto &engine = CapioCLEngine::get();
     if (engine.getCommitRule(path) != capiocl::commitRules::ON_N_FILES || engine.isExcluded(path) ||

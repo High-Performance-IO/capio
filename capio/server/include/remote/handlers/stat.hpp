@@ -13,7 +13,7 @@
 
 inline void serve_remote_stat(const std::filesystem::path &path, const std::string &dest,
                               int source_tid) {
-    START_LOG(capio_tid(), "call(path=%s, dest=%s, source_tid%d)", path.c_str(), dest.c_str(),
+    START_LOG(gettid(), "call(path=%s, dest=%s, source_tid%d)", path.c_str(), dest.c_str(),
               source_tid);
 
     serve_remote_stat_request(path, source_tid, storage_manager->get(path).getStat(), dest);
@@ -21,7 +21,7 @@ inline void serve_remote_stat(const std::filesystem::path &path, const std::stri
 
 inline void wait_for_completion(const std::filesystem::path &path, int source_tid,
                                 const std::string &dest) {
-    START_LOG(capio_tid(), "call(path=%s, source_tid=%d, dest=%s)", path.c_str(), source_tid,
+    START_LOG(gettid(), "call(path=%s, source_tid=%d, dest=%s)", path.c_str(), source_tid,
               dest.c_str());
 
     const CapioFile &c_file = storage_manager->get(path);
@@ -32,7 +32,7 @@ inline void wait_for_completion(const std::filesystem::path &path, int source_ti
 
 inline void handle_remote_stat(int source_tid, const std::filesystem::path &path,
                                const std::string &dest) {
-    START_LOG(capio_tid(), "call(source_tid=%d, path=%s, dest=%s)", source_tid, path.c_str(),
+    START_LOG(gettid(), "call(source_tid=%d, path=%s, dest=%s)", source_tid, path.c_str(),
               dest.c_str());
 
     const auto c_file = storage_manager->tryGet(path);
@@ -60,7 +60,7 @@ inline void handle_remote_stat(int source_tid, const std::filesystem::path &path
 
 inline void handle_remote_stat_reply(const std::filesystem::path &path, int source_tid,
                                      const struct stat &statbuf) {
-    START_LOG(capio_tid(), "call(path=%s, source_tid=%d, size=%ld)", path.c_str(), source_tid,
+    START_LOG(gettid(), "call(path=%s, source_tid=%d, size=%ld)", path.c_str(), source_tid,
               statbuf.st_size);
 
     // The copy kept here may answer the next stat
@@ -95,20 +95,20 @@ inline void remote_stat_reply_handler(const RemoteRequest &request) {
         return;
     }
     struct stat statbuf{};
-    statbuf.st_size            = size;
-    statbuf.st_mode            = mode;
-    statbuf.st_uid             = uid;
-    statbuf.st_gid             = gid;
-    StatTimes::access(statbuf) = from_nanoseconds(atime);
-    StatTimes::modify(statbuf) = from_nanoseconds(mtime);
-    StatTimes::change(statbuf) = from_nanoseconds(ctime);
+    statbuf.st_size = size;
+    statbuf.st_mode = mode;
+    statbuf.st_uid  = uid;
+    statbuf.st_gid  = gid;
+    statbuf.st_atim = from_nanoseconds(atime);
+    statbuf.st_mtim = from_nanoseconds(mtime);
+    statbuf.st_ctim = from_nanoseconds(ctime);
     handle_remote_stat_reply(request.get_content() + path_start, *source_tid, statbuf);
 }
 
 /// Another server changed the permissions or the owner of a file this one holds: "<mode> <uid>
 /// <gid> <path>"
 inline void remote_setattr_handler(const RemoteRequest &request) {
-    START_LOG(capio_tid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
     unsigned int mode, uid, gid;
     int path_start = 0;

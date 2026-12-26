@@ -15,7 +15,7 @@
 /// @brief A control request that another server relays: "<id> <payload bytes> <request>", followed
 /// by the payload, which is only counted
 inline void remote_control_handler(const RemoteRequest &request) {
-    START_LOG(capio_tid(), "call(source=%s)", request.get_source().c_str());
+    START_LOG(gettid(), "call(source=%s)", request.get_source().c_str());
     long id = 0, payload_bytes = 0;
     int start = 0;
     if (sscanf(request.get_content(), "%ld %ld %n", &id, &payload_bytes, &start) != 2 ||
@@ -30,7 +30,7 @@ inline void remote_control_handler(const RemoteRequest &request) {
 /// @brief The reply to a control request that this server relayed: "<id> <bytes>", followed by its
 /// JSON
 inline void remote_control_reply_handler(const RemoteRequest &request) {
-    START_LOG(capio_tid(), "call(source=%s)", request.get_source().c_str());
+    START_LOG(gettid(), "call(source=%s)", request.get_source().c_str());
     long id = 0, size = 0;
     if (sscanf(request.get_content(), "%ld %ld", &id, &size) != 2 || size <= 0) {
         LOG("malformed control reply");

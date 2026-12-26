@@ -2,7 +2,6 @@
 
 #include <array>
 #include <atomic>
-#include <condition_variable>
 #include <memory>
 #include <mutex>
 
@@ -65,12 +64,6 @@ constexpr std::array<CSHandler_t, CAPIO_NR_REQUESTS> request_handlers =
 std::timed_mutex handling;
 /// @brief The thread handling a request, 0 if none
 std::atomic<pid_t> handler_thread{0};
-/// @brief Set when stop() ends the request reader loop
-std::atomic_bool stopping{false};
-/// @brief Synchronizes teardown with the request reader loop started by start()
-std::mutex reader_mutex;
-std::condition_variable reader_cv;
-bool reader_running = false;
 
 } // namespace
 
@@ -79,56 +72,34 @@ CSHandler_t ClientRequestManager::handlerOf(const int code) {
 }
 
 bool ClientRequestManager::handle(const int code, const char *const request) {
-    START_LOG(capio_tid(), "call(code=%d)", code);
+    START_LOG(gettid(), "call(code=%d)", code);
     const CSHandler_t handler = handlerOf(code);
     if (handler == nullptr) {
         return false;
     }
     const std::lock_guard lock(handling);
-    handler_thread = capio_tid();
+    handler_thread = gettid();
     handler(request);
     handler_thread = 0;
     return true;
 }
 
 bool ClientRequestManager::stop(const std::chrono::milliseconds timeout) {
-    if (handler_thread == capio_tid()) {
+    if (handler_thread == gettid()) {
         return false; // a fault in a handler: it cannot wait for itself
     }
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
     // Never unlocked: the server exits
-    if (!handling.try_lock_until(deadline)) {
-        return false;
-    }
-    stopping.store(true, std::memory_order_release);
-    std::unique_lock reader_lock(reader_mutex);
-    if (reader_running && client_manager != nullptr) {
-        client_manager->stop();
-        reader_cv.wait_until(reader_lock, deadline, [] { return !reader_running; });
-    }
-    return !reader_running;
+    return handling.try_lock_for(timeout);
 }
 
 void ClientRequestManager::start() {
-    {
-        const std::lock_guard lock(reader_mutex);
-        reader_running = true;
-    }
     const auto request = std::make_unique<char[]>(CAPIO_REQ_MAX_SIZE);
-    while (!stopping.load(std::memory_order_acquire)) {
-        START_LOG(capio_tid(), "call()");
+    while (true) {
+        START_LOG(gettid(), "call()");
         const int code = client_manager->readNextRequest(request.get());
-        if (stopping.load(std::memory_order_acquire) || client_manager->isStopped()) {
-            break;
-        }
         if (!handle(code, request.get())) {
             CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Received invalid code: %d", code);
             ERR_EXIT("Error: received invalid request code");
         }
     }
-    {
-        const std::lock_guard lock(reader_mutex);
-        reader_running = false;
-    }
-    reader_cv.notify_all();
 }

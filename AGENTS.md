@@ -16,11 +16,14 @@ when it writes or changes code. The file is a work in progress: it grows as more
   system calls (`SYS_open`, `SYS_fork`, `SYS_unlink`, ...) or newer kernel headers without guards
   (`CAPIO_HAS_IO_URING`, `CLOSE_RANGE_CLOEXEC`).
 - `capio_server`, `capio_server_unit_tests` and `capio_memory_allocator_benchmark` also build and
-  run on macOS (`CAPIO_BUILD_POSIX` defaults to `OFF` on `APPLE`, and CI runs `macos-unit-tests` on
-  `macos-latest`). Shared and server code uses the portable helpers in `capio/common/platform.hpp`
-  (`PosixIpc`, `StatTimes`, `PosixIo`) and `capio_tid()` (`capio/common/syscall.hpp`) rather than
-  macro shims or Linux-only descriptors (`eventfd`, `pipe2`, `SOCK_CLOEXEC`, `MSG_NOSIGNAL`,
-  `sem_init`, `sem_getvalue`).
+  run on macOS, where `CAPIO_BUILD_POSIX` defaults to `OFF`; CI runs `macos-unit-tests` there.
+  `capio/common/platform.hpp` gives macOS the Linux names that it lacks (`gettid`, `off64_t`,
+  `st_mtim`, ...), so that the code is written as for Linux. A file that uses one of them includes it.
+  Every `shm_open`, `sem_open` and unlink takes its name from `PosixIpc::name`, and a pipe is made
+  with `PosixIo::makePipe`. Shared and server code does not use `eventfd`, `pipe2`, `sem_init` nor
+  `sem_getvalue`.
+- On macOS, MTCL does not report that another server has left: a client that waits for it stays
+  blocked.
 - Configure with `-DCAPIO_BUILD_TESTS=ON`. `-DCAPIO_LOG=ON` turns on logging, in Debug builds only.
   With `-DCAPIO_SANITIZERS=address,undefined`, `capio_enable_sanitizers` instruments `capio_server`,
   `capio_posix_unit_tests` and `capio_server_unit_tests` directly, not the preloaded client

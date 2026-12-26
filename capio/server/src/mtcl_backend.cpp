@@ -194,7 +194,7 @@ class MTCLMonitor {
         const std::uint32_t length = htonl(static_cast<std::uint32_t>(request.size()));
         std::string frame(reinterpret_cast<const char *>(&length), sizeof(length));
         frame += request;
-        return PosixIo::sendNoSignal(_service, frame.data(), frame.size(), MSG_DONTWAIT) ==
+        return ::send(_service, frame.data(), frame.size(), MSG_DONTWAIT | MSG_NOSIGNAL) ==
                static_cast<ssize_t>(frame.size());
     }
 
@@ -286,7 +286,7 @@ void MTCLBackend::progress_sends() {
 }
 
 bool MTCLBackend::receive_frame(MTCL::HandleUser &handle, void *data, size_t size) {
-    START_LOG(capio_tid(), "call(size=%zu)", size);
+    START_LOG(gettid(), "call(size=%zu)", size);
     MTCL::Request request;
     if (handle.ireceive(data, size, request) < 0) {
         return false;
@@ -309,7 +309,7 @@ bool MTCLBackend::receive_frame(MTCL::HandleUser &handle, void *data, size_t siz
  * accepts peers, removes failed connections, and retains an attached file for recv_file().
  */
 RemoteRequest MTCLBackend::read_next_request() {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     // A valid READ_REPLY consumes this before asking for another request.
     if (pending_file) {
         LOG("Discarding unread MTCL file payload from %s", pending_file->source.c_str());
@@ -427,7 +427,7 @@ RemoteRequest MTCLBackend::read_next_request() {
  * used as the open_connections key.
  */
 void MTCLBackend::accept_connection(MTCL::HandleUser handle) {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     size_t hostname_size = 0;
     if (!receive_message(handle, &hostname_size, sizeof(hostname_size)) || hostname_size == 0 ||
         hostname_size > HOST_NAME_MAX) {
@@ -471,7 +471,7 @@ void MTCLBackend::accept_connection(MTCL::HandleUser handle) {
 }
 
 void MTCLBackend::accept_monitor(MTCL::HandleUser handle, const std::string &name) {
-    START_LOG(capio_tid(), "call(name=%s)", name.c_str());
+    START_LOG(gettid(), "call(name=%s)", name.c_str());
     const bool known  = monitors.count(name) != 0;
     const int service = known || control_service == nullptr ? -1 : control_service->connect();
     if (service < 0) {
@@ -487,7 +487,7 @@ void MTCLBackend::accept_monitor(MTCL::HandleUser handle, const std::string &nam
 }
 
 bool MTCLBackend::receive_from_monitor(MTCL::HandleUser &handle, MTCLMonitor &monitor) {
-    START_LOG(capio_tid(), "call()");
+    START_LOG(gettid(), "call()");
     size_t available = 0;
     if (handle.probe(available) <= 0) {
         return false;

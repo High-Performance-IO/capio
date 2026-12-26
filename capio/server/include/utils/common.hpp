@@ -47,7 +47,7 @@ inline void wait_for_dirent_data(off64_t wait_size, int wait_tid, int wait_fd, i
 
 inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t offset,
                                   off64_t count) {
-    START_LOG(capio_tid(), "call(tid=%d, fd=%d, offset=%ld, count=%ld)", tid, fd, offset, count);
+    START_LOG(gettid(), "call(tid=%d, fd=%d, offset=%ld, count=%ld)", tid, fd, offset, count);
 
     struct linux_dirent64 *dir_entity;
 
@@ -100,7 +100,7 @@ inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t of
 inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, const int wait_fd,
                                  const int wait_count, CapioFile &wait_c_file) {
     const auto current_size = storage_manager->getFileOffset(wait_tid, wait_fd);
-    START_LOG(capio_tid(), "call(wait_size=%d, current_size = %ld, wait_fd=%d, wait_count=%d)",
+    START_LOG(gettid(), "call(wait_size=%d, current_size = %ld, wait_fd=%d, wait_count=%d)",
               wait_size, current_size, wait_fd, wait_count);
     wait_c_file.waitForData(wait_size);
     LOG("New capio file size = %ld", wait_c_file.getStoredSize());
@@ -108,7 +108,7 @@ inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, co
 }
 
 inline bool is_int(const std::string &s) {
-    START_LOG(capio_tid(), "call(%s)", s.c_str());
+    START_LOG(gettid(), "call(%s)", s.c_str());
     bool res = false;
     if (!s.empty()) {
         char *p;
@@ -135,7 +135,7 @@ inline bool is_int(const std::string &s) {
 inline void register_written_data(const int tid, const std::filesystem::path &path,
                                   CapioFile &c_file, const off64_t offset,
                                   const off64_t end_of_write) {
-    START_LOG(capio_tid(), "call(tid=%d, path=%s, offset=%ld, end_of_write=%ld)", tid, path.c_str(),
+    START_LOG(gettid(), "call(tid=%d, path=%s, offset=%ld, end_of_write=%ld)", tid, path.c_str(),
               offset, end_of_write);
 
     client_manager->registerProducedFile(tid, path);
@@ -153,8 +153,8 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
  * @param copy
  */
 inline void copy_file_range_data(const CSCopyFileRange_t &copy) {
-    START_LOG(capio_tid(), "call(tid=%d, path_in=%s, path_out=%s, offset_in=%ld, count=%ld)",
-              copy.tid, copy.path_in.c_str(), copy.path_out.c_str(), copy.offset_in, copy.count);
+    START_LOG(gettid(), "call(tid=%d, path_in=%s, path_out=%s, offset_in=%ld, count=%ld)", copy.tid,
+              copy.path_in.c_str(), copy.path_out.c_str(), copy.offset_in, copy.count);
 
     const CapioFile &c_file_in  = storage_manager->get(copy.path_in);
     const off64_t end_of_sector = c_file_in.getSectorEnd(copy.offset_in);
