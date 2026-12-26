@@ -15,7 +15,7 @@
 #include "utils/server_state.hpp"
 
 void access_handler(const char *const str) {
-    START_LOG(gettid(), "call(str=%s)", str);
+    START_LOG(capio_tid(), "call(str=%s)", str);
     int tid, consumed = 0;
     if (sscanf(str, "%d%n", &tid, &consumed) != 1) {
         return;

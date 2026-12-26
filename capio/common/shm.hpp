@@ -2,6 +2,8 @@
 #define CAPIO_COMMON_SHM_HPP
 
 #include <cerrno>
+#include <cstring>
+#include <iostream>
 #include <string>
 #include <utility>
 
@@ -10,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "common/platform.hpp"
 #include "common/syscall.hpp"
 
 #ifdef __CAPIO_POSIX
@@ -22,7 +25,7 @@
 
 // A name already unlinked, e.g. by another queue attached to the same memory, is not an error
 #define SHM_DESTROY_CHECK(source_name)                                                             \
-    if (shm_unlink(source_name) == -1 && errno != ENOENT) {                                        \
+    if (shm_unlink(PosixIpc::name(source_name).c_str()) == -1 && errno != ENOENT) {                \
         ERR_EXIT_EXCEPT_CHOICE(false, "Unable to destroy shared mem: %s", source_name);            \
     };
 
@@ -37,7 +40,7 @@
 
 // NOTE: cannot use CALF_PRINT_COLOR due to this already being a macro !
 #define SHM_DESTROY_CHECK(source_name)                                                             \
-    if (shm_unlink(source_name) == -1 && errno != ENOENT) {                                        \
+    if (shm_unlink(PosixIpc::name(source_name).c_str()) == -1 && errno != ENOENT) {                \
         std::cout << CALF_CLI_LEVEL_WARNING << "Unable to destroy shared mem: '" << source_name    \
                   << "' (" << strerror(errno) << ")" << std::endl;                                 \
     };
@@ -53,48 +56,49 @@
 #endif
 
 inline void *create_shm(const std::string &shm_name, const long int size) {
-    START_LOG(capio_syscall(SYS_gettid), "call(shm_name=%s, size=%ld)", shm_name.c_str(), size);
+    START_LOG(capio_tid(), "call(shm_name=%s, size=%ld)", shm_name.c_str(), size);
 
-    // if we are not creating a new object, mode is equals to 0
-    int fd = shm_open(shm_name.c_str(), O_CREAT | O_RDWR,
-                      S_IRUSR | S_IWUSR); // to be closed
+    const std::string ipc_name = PosixIpc::name(shm_name);
+    int fd                     = shm_open(ipc_name.c_str(), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR);
     SHM_CREATE_CHECK(fd == -1, shm_name.c_str());
 
     // Grow only when needed: resizing a segment other processes map could shrink it under them,
-    // and macOS sizes a shared memory object only once
+    // and macOS sizes a shared memory object only once.
     struct stat sb{};
-    if (fstat(fd, &sb) == -1 || (sb.st_size < size && ftruncate(fd, size) == -1)) {
+    if (size < 0 || fstat(fd, &sb) == -1 || (sb.st_size < size && ftruncate(fd, size) == -1)) {
+        close(fd);
         ERR_EXIT("ftruncate create_shm %s", shm_name.c_str());
     }
     void *p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (p == MAP_FAILED) {
-        ERR_EXIT("mmap create_shm %s: %s", shm_name.c_str(), strerror(errno));
+        const int saved_errno = errno;
+        close(fd);
+        ERR_EXIT("mmap create_shm %s: %s", shm_name.c_str(), strerror(saved_errno));
     }
     if (close(fd) == -1) {
-
         ERR_EXIT("close");
     }
     return p;
 }
 
 inline void *get_shm(const std::string &shm_name) {
-    START_LOG(capio_syscall(SYS_gettid), "call(shm_name=%s)", shm_name.c_str());
+    START_LOG(capio_tid(), "call(shm_name=%s)", shm_name.c_str());
 
-    // if we are not creating a new object, mode is equals to 0
-    int fd = shm_open(shm_name.c_str(), O_RDWR, 0); // to be closed
+    const std::string ipc_name = PosixIpc::name(shm_name);
+    int fd                     = shm_open(ipc_name.c_str(), O_RDWR, 0);
     struct stat sb{};
     if (fd == -1) {
         ERR_EXIT("get_shm shm_open %s", shm_name.c_str());
     }
-    /* Open existing object */
-    /* Use shared memory object size as length argument for mmap()
-    and as number of bytes to write() */
     if (fstat(fd, &sb) == -1) {
+        close(fd);
         ERR_EXIT("fstat %s", shm_name.c_str());
     }
     void *p = mmap(nullptr, sb.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (p == MAP_FAILED) {
-        ERR_EXIT("mmap get_shm %s: %s", shm_name.c_str(), strerror(errno));
+        const int saved_errno = errno;
+        close(fd);
+        ERR_EXIT("mmap get_shm %s: %s", shm_name.c_str(), strerror(saved_errno));
     }
     if (close(fd) == -1) {
         ERR_EXIT("close");
@@ -103,10 +107,10 @@ inline void *get_shm(const std::string &shm_name) {
 }
 
 inline void *get_shm_if_exist(const std::string &shm_name) {
-    START_LOG(capio_syscall(SYS_gettid), "call(shm_name=%s)", shm_name.c_str());
+    START_LOG(capio_tid(), "call(shm_name=%s)", shm_name.c_str());
 
-    // if we are not creating a new object, mode is equals to 0
-    int fd = shm_open(shm_name.c_str(), O_RDWR, 0); // to be closed
+    const std::string ipc_name = PosixIpc::name(shm_name);
+    int fd                     = shm_open(ipc_name.c_str(), O_RDWR, 0);
     struct stat sb{};
     if (fd == -1) {
         if (errno == ENOENT) {
@@ -114,15 +118,15 @@ inline void *get_shm_if_exist(const std::string &shm_name) {
         }
         ERR_EXIT("get_shm shm_open %s", shm_name.c_str());
     }
-    /* Open existing object */
-    /* Use shared memory object size as length argument for mmap()
-    and as number of bytes to write() */
     if (fstat(fd, &sb) == -1) {
+        close(fd);
         ERR_EXIT("fstat %s", shm_name.c_str());
     }
     void *p = mmap(nullptr, sb.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (p == MAP_FAILED) {
-        ERR_EXIT("mmap get_shm %s : %s", shm_name.c_str(), strerror(errno));
+        const int saved_errno = errno;
+        close(fd);
+        ERR_EXIT("mmap get_shm %s : %s", shm_name.c_str(), strerror(saved_errno));
     }
     if (close(fd) == -1) {
         ERR_EXIT("close");

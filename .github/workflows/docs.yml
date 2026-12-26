@@ -1,0 +1,28 @@
+name: Documentation
+
+# A reminder, which never fails: a change that users see is documented by a pull request of capio-tools.
+# The label `no-docs` removes it.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  reminder:
+    runs-on: ubuntu-latest
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'no-docs') && github.event.pull_request.user.login != 'dependabot[bot]' }}
+    steps:
+      - continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          BODY: ${{ github.event.pull_request.body }}
+          CODE: ^capio/(common|posix|server)/.*\.(cpp|hpp|h)$
+        run: |
+          files=$(gh api --paginate "repos/$PULL/files" --jq '.[].filename') || exit 0
+          if ! grep -qE "$CODE" <<< "$files"; then echo "No code changed."; exit 0; fi
+          if grep -qE 'High-Performance-IO/capio-tools(/pull/|#)[0-9]+' <<< "$BODY"; then echo "Linked."; exit 0; fi
+          echo "::notice::If users see this change, link the capio-tools pull request that documents it. Otherwise ignore this."

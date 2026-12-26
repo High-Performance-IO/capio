@@ -39,11 +39,34 @@ class CapioProcess {
 
   public:
     /**
-     * fork. The child is set up as a new CAPIO client.
+     * fork. The child becomes a CAPIO client at its first system call that CAPIO handles.
      *
      * @return the result of the fork, or CAPIO_TO_KERNEL where there is no SYS_fork
      */
     static CPResult_t fork();
+
+    /**
+     * clone, clone3 and vfork. The kernel runs them: this only notes a child that will run in the
+     * memory of the caller until it execs (a vfork or posix_spawn child), which is no client.
+     *
+     * @param flags the flags of the clone (CLONE_VM for a vfork)
+     * @return CAPIO_TO_KERNEL
+     */
+    static CPResult_t clone(unsigned long flags);
+
+    /**
+     * @param syscall_number a system call
+     * @param arg0 its first argument: the flags of a clone, the arguments of a clone3
+     * @return whether it creates a thread: a clone or clone3 with CLONE_THREAD
+     */
+    static bool isThread(long syscall_number, long arg0);
+
+    /**
+     * @param syscall_number a system call
+     * @param arg0 its first argument: the flags of a clone, the arguments of a clone3
+     * @return whether it creates a process: fork, vfork, or a clone or clone3 that is no thread
+     */
+    static bool createsProcess(long syscall_number, long arg0);
 
     /**
      * execve. The descriptors and caches are saved for the program that follows.

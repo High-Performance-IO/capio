@@ -71,6 +71,13 @@ TEST_F(ProcessStateTest, FlushingADescriptorKeepsItOpen) {
     std::filesystem::remove(file);
 }
 
+TEST_F(ProcessStateTest, AnObjectThatIsNotAFileHasNothingToFlush) {
+    constexpr int OBJECT_FD = 987; // only an entry of the table: never open
+    fd_table->addObject(OBJECT_FD, std::make_shared<TestObject>());
+    EXPECT_EQ(process_state->flushFd(OBJECT_FD), 0);
+    fd_table->remove(OBJECT_FD);
+}
+
 // With no descriptor free for a copy, the data is synced instead
 TEST_F(ProcessStateTest, FlushingReportsTheErrorOfTheFileSystem) {
     constexpr int fd = 1011; // only an entry of the table

@@ -7,13 +7,19 @@
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
 #include "remote/backend/include.hpp"
+#include "remote/handlers/control.hpp"
 #include "remote/handlers/copy_file_range.hpp"
+#include "remote/handlers/directory.hpp"
 #include "remote/handlers/location.hpp"
 #include "remote/handlers/read.hpp"
 #include "remote/handlers/stat.hpp"
 #include "utils/runtime_configuration.hpp"
 
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 
 typedef void (*CComsHandler_t)(const RemoteRequest &);
@@ -42,28 +48,38 @@ build_server_request_handlers_table() {
     _server_request_handlers[CAPIO_SERVER_REQUEST_CLOSE]           = remote_close_handler;
     _server_request_handlers[CAPIO_SERVER_REQUEST_CREATE]          = remote_create_handler;
     _server_request_handlers[CAPIO_SERVER_REQUEST_SETATTR]         = remote_setattr_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD] =
+        remote_directory_entry_add_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE] =
+        remote_directory_entry_remove_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_CONTROL]        = remote_control_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_CONTROL_REPLY]  = remote_control_reply_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_TRUNCATE]       = remote_truncate_handler;
+    _server_request_handlers[CAPIO_SERVER_REQUEST_TRUNCATE_REPLY] = remote_truncate_reply_handler;
 
     return _server_request_handlers;
 }
 
-inline Backend *select_backend(int argc, char *argv[]) {
+inline void select_backend(int argc, char *argv[]) {
     const auto &configuration = RuntimeConfiguration::get();
     const auto &backend_name  = configuration.getBackendName();
-    START_LOG(gettid(), "call(backend_name=%s)", backend_name.c_str());
+    START_LOG(capio_tid(), "call(backend_name=%s)", backend_name.c_str());
 
     if (backend_name.empty() || backend_name == "none") {
         LOG("backend selected: none");
         CALF_PRINT_COLOR(
             CALF_CLI_LEVEL_INFO,
             "Starting CAPIO with default backend (none) as no preferred backend was chosen");
-        return new NoneBackend(argc, argv);
+        NoneBackend::make(argc, argv);
+        return;
     }
 
     if (backend_name == "mpi") {
 #ifdef CAPIO_HAS_MPI
         LOG("backend selected: mpi");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with MPI backend");
-        return new MPIBackend(argc, argv);
+        MPIBackend::make(argc, argv);
+        return;
 #else
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
                          "MPI backend requested, but MPI support is not compiled in");
@@ -74,16 +90,25 @@ inline Backend *select_backend(int argc, char *argv[]) {
     if (backend_name == "mtcl") {
         LOG("backend selected: MTCL");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with MTCL backend");
-        return new MTCLBackend(configuration.getMtclProtocol(),
-                               std::to_string(configuration.getMtclPort()),
-                               configuration.getMtclPollInterval());
+        MTCLBackend::make(configuration);
+        return;
     }
+
+#ifdef CAPIO_HAS_TAILNET
+    if (backend_name == "tailnet") {
+        LOG("backend selected: tailnet");
+        CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with tailnet backend");
+        TailnetBackend::make(configuration);
+        return;
+    }
+#endif
 
     if (backend_name == "mpisync") {
 #ifdef CAPIO_HAS_MPI
         LOG("backend selected: mpisync");
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Starting CAPIO with MPI (SYNC) backend");
-        return new MPISYNCBackend(argc, argv);
+        MPISYNCBackend::make(argc, argv);
+        return;
 #else
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
                          "MPISYNC backend requested, but MPI support is not compiled in");
@@ -96,34 +121,73 @@ inline Backend *select_backend(int argc, char *argv[]) {
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING,
                      "Backend %s does not exist. Reverting to the default backend (none)",
                      backend_name.c_str());
-    return new NoneBackend(argc, argv);
+    NoneBackend::make(argc, argv);
 }
 
-inline void capio_remote_listener() {
-    static const std::array<CComsHandler_t, CAPIO_SERVER_NR_REQUEST> server_request_handlers =
-        build_server_request_handlers_table();
+/// @brief Receives the requests of the other servers, and calls the handler of each one.
+class RemoteListener {
+    /// @brief Set by stop(), so that run() returns
+    static inline std::atomic_bool _stopping{false};
+    /// @brief Locked for as long as run() is running. stop() locks it and never unlocks it.
+    static inline std::timed_mutex _running;
+    /// @brief Id of the thread that is executing run(), or 0
+    static inline std::atomic<pid_t> _thread{0};
 
-    if (typeid(*backend) == typeid(NoneBackend)) {
+  public:
+    /**
+     * @brief Handle requests until stop() is called.
+     *
+     * With the backend `none` it returns immediately, because there are no other servers.
+     */
+    static void run() {
+        static const std::array<CComsHandler_t, CAPIO_SERVER_NR_REQUEST> server_request_handlers =
+            build_server_request_handlers_table();
 
-        CALF_PRINT_COLOR(
-            CALF_CLI_LEVEL_INFO,
-            "backend is of type NoneBackend. Stopping capio_remote_listener() execution.");
-        return;
-    }
+        if (typeid(*backend) == typeid(NoneBackend)) {
 
-    START_LOG(gettid(), "call()");
-
-    while (true) {
-        auto request   = backend->read_next_request();
-        const int code = request.get_code();
-        if (code < 0 || code >= CAPIO_SERVER_NR_REQUEST ||
-            server_request_handlers[code] == nullptr) {
-            std::string err_msg = "Ignoring invalid remote request code: " + std::to_string(code);
-            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "%s", err_msg.c_str());
-            continue;
+            CALF_PRINT_COLOR(
+                CALF_CLI_LEVEL_INFO,
+                "backend is of type NoneBackend. Stopping the listener of the other servers.");
+            return;
         }
-        server_request_handlers[code](request);
+
+        START_LOG(capio_tid(), "call()");
+        const std::lock_guard running(_running);
+        _thread = capio_tid();
+
+        while (true) {
+            auto request = backend->read_next_request();
+            if (_stopping) {
+                _thread = 0;
+                return; // what the request needs is about to be freed
+            }
+            const int code = request.get_code();
+            if (code < 0 || code >= CAPIO_SERVER_NR_REQUEST ||
+                server_request_handlers[code] == nullptr) {
+                std::string err_msg =
+                    "Ignoring invalid remote request code: " + std::to_string(code);
+                CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "%s", err_msg.c_str());
+                continue;
+            }
+            server_request_handlers[code](request);
+        }
     }
-}
+
+    /**
+     * @brief Make run() return. The server calls this before it frees the backend and the managers
+     * that the handlers use.
+     * @param timeout Maximum time to wait for the request that is being handled
+     * @return true if run() has returned. false if the timeout expired, if the backend cannot be
+     * interrupted (MPI), or if the calling thread is the one executing run(), which happens when a
+     * handler crashes. In the last two cases it does not wait.
+     */
+    static bool stop(const std::chrono::milliseconds timeout) {
+        _stopping = true;
+        if (!backend->interrupt() || _thread == capio_tid()) {
+            return false;
+        }
+        return _running.try_lock_for(timeout); // never unlocked: the server exits
+    }
+};
 
 #endif // CAPIO_SERVER_REMOTE_LISTENER_HPP

@@ -8,6 +8,7 @@
 #include "handlers.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/remote_replies.hpp"
 #include "remote/requests.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -19,7 +20,7 @@
 
 /// Another server created the file, and is its home: "<path>"
 inline void remote_location_announce_handler(const RemoteRequest &request) {
-    START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
+    START_LOG(capio_tid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
     const std::filesystem::path path(request.get_content());
     const auto c_file = storage_manager->tryGet(path);
@@ -30,7 +31,7 @@ inline void remote_location_announce_handler(const RemoteRequest &request) {
     // Both servers created the file before hearing from each other: only one keeps it, and gets
     // what this one wrote
     if (home_node_service->settleConflict(path, request.get_source())) {
-        storage_manager->removeFromDirectory(path);
+        storage_manager->removeLocalDirectoryEntry(path);
         const auto sectors = c_file->get().getSectors();
         for (const auto &[start, end] : sectors) {
             c_file->get().forwardData(start, end);
@@ -43,7 +44,7 @@ inline void remote_location_announce_handler(const RemoteRequest &request) {
 
 /// Another server removed a file it was home of: "<path>"
 inline void remote_location_forget_handler(const RemoteRequest &request) {
-    START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
+    START_LOG(capio_tid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
     const std::filesystem::path path(request.get_content());
     if (!home_node_service->forget(path, request.get_source())) {
@@ -54,13 +55,13 @@ inline void remote_location_forget_handler(const RemoteRequest &request) {
     if (const auto c_file = storage_manager->tryGet(path);
         c_file && !c_file->get().isDirectory() && c_file->get().deletable()) {
         storage_manager->remove(path);
-        storage_manager->removeFromDirectory(path);
+        storage_manager->removeLocalDirectoryEntry(path);
     }
 }
 
 /// Another server asks whether this one holds a file: "<query id> <path>"
 inline void remote_location_query_handler(const RemoteRequest &request) {
-    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+    START_LOG(capio_tid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
     long query_id;
     int path_start = 0;
@@ -75,7 +76,7 @@ inline void remote_location_query_handler(const RemoteRequest &request) {
 /// Another server answers a query of this one: "<query id> <1 if it holds the file, 0 if not>
 /// <path>"
 inline void remote_location_answer_handler(const RemoteRequest &request) {
-    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+    START_LOG(capio_tid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
     long query_id;
     int holds;
@@ -86,9 +87,10 @@ inline void remote_location_answer_handler(const RemoteRequest &request) {
     home_node_service->receiveAnswer(query_id, holds != 0, request.get_source());
 }
 
-/// Another server asks this one, the home, to unlink a file: "<tid> <path>"
+/// Another server asks this one, the home, to unlink a file: "<id> <path>", where the id is -1
+/// if no reply is needed
 inline void remote_unlink_handler(const RemoteRequest &request) {
-    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+    START_LOG(capio_tid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
     int tid, path_start = 0;
     if (sscanf(request.get_content(), "%d %n", &tid, &path_start) < 1 || path_start == 0) {
@@ -115,25 +117,74 @@ inline void remote_unlink_handler(const RemoteRequest &request) {
     backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
 
-/// The home answers an unlink: "<tid> <result> <path>"
+/// The home answers an unlink: "<id> <result> <path>"
 inline void remote_unlink_reply_handler(const RemoteRequest &request) {
-    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+    START_LOG(capio_tid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
-    int tid;
+    int id;
     long result;
-    const int fields = sscanf(request.get_content(), "%d %ld", &tid, &result);
+    const int fields = sscanf(request.get_content(), "%d %ld", &id, &result);
     if (fields < 1) {
         LOG("malformed unlink reply");
         return; // no client to answer
     }
+    const auto tid = remote_replies->arrived(id);
+    if (!tid) {
+        return;
+    }
     // Nobody confirmed the unlink: the client is told the file does not exist
-    client_manager->replyToClient(tid, fields == 2 ? result : -1);
+    client_manager->replyToClient(*tid, fields == 2 ? result : -1);
 }
 
-/// Another server asks this one, the home, to rename a file: "<tid> <old size> <old path><new
+/// Another server asks this one, the home, to empty a file: "<id> <path>"
+inline void remote_truncate_handler(const RemoteRequest &request) {
+    START_LOG(capio_tid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+              request.get_content());
+    int tid, path_start = 0;
+    if (sscanf(request.get_content(), "%d %n", &tid, &path_start) < 1 || path_start == 0) {
+        LOG("malformed truncate request");
+        return;
+    }
+    const std::filesystem::path path(request.get_content() + path_start);
+    const bool is_home = home_node_service->isHomeNode(path);
+    const auto c_file  = is_home ? storage_manager->tryGet(path) : std::nullopt;
+    if (tid < 0) {
+        if (c_file) {
+            c_file->get().truncate();
+        }
+        return;
+    }
+    if (c_file) {
+        c_file->get().truncate();
+    }
+    const long result = c_file ? 0 : -1;
+    const std::string message =
+        server_request(CAPIO_SERVER_REQUEST_TRUNCATE_REPLY, path, tid, result);
+    backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
+}
+
+/// The home answers a truncate: "<id> <result> <path>"
+inline void remote_truncate_reply_handler(const RemoteRequest &request) {
+    START_LOG(capio_tid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+              request.get_content());
+    int id;
+    long result;
+    const int fields = sscanf(request.get_content(), "%d %ld", &id, &result);
+    if (fields < 1) {
+        LOG("malformed truncate reply");
+        return;
+    }
+    const auto tid = remote_replies->arrived(id);
+    if (!tid) {
+        return;
+    }
+    client_manager->replyToClient(*tid, fields == 2 ? result : -1);
+}
+
+/// Another server asks this one, the home, to rename a file: "<id> <old size> <old path><new
 /// path>", with no new path if the file leaves CAPIO_DIR
 inline void remote_rename_handler(const RemoteRequest &request) {
-    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+    START_LOG(capio_tid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
     int tid, path_start = 0;
     std::size_t old_size;
@@ -162,33 +213,37 @@ inline void remote_rename_handler(const RemoteRequest &request) {
     backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
 
-/// The home answers a rename: "<tid> <result> <old size> <old path><new path>"
+/// The home answers a rename: "<id> <result> <old size> <old path><new path>"
 inline void remote_rename_reply_handler(const RemoteRequest &request) {
-    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+    START_LOG(capio_tid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
-    int tid, path_start = 0;
+    int id, path_start = 0;
     long result;
     std::size_t old_size;
     const int fields =
-        sscanf(request.get_content(), "%d %ld %zu %n", &tid, &result, &old_size, &path_start);
+        sscanf(request.get_content(), "%d %ld %zu %n", &id, &result, &old_size, &path_start);
     if (fields < 1) {
         LOG("malformed rename reply");
         return; // no client to answer
+    }
+    const auto tid = remote_replies->arrived(id);
+    if (!tid) {
+        return;
     }
     const std::string paths(fields == 3 && path_start != 0 ? request.get_content() + path_start
                                                            : "");
     if (fields < 3 || path_start == 0 || paths.size() < old_size) {
         LOG("malformed rename reply");
         // Nobody confirmed the rename: the client is told the file does not exist
-        client_manager->replyToClient(tid, 1);
+        client_manager->replyToClient(*tid, 1);
         return;
     }
     const std::filesystem::path oldpath = paths.substr(0, old_size);
     const std::filesystem::path newpath = paths.substr(old_size);
     if (const auto c_file = storage_manager->tryGet(oldpath)) {
-        c_file->get().finishRename(tid, result, newpath);
+        c_file->get().finishRename(*tid, result, newpath);
     } else {
-        client_manager->replyToClient(tid, result); // dropped here meanwhile
+        client_manager->replyToClient(*tid, result); // dropped here meanwhile
     }
 }
 
@@ -230,7 +285,7 @@ inline void remote_file_created(const std::filesystem::path &path, CapioFile &c_
 /// A producer on another server created a file this server holds: "<path>"
 inline void remote_create_handler(const RemoteRequest &request) {
     const std::filesystem::path path(request.get_content());
-    START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(), path.c_str());
+    START_LOG(capio_tid(), "call(source=%s, path=%s)", request.get_source().c_str(), path.c_str());
     const auto existing = storage_manager->tryGet(path);
     remote_file_created(path, existing ? existing->get() : storage_manager->addFile(path));
 }
@@ -238,7 +293,7 @@ inline void remote_create_handler(const RemoteRequest &request) {
 /// A producer on another server wrote to a file this server holds: "<offset> <size> <path>",
 /// followed by the data
 inline void remote_write_handler(const RemoteRequest &request) {
-    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+    START_LOG(capio_tid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
     off64_t offset, nbytes;
     int path_start = 0;
@@ -260,7 +315,7 @@ inline void remote_write_handler(const RemoteRequest &request) {
 /// commits the file if its rule is on_close and all closes happened: "<path>"
 inline void remote_close_handler(const RemoteRequest &request) {
     const std::filesystem::path path(request.get_content());
-    START_LOG(gettid(), "call(path=%s)", path.c_str());
+    START_LOG(capio_tid(), "call(path=%s)", path.c_str());
     const auto existing = storage_manager->tryGet(path);
     if (!existing) {
         LOG("file was removed");

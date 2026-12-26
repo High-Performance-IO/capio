@@ -2,7 +2,9 @@
 
 #include <csignal>
 #include <filesystem>
+#include <spawn.h>
 #include <string>
+#include <sys/ptrace.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <thread>
@@ -138,4 +140,99 @@ TEST(SystemCallTest, TestAnExitedClientLeavesNoSharedMemory) {
     }
     EXPECT_TRUE(left.empty()) << left.front();
     EXPECT_EQ(unlink("exec_shm"), 0);
+}
+
+/*
+ * fork() holds the malloc lock while the child is created. A program that has started a thread
+ * locks it for real, and the child must not allocate before fork() returns it.
+ */
+TEST(SystemCallTest, TestForkAfterAThreadDoesNotHang) {
+    const int status = run_in_child([] {
+        std::thread([] {}).join();
+        const pid_t child = fork();
+        if (child == 0) {
+            write_file("fork_thread", "B");
+            _exit(0);
+        }
+        int wstatus      = 0;
+        const bool ended = child > 0 && waitpid(child, &wstatus, 0) == child;
+        return ended && WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0 ? 0 : 1;
+    });
+    EXPECT_EQ(status, 0);
+    EXPECT_EQ(read_file("fork_thread"), "B");
+    EXPECT_EQ(unlink("fork_thread"), 0);
+}
+
+/*
+ * A forked child reads a descriptor it inherited before its parent has told the server about it: it
+ * must wait for that. A tracer holds the parent at the end of its clone, before the hook of CAPIO,
+ * and lets only the child run for a while.
+ */
+TEST(SystemCallTest, TestAForkedChildWaitsUntilTheServerKnowsItsFiles) {
+    write_file("fork_early", "AB");
+    const int status = run_in_child([] {
+        const auto parent = static_cast<pid_t>(syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0));
+        if (parent == 0) {
+            const int fd = open("fork_early", O_RDONLY);
+            if (fd < 0 || ptrace(PTRACE_TRACEME, 0, nullptr, nullptr) != 0) {
+                _exit(90);
+            }
+            kill(getpid(), SIGSTOP); // the tracer sets its options
+            const auto child = static_cast<pid_t>(syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0));
+            if (child == 0) {
+                char data[2]{};
+                _exit(read(fd, data, 2) == 2 && data[0] == 'A' && data[1] == 'B' ? 0 : 91);
+            }
+            int wstatus = 0;
+            _exit(waitpid(child, &wstatus, 0) == child && WIFEXITED(wstatus) ? WEXITSTATUS(wstatus)
+                                                                             : 92);
+        }
+
+        int wstatus         = 0;
+        unsigned long child = 0;
+        if (waitpid(parent, &wstatus, 0) != parent || !WIFSTOPPED(wstatus)) {
+            return 93;
+        }
+        if (ptrace(PTRACE_SETOPTIONS, parent, nullptr, PTRACE_O_TRACEFORK | PTRACE_O_EXITKILL) !=
+                0 ||
+            ptrace(PTRACE_CONT, parent, nullptr, nullptr) != 0 ||
+            waitpid(parent, &wstatus, 0) != parent ||
+            wstatus >> 8 != (SIGTRAP | (PTRACE_EVENT_FORK << 8)) ||
+            ptrace(PTRACE_GETEVENTMSG, parent, nullptr, &child) != 0) {
+            return 94;
+        }
+        // The child starts traced and stopped too
+        if (waitpid(static_cast<pid_t>(child), &wstatus, __WALL) != static_cast<pid_t>(child) ||
+            ptrace(PTRACE_DETACH, static_cast<pid_t>(child), nullptr, nullptr) != 0) {
+            return 95;
+        }
+        usleep(200 * 1000);
+        if (ptrace(PTRACE_DETACH, parent, nullptr, nullptr) != 0 ||
+            waitpid(parent, &wstatus, 0) != parent || !WIFEXITED(wstatus)) {
+            return 96;
+        }
+        return WEXITSTATUS(wstatus);
+    });
+    EXPECT_EQ(status, 0);
+    EXPECT_EQ(unlink("fork_early"), 0);
+}
+
+/*
+ * The child of posix_spawn runs in the memory of its parent, its thread-local variables included,
+ * until it execs. It must not set itself up as a client there: the parent would lose its queues.
+ */
+TEST(SystemCallTest, TestPosixSpawnDoesNotBreakTheParent) {
+    const int status = run_in_child([] {
+        pid_t child;
+        char program[] = "true";
+        char *args[]   = {program, nullptr};
+        if (posix_spawnp(&child, program, nullptr, nullptr, args, environ) != 0 ||
+            waitpid(child, nullptr, 0) != child) {
+            return 1;
+        }
+        write_file("spawn_parent", "A");
+        return read_file("spawn_parent") == "A" ? 0 : 2;
+    });
+    EXPECT_EQ(status, 0);
+    EXPECT_EQ(unlink("spawn_parent"), 0);
 }

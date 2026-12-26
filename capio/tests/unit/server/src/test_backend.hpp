@@ -5,9 +5,9 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <optional>
-#include <semaphore.h>
 #include <string>
 #include <thread>
 #include <vector>
@@ -33,6 +33,8 @@ class RecordingBackend : public Backend {
 
   public:
     std::string incoming_file;
+    int received = 0;        ///< how many times recv_file was called
+    std::string lost_server; ///< the one server that is not connected
 
     RecordingBackend() : Backend(256) {}
 
@@ -52,9 +54,11 @@ class RecordingBackend : public Backend {
     }
     void recv_file(char *data, long int nbytes, const std::string &) override {
         ASSERT_EQ(nbytes, static_cast<long int>(incoming_file.size()));
+        ++received;
         std::memcpy(data, incoming_file.data(), nbytes);
     }
     void connect_to(const std::string &) override {}
+    bool isConnected(const std::string &server) override { return server != lost_server; }
 
     /// @brief The message sent @p index-th, waiting for it up to @p timeout
     std::optional<std::pair<std::string, std::string>>
@@ -78,6 +82,12 @@ class RecordingBackend : public Backend {
     }
 };
 
+/// @brief The number of the request @p message, "<code> <id> ...", which its reply carries
+inline std::string request_number(const std::string &message) {
+    const auto start = message.find(' ') + 1;
+    return message.substr(start, message.find(' ', start) - start);
+}
+
 /// @brief Makes @p replacement the server's backend for the scope
 class ScopedTestBackend {
   public:
@@ -92,8 +102,7 @@ class ScopedTestBackend {
 
 /// @brief A registered client, seen from its side of the response queue
 class TestClient {
-    CircularBuffer<off_t> *responses = nullptr;
-    sem_t *available                 = nullptr;
+    std::unique_ptr<CircularBuffer<off_t>> responses;
 
   public:
     const pid_t tid;
@@ -102,57 +111,51 @@ class TestClient {
         client_manager->registerClient(tid, "test-client");
         const std::string channel = SHM_COMM_CHAN_NAME_RESP + std::to_string(tid);
         const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
-        // Not deleted: its destructor would unlink the shared memory that client_manager owns
-        responses =
-            new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t), workflow_name);
-        available = sem_open((workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
-        EXPECT_NE(available, SEM_FAILED);
+        responses = std::make_unique<CircularBuffer<off_t>>(channel, CAPIO_REQ_BUFF_CNT,
+                                                            sizeof(off_t), workflow_name, false);
     }
 
     ~TestClient() {
-        while (pending() > 0) {
-            off_t ignored;
-            responses->read(&ignored);
+        off_t ignored{};
+        while (responses->tryRead(&ignored)) {
         }
-        sem_close(available);
+        responses.reset();
         client_manager->removeClient(tid);
     }
 
     TestClient(const TestClient &)            = delete;
     TestClient &operator=(const TestClient &) = delete;
 
-    int pending() const {
-        int value = 0;
-        sem_getvalue(available, &value);
-        return value;
-    }
+    [[nodiscard]] int pending() const { return responses->hasData() ? 1 : 0; }
 
     /// @brief The next reply to the client, or nullopt if none arrives within @p timeout
     std::optional<off_t> reply(const std::chrono::milliseconds timeout = std::chrono::seconds(2)) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
-        while (pending() == 0) {
+        off_t value{};
+        while (!responses->tryRead(&value)) {
             if (std::chrono::steady_clock::now() > deadline) {
                 return std::nullopt;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        off_t value;
-        responses->read(&value);
         return value;
     }
 
     /// @brief The next reply to a stat, or nullopt if it does not arrive
     std::optional<struct stat> statReply() {
-        constexpr int values = sizeof(struct stat) / sizeof(off_t);
-        const auto deadline  = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (pending() < values) {
-            if (std::chrono::steady_clock::now() > deadline) {
-                return std::nullopt;
+        constexpr std::size_t values = sizeof(struct stat) / sizeof(off_t);
+        const auto deadline          = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        std::array<off_t, values> words{};
+        for (std::size_t i = 0; i < values; ++i) {
+            while (!responses->tryRead(&words[i])) {
+                if (std::chrono::steady_clock::now() > deadline) {
+                    return std::nullopt;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         struct stat statbuf{};
-        responses->read(reinterpret_cast<off_t *>(&statbuf), sizeof(statbuf));
+        std::memcpy(&statbuf, words.data(), sizeof(statbuf));
         return statbuf;
     }
 };

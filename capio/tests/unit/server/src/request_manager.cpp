@@ -94,6 +94,30 @@ TEST_F(ClientRequestDispatchTest, ARequestGoesToItsHandler) {
     EXPECT_EQ(client.reply(), -1);
 }
 
+TEST_F(ClientRequestDispatchTest, TruncateRequestEmptiesFile) {
+    TestClient client(6105);
+    const std::string path = "/request_manager_truncate";
+    auto &file             = storage_manager->addFile(path, 16);
+    file.createBuffer(path, false);
+    file.read("abcdef", 0);
+    storage_manager->addFileToTid(client.tid, 3, path, 0);
+
+    constexpr int TRUNCATE_REQUEST = 31; // CAPIO_REQUEST_TRUNCATE
+    EXPECT_TRUE(ClientRequestManager::handle(TRUNCATE_REQUEST, request(client.tid, "3").c_str()));
+    EXPECT_EQ(client.reply(), 0);
+    EXPECT_EQ(file.getFileSize(), 0);
+    storage_manager->remove(path);
+}
+
+TEST_F(ClientRequestDispatchTest, RmdirOfAMissingDirectoryAnswersTwo) {
+    TestClient client(6103);
+    const std::string directory = "/request_manager_missing_directory";
+
+    EXPECT_TRUE(
+        ClientRequestManager::handle(CAPIO_REQUEST_RMDIR, request(client.tid, directory).c_str()));
+    EXPECT_EQ(client.reply(), 2);
+}
+
 TEST_F(ClientRequestDispatchTest, TheBeginningOfALongPathComesInPathParts) {
     TestClient client(6102);
     // The path of the access is "/request_manager_" + "long_path": the part arrives first

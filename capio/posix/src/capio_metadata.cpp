@@ -16,11 +16,14 @@
 
 CPResult_t CapioMetadata::changeMetadata(int dirfd, const char *pathname, int flags,
                                          const mode_t mode, const uid_t uid, const gid_t gid) {
-    START_LOG(ThreadContext::currentTid(), "call(dirfd=%d, pathname=%s, flags=%X)", dirfd, pathname,
-              flags);
+    START_LOG(ThreadContext::currentTid(), "call(dirfd=%d, pathname=%s, flags=%X)", dirfd,
+              pathname == nullptr ? "(null)" : pathname, flags);
 
+    if (pathname == nullptr) {
+        return -EFAULT;
+    }
     if (pathname[0] == '\0' && (flags & AT_EMPTY_PATH)) {
-        if (!fd_table->contains(dirfd)) {
+        if (!fd_table->isFile(dirfd)) {
             return CAPIO_TO_KERNEL;
         }
         FS_MODE({
@@ -79,7 +82,7 @@ CPResult_t CapioMetadata::fchmodat(const int dirfd, const char *pathname, const 
 CPResult_t CapioMetadata::fchmod(const int fd, [[maybe_unused]] const mode_t mode) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
-    if (!fd_table->contains(fd)) {
+    if (!fd_table->isFile(fd)) {
         LOG("Syscall refers to file not handled by capio. Skipping it!");
         return CAPIO_TO_KERNEL;
     }
@@ -111,7 +114,7 @@ CPResult_t CapioMetadata::fchown(const int fd, [[maybe_unused]] const uid_t uid,
                                  [[maybe_unused]] const gid_t gid) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
-    if (!fd_table->contains(fd)) {
+    if (!fd_table->isFile(fd)) {
         LOG("Syscall refers to file not handled by capio. Skipping it!");
         return CAPIO_TO_KERNEL;
     }
@@ -147,7 +150,7 @@ CPResult_t CapioMetadata::flistxattr([[maybe_unused]] const int fd) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d)", fd);
 
     MEMORY_MODE({
-        if (fd_table->contains(fd)) {
+        if (fd_table->isFile(fd)) {
             return -ENOTSUP;
         }
     })
@@ -159,7 +162,7 @@ CPResult_t CapioMetadata::fgetxattr([[maybe_unused]] const int fd,
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, name=%s)", fd, name.data());
 
     MEMORY_MODE({
-        if (fd_table->contains(fd)) {
+        if (fd_table->isFile(fd)) {
             // Asked by tools such as ls and cp: a CAPIO file has no access control list
             if (name == "system.posix_acl_access") {
                 return -ENODATA;

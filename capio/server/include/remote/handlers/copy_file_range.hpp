@@ -5,14 +5,15 @@
  * copy_file_range from an input stored on another node: the node of the client asks the node that
  * stores the input for its data, which goes from server to server, and then copies it to the
  * output as for an input stored on the node of the client. The request carries the descriptors
- * and the positions of the copy, and the reply sends them back with the data, so that no node
- * keeps any state about a copy in progress.
+ * and the positions of the copy, and the reply sends them back with the data: the node of the
+ * client only keeps track of which client the reply is for (see RemoteReplies).
  */
 
 #include <thread>
 
 #include "calf/StlLogger.h"
 #include "remote/backend.hpp"
+#include "remote/remote_replies.hpp"
 #include "remote/requests.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -31,7 +32,7 @@
  * @param home the input's home node, which the data is asked from
  */
 inline void handle_remote_copy_file_range(const CSCopyFileRange_t &copy, const std::string &home) {
-    START_LOG(gettid(), "call(tid=%d, path_in=%s, offset_in=%ld, count=%ld)", copy.tid,
+    START_LOG(capio_tid(), "call(tid=%d, path_in=%s, offset_in=%ld, count=%ld)", copy.tid,
               copy.path_in.c_str(), copy.offset_in, copy.count);
 
     const CapioFile &c_file_in  = storage_manager->get(copy.path_in);
@@ -69,7 +70,7 @@ inline void handle_remote_copy_file_range_data(const std::filesystem::path &path
                                                const int fd_in, const int fd_out,
                                                const off64_t offset_in, const off64_t offset_out,
                                                const off64_t count) {
-    START_LOG(gettid(), "call(path_in=%s, dest=%s, tid=%d, offset_in=%ld, count=%ld)",
+    START_LOG(capio_tid(), "call(path_in=%s, dest=%s, tid=%d, offset_in=%ld, count=%ld)",
               path_in.c_str(), dest.c_str(), tid, offset_in, count);
 
     const auto serve = [path_in, dest, tid, fd_in, fd_out, offset_in, offset_out, count] {
@@ -116,7 +117,7 @@ inline void handle_remote_copy_file_range_reply(const std::string &source, const
                                                 const off64_t offset_in, const off64_t offset_out,
                                                 const off64_t count, const off64_t nbytes,
                                                 const off64_t file_size, const bool complete) {
-    START_LOG(gettid(), "call(source=%s, tid=%d, offset_in=%ld, nbytes=%ld, complete=%s)",
+    START_LOG(capio_tid(), "call(source=%s, tid=%d, offset_in=%ld, nbytes=%ld, complete=%s)",
               source.c_str(), tid, offset_in, nbytes, complete ? "true" : "false");
 
     const CSCopyFileRange_t copy{tid,
@@ -137,7 +138,7 @@ inline void handle_remote_copy_file_range_reply(const std::string &source, const
     copy_file_range_data(copy);
 }
 
-/// "<tid> <fd in> <fd out> <offset in> <offset out> <count> <path in>"
+/// "<id> <fd in> <fd out> <offset in> <offset out> <count> <path in>"
 inline void remote_copy_file_range_handler(const RemoteRequest &request) {
     int tid, fd_in, fd_out, path_start = 0;
     off64_t offset_in, offset_out, count;
@@ -151,11 +152,16 @@ inline void remote_copy_file_range_handler(const RemoteRequest &request) {
 }
 
 inline void remote_copy_file_range_reply_handler(const RemoteRequest &request) {
-    int tid, fd_in, fd_out, complete;
+    int id, fd_in, fd_out, complete;
     off64_t offset_in, offset_out, count, nbytes, file_size;
-    sscanf(request.get_content(), "%d %d %d %ld %ld %ld %ld %ld %d", &tid, &fd_in, &fd_out,
+    sscanf(request.get_content(), "%d %d %d %ld %ld %ld %ld %ld %d", &id, &fd_in, &fd_out,
            &offset_in, &offset_out, &count, &nbytes, &file_size, &complete);
-    handle_remote_copy_file_range_reply(request.get_source(), tid, fd_in, fd_out, offset_in,
+    const auto tid = remote_replies->arrived(id);
+    if (!tid) {
+        discard_file(request.get_source(), nbytes);
+        return;
+    }
+    handle_remote_copy_file_range_reply(request.get_source(), *tid, fd_in, fd_out, offset_in,
                                         offset_out, count, nbytes, file_size, complete);
 }
 

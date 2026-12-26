@@ -13,7 +13,7 @@ concurrency:
 permissions:
   contents: read
 # The stages run one after the other, and a failure stops the ones that follow:
-#   1. unit-tests, macos-unit-tests, docker-check, multinode-tests
+#   1. unit-tests, macos-unit-tests, docker-check, multinode-tests, tailnet-tests
 #   2. coverage
 #   3. format-check, codespell-check
 #   4. doxygen, sanitizers, memory-allocator-benchmark
@@ -177,6 +177,10 @@ jobs:
           kill $SERVER
           wait $SERVER || true
 
+          # A coverage build skips the teardown of the server, which leaves its shared memory, the
+          # canary among it: the next server of the same workflow would refuse to start.
+          rm -f /dev/shm/CAPIO* /dev/shm/sem.CAPIO*
+
           capio_server -o capiocl.config_path="$CONFIG_PATH" &
           SERVER=$!
           sleep 5
@@ -245,7 +249,8 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Experimental: only the server and its unit tests exist on macOS (no POSIX library)
+  # Only the server, its unit tests and the allocator benchmark are built on macOS (no POSIX
+  # interception library). Runs on the latest available macOS runner only.
   macos-unit-tests:
     name: "Build and test the server on macOS"
     needs: changes
@@ -254,16 +259,30 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: "Install packages"
-        run: brew install ninja cmake
+        run: |
+          command -v ninja >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ninja
+          command -v cmake >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
       - name: "Build"
         run: |
           cmake -DCMAKE_BUILD_TYPE=Release -DCAPIO_BUILD_TESTS=ON -G Ninja -B ../build -S "$GITHUB_WORKSPACE"
           cmake --build ../build -j "$(sysctl -n hw.ncpu)"
-      - name: "Run server unit tests"
+      - name: "Run server unit tests and server smoke check"
         timeout-minutes: 12
         env:
           CAPIO_LOG_LEVEL: -1
-        run: ../build/capio/tests/unit/server/capio_server_unit_tests --gtest_print_time=1
+        run: |
+          ../build/capio/tests/unit/server/capio_server_unit_tests \
+            --gtest_break_on_failure \
+            --gtest_print_time=1
+
+          ../build/capio/server/capio_server --genconf > /dev/null
+          printf '{"name": "CAPIO_MACOS_CI", "IO_Graph": []}\n' > test_config.json
+          ../build/capio/server/capio_server -o capiocl.config_path="$PWD/test_config.json" &
+          SERVER=$!
+          sleep 3
+          kill -0 "$SERVER"
+          kill -TERM "$SERVER"
+          wait "$SERVER"
 
   docker-check:
     name: "Check Docker image"
@@ -391,12 +410,52 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  tailnet-tests:
+    name: "Tailnet backend and Headscale discovery"
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # The tailnet backend is not part of the other builds (CAPIO_ENABLE_TAILNET is OFF by
+      # default): this is the only job that compiles and tests it, with the libtailscale
+      # transport, which is built with the Go of the runner.
+      - name: "Install packages"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config
+          go version
+      - name: "Run CMake"
+        uses: nick-fields/retry@v4
+        with:
+          command: |
+            cmake -DCMAKE_BUILD_TYPE=Release \
+                  -DCAPIO_ENABLE_TAILNET=ON \
+                  -DCAPIO_TAILNET_LIBTAILSCALE=ON \
+                  -DCAPIO_BUILD_TESTS=ON \
+                  -G Ninja \
+                  -B ../build \
+                  -S ${GITHUB_WORKSPACE}
+            cmake --build ../build --target capio_server capio_server_unit_tests -j $(nproc)
+          max_attempts: 3
+          retry_wait_seconds: 10
+          timeout_minutes: 30
+      - name: "Run the tailnet tests"
+        timeout-minutes: 10
+        env:
+          CAPIO_DIR: ${{ github.workspace }}
+          CAPIO_LOG_LEVEL: -1
+        run: |
+          ../build/capio/tests/unit/server/capio_server_unit_tests \
+            --gtest_filter='Tailnet*:Headscale*' \
+            --gtest_print_time=1
+
   # ----------------------------------------------------------------------------
   # Stage 2: coverage
   # ----------------------------------------------------------------------------
   coverage:
     name: "Upload coverage to Codecov"
-    needs: [ unit-tests, macos-unit-tests, docker-check, multinode-tests ]
+    needs: [ unit-tests, macos-unit-tests, docker-check, multinode-tests, tailnet-tests ]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -446,46 +505,18 @@ jobs:
   # ----------------------------------------------------------------------------
   # Stage 4: further checks
   # ----------------------------------------------------------------------------
+  # The manual shows the comments of the sources. Any warning fails the check: a reference that does
+  # not resolve, or a comment that does not match the code it documents
   doxygen:
-    name: "Build Doxygen documentation"
+    name: "Check the Doxygen comments"
     needs: [ format-check, codespell-check ]
     # Also when the tests were skipped, but not when something failed
     if: ${{ !failure() && !cancelled() }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: "Fetch the theme"
-        uses: actions/checkout@v7
-        with:
-          repository: jothepro/doxygen-awesome-css
-          ref: v2.5.0
-          path: doxy/theme
-      - name: "Install Doxygen"
-        uses: nick-fields/retry@v4
-        with:
-          command: |
-            sudo apt-get update
-            sudo apt-get install -y doxygen
-          max_attempts: 3
-          retry_wait_seconds: 10
-          timeout_minutes: 10
-      # Any warning fails the check, after all of them are printed: a reference that does not
-      # resolve, or a comment that does not match the code it documents
-      - name: "Build the documentation"
-        working-directory: doxy
-        run: |
-          VERSION=$(grep "        VERSION" ../CMakeLists.txt | awk '{print $2}')
-          SUFFIX=$(sed -n 's/^set(CAPIO_VERSION_SUFFIX "\(.*\)")$/\1/p' ../CMakeLists.txt)
-          export CAPIO_VERSION="${VERSION}${SUFFIX}"
-          (cat Doxyfile; echo "WARN_AS_ERROR=FAIL_ON_WARNINGS") | doxygen -
-          test -s html/index.html
-      - name: "Upload the documentation"
-        uses: actions/upload-artifact@v7
-        with:
-          name: documentation
-          path: doxy/html
-          retention-days: 7
-          if-no-files-found: error
+    permissions:
+      contents: read
+    uses: High-Performance-IO/capio-tools/.github/workflows/check-comments.yml@master
+    with:
+      component: capio
 
   sanitizers:
     name: "Sanitizers (${{ matrix.sanitizers }})"

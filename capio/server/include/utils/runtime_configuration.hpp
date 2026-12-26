@@ -13,6 +13,8 @@
 #include <variant>
 #include <vector>
 
+#include "common/platform.hpp"
+
 /**
  * @brief Runtime configuration of the CAPIO server.
  *
@@ -27,6 +29,9 @@
  */
 class RuntimeConfiguration final {
   public:
+    /// @brief The value of an option
+    using Value = std::variant<bool, long long, std::string>;
+
     /**
      * @brief Resolve a configuration.
      * @param file Optional YAML configuration file.
@@ -61,18 +66,24 @@ class RuntimeConfiguration final {
 
     [[nodiscard]] long getCacheLines() const;
     [[nodiscard]] long getCacheLineSize() const;
-    [[nodiscard]] off64_t getFileInitialSize() const;
     [[nodiscard]] off64_t getPrefetchDataSize() const;
 
     [[nodiscard]] const std::string &getDiscoveryType() const;
     [[nodiscard]] const std::string &getMulticastDiscoveryAddress() const;
     [[nodiscard]] unsigned int getMulticastDiscoveryPort() const;
     [[nodiscard]] const std::string &getFsDiscoveryTokenDirectory() const;
+    /// @brief The tag that the CAPIO servers have in Headscale; empty: they need none
+    [[nodiscard]] const std::string &getHeadscaleTag() const;
 
     [[nodiscard]] const std::string &getBackendName() const;
     [[nodiscard]] const std::string &getMtclProtocol() const;
     [[nodiscard]] int getMtclPort() const;
     [[nodiscard]] int getMtclPollInterval() const;
+    [[nodiscard]] const std::string &getTailnetControlUrl() const;
+    [[nodiscard]] const std::string &getTailnetAuthKey() const;
+    [[nodiscard]] const std::string &getTailnetHostname() const;
+    [[nodiscard]] int getTailnetPort() const;
+    [[nodiscard]] const std::string &getTailnetStateDir() const;
 
     /// @brief How long a lookup of a file's home waits for the other servers to answer
     [[nodiscard]] std::chrono::milliseconds getLocationQueryTimeout() const;
@@ -81,6 +92,18 @@ class RuntimeConfiguration final {
 
     /// @brief The longest pause between two checks of a server that waits for a file
     [[nodiscard]] std::chrono::milliseconds getMaxPollInterval() const;
+
+    /// @brief Whether the control service starts (capio.control.enabled)
+    [[nodiscard]] bool getControlEnabled() const;
+    /// @brief The port of the control service in the tailnet
+    [[nodiscard]] unsigned int getControlTailnetPort() const;
+    /// @brief The token that a monitor sends first
+    [[nodiscard]] const std::string &getControlToken() const;
+    /// @brief How long the control service waits for the reply of another server
+    [[nodiscard]] std::chrono::milliseconds getControlRelayTimeout() const;
+
+    /// @brief Every value by key, secrets included, as write() writes them
+    [[nodiscard]] const std::map<std::string, Value> &getValues() const { return values; }
 
     /// @brief Whether there are CAPIO-CL rules: a config file, or the dynamic API
     [[nodiscard]] bool hasConfig() const;
@@ -95,8 +118,6 @@ class RuntimeConfiguration final {
     [[nodiscard]] std::filesystem::path getMetadataDir(const std::filesystem::path &root) const;
 
   private:
-    using Value = std::variant<bool, long long, std::string>;
-
     /// @brief Every `capio.*` option, plus the `capiocl.*` ones set by the user
     std::map<std::string, Value> values;
     std::filesystem::path root;

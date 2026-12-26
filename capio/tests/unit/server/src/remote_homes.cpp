@@ -6,7 +6,11 @@
 #include "capiocl.hpp"
 #include "capiocl/engine.h"
 #include "common/dirent.hpp"
+#include "remote/handlers/location.hpp"
+#include "remote/handlers/read.hpp"
+#include "remote/handlers/stat.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/remote_replies.hpp"
 #include "storage/manager.hpp"
 #include "test_backend.hpp"
 
@@ -62,10 +66,10 @@ class RemoteHomeTest : public testing::Test {
     }
 
     /// @brief The request a read of @p count bytes from @p offset sends to the home
-    std::string read_request(const off64_t count, const off64_t offset, const bool getdents) const {
-        return "0000 " + std::to_string(TID) + " " + std::to_string(FD) + " " +
-               std::to_string(count) + " " + std::to_string(offset) + " " +
-               (getdents ? "1 " : "0 ") + path;
+    std::string read_request(const std::string &id, const off64_t count, const off64_t offset,
+                             const bool getdents) const {
+        return "0000 " + id + " " + std::to_string(FD) + " " + std::to_string(count) + " " +
+               std::to_string(offset) + " " + (getdents ? "1 " : "0 ") + path;
     }
 
     static std::string dirent_named(const char *name) {
@@ -101,7 +105,7 @@ TEST_F(RemoteHomeTest, AReadOfDataThisServerLacksIsAskedOfTheHome) {
     handle_read(TID, FD, 8);
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
-    EXPECT_EQ(sent->first, read_request(8, 0, false));
+    EXPECT_EQ(sent->first, read_request(request_number(sent->first), 8, 0, false));
     EXPECT_EQ(sent->second, PEER);
 }
 
@@ -112,7 +116,7 @@ TEST_F(RemoteHomeTest, AReadOfAFileWithNoKnownHomeWaitsForIt) {
     home_node_service->learn(path, PEER); // as when the peer announces it
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
-    EXPECT_EQ(sent->first, read_request(8, 0, false));
+    EXPECT_EQ(sent->first, read_request(request_number(sent->first), 8, 0, false));
 }
 
 TEST_F(RemoteHomeTest, AReadOfAFileThatTurnsOutToBeHereIsALocalRead) {
@@ -125,17 +129,53 @@ TEST_F(RemoteHomeTest, AReadOfAFileThatTurnsOutToBeHereIsALocalRead) {
     EXPECT_EQ(recording.count(), 0);
 }
 
-TEST_F(RemoteHomeTest, AStatOfACommittedFileOfThePeerIsAnsweredHere) {
+/// A read commits the copy kept here, but brings neither the type nor the attributes of the file
+TEST_F(RemoteHomeTest, AStatOfACommittedFileOfThePeerIsAskedOfThePeer) {
     CapioFile &c_file = open_file("0123", 0, false);
     c_file.setCommitted();
     home_node_service->learn(path, PEER);
     reply_stat(TID, path);
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->first, "0002 " + request_number(sent->first) + " " + path);
+    EXPECT_EQ(sent->second, PEER);
+
+    const std::string mode = std::to_string(S_IFREG | 0755);
+    remote_stat_reply_handler(
+        {"0003 " + request_number(sent->first) + " 9 " + mode + " 7 8 0 0 0 " + path,
+         std::string(PEER)});
+    const auto statbuf = client.statReply();
+    ASSERT_TRUE(statbuf.has_value());
+    EXPECT_EQ(statbuf->st_size, 9);
+    EXPECT_EQ(statbuf->st_mode, static_cast<mode_t>(S_IFREG | 0755));
+}
+
+/// A path that is read while it is written is a directory for the clients of every server
+TEST_F(RemoteHomeTest, AStatOfAFirableDirectoryOfThePeerIsAskedOfThePeer) {
+    capio_cl_engine->setFireRule(path, capiocl::fireRules::NO_UPDATE);
+    home_node_service->learn(path, PEER);
+    reply_stat(TID, path);
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->second, PEER);
+
+    const std::string mode = std::to_string(S_IFDIR | 0700);
+    remote_stat_reply_handler(
+        {"0003 " + request_number(sent->first) + " 4096 " + mode + " 7 8 0 0 0 " + path,
+         std::string(PEER)});
+    const auto statbuf = client.statReply();
+    ASSERT_TRUE(statbuf.has_value());
+    EXPECT_EQ(statbuf->st_mode, static_cast<mode_t>(S_IFDIR | 0700));
+}
+
+TEST_F(RemoteHomeTest, AStatByAProducerOfAFileOfThePeerIsAnsweredHere) {
+    open_file("0123", 0, false);
+    home_node_service->learn(path, PEER);
+    client_manager->registerProducedFile(TID, path);
+    reply_stat(TID, path);
     const auto statbuf = client.statReply();
     ASSERT_TRUE(statbuf.has_value());
     EXPECT_EQ(statbuf->st_size, 4);
-    EXPECT_EQ(statbuf->st_mode, static_cast<mode_t>(S_IFREG | 0644)); // never changed
-    EXPECT_EQ(statbuf->st_uid, getuid());
-    EXPECT_EQ(statbuf->st_gid, getgid());
     EXPECT_EQ(recording.count(), 0);
 }
 
@@ -145,7 +185,7 @@ TEST_F(RemoteHomeTest, AStatOfAFileOfThePeerBeingWrittenIsAskedOfThePeer) {
     reply_stat(TID, path);
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
-    EXPECT_EQ(sent->first, "0002 " + std::to_string(TID) + " " + path);
+    EXPECT_EQ(sent->first, "0002 " + request_number(sent->first) + " " + path);
     EXPECT_EQ(sent->second, PEER);
 }
 
@@ -156,7 +196,7 @@ TEST_F(RemoteHomeTest, AStatOfAFileWithNoKnownHomeWaitsForIt) {
     home_node_service->learn(path, PEER);
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
-    EXPECT_EQ(sent->first, "0002 " + std::to_string(TID) + " " + path);
+    EXPECT_EQ(sent->first, "0002 " + request_number(sent->first) + " " + path);
 }
 
 TEST_F(RemoteHomeTest, AStatOfAFileThatTurnsOutToBeHereIsAnsweredHere) {
@@ -207,7 +247,8 @@ TEST_F(RemoteHomeTest, AListingOfEntriesThisServerLacksIsAskedOfTheHome) {
     handle_getdents(TID, FD, sizeof(linux_dirent64));
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
-    EXPECT_EQ(sent->first, read_request(sizeof(linux_dirent64), 0, true));
+    EXPECT_EQ(sent->first,
+              read_request(request_number(sent->first), sizeof(linux_dirent64), 0, true));
 }
 
 TEST_F(RemoteHomeTest, AListingOfADirectoryWithNoKnownHomeWaitsForIt) {
@@ -217,7 +258,8 @@ TEST_F(RemoteHomeTest, AListingOfADirectoryWithNoKnownHomeWaitsForIt) {
     home_node_service->learn(path, PEER);
     const auto sent = recording.message(0);
     ASSERT_TRUE(sent.has_value());
-    EXPECT_EQ(sent->first, read_request(sizeof(linux_dirent64), 0, true));
+    EXPECT_EQ(sent->first,
+              read_request(request_number(sent->first), sizeof(linux_dirent64), 0, true));
 }
 
 TEST_F(RemoteHomeTest, AListingOfADirectoryThatTurnsOutToBeHereIsServedHere) {
@@ -227,6 +269,84 @@ TEST_F(RemoteHomeTest, AListingOfADirectoryThatTurnsOutToBeHereIsServedHere) {
     EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
     home_node_service->setHome(path);
     EXPECT_EQ(client.reply(), static_cast<off64_t>(entries.size()));
+}
+
+TEST_F(RemoteHomeTest, AReadThatWaitsForAServerThatIsLostFails) {
+    open_file("01", 0, false);
+    home_node_service->learn(path, PEER);
+    handle_read(TID, FD, 8);
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+
+    remote_replies->serverLost("another");
+    EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
+    remote_replies->serverLost(PEER);
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
+
+    // The server comes back and answers: the client does not wait for it any more, but the data
+    // is received
+    recording.incoming_file = "01234567";
+    remote_read_reply_handler(
+        {"0001 " + request_number(sent->first) + " " + std::to_string(FD) + " 8 8 8 1 0",
+         std::string(PEER)});
+    EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
+    EXPECT_EQ(storage_manager->getFileOffset(TID, FD), 0);
+    EXPECT_EQ(recording.received, 1);
+}
+
+TEST_F(RemoteHomeTest, AStatThatWaitsForAServerThatIsLostFails) {
+    open_file("01", 0, false);
+    home_node_service->learn(path, PEER);
+    reply_stat(TID, path);
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+
+    remote_replies->serverLost(PEER);
+    const auto statbuf = client.statReply();
+    ASSERT_TRUE(statbuf.has_value());
+    EXPECT_EQ(statbuf->st_size, CAPIO_REPLY_SERVER_LOST);
+
+    remote_stat_reply_handler(
+        {"0003 " + request_number(sent->first) + " 2 33188 7 8 0 0 0 " + path, std::string(PEER)});
+    EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
+}
+
+TEST_F(RemoteHomeTest, ARequestToAServerAlreadyLostFailsAtOnceAndIsNotSent) {
+    open_file("01", 0, false);
+    home_node_service->learn(path, PEER);
+    recording.lost_server = PEER;
+    handle_read(TID, FD, 8);
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
+    reply_stat(TID, path);
+    const auto statbuf = client.statReply();
+    ASSERT_TRUE(statbuf.has_value());
+    EXPECT_EQ(statbuf->st_size, CAPIO_REPLY_SERVER_LOST);
+    unlink_handler((std::to_string(TID) + " " + path).c_str());
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
+    handle_rename(TID, path, path + " new");
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
+    EXPECT_EQ(recording.count(), 0);
+
+    // It is back: it still is the home of the file
+    recording.lost_server.clear();
+    handle_read(TID, FD, 8);
+    EXPECT_TRUE(recording.message(0).has_value());
+}
+
+TEST_F(RemoteHomeTest, AClientThatLeavesIsNotAnsweredWhenTheServerIsLost) {
+    constexpr pid_t LEAVING = TID + 1;
+    int id;
+    {
+        TestClient leaving(LEAVING);
+        const auto expected =
+            remote_replies->expect(LEAVING, PEER, RemoteReplies::ReplyFormat::NUMBER);
+        ASSERT_TRUE(expected.has_value());
+        id = *expected;
+    }
+    TestClient successor(LEAVING); // another process with the same id
+    remote_replies->serverLost(PEER);
+    EXPECT_EQ(successor.reply(std::chrono::milliseconds(100)), std::nullopt);
+    EXPECT_EQ(remote_replies->arrived(id), std::nullopt);
 }
 
 /*
@@ -265,4 +385,32 @@ TEST_F(RenameHandlerTest, MalformedRequestsAreIgnored) {
     rename_handler("not a request");
     rename_handler((std::to_string(TID) + " 100 short").c_str()); // the names are cut
     EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
+}
+
+TEST_F(RemoteHomeTest, TruncateRequestEmptiesTheHomeFile) {
+    auto &file = open_file("abcdef", 0, false);
+    home_node_service->setHome(path);
+    const auto message = server_request(CAPIO_SERVER_REQUEST_TRUNCATE, path, 77);
+    remote_truncate_handler({message, std::string(PEER)});
+
+    EXPECT_EQ(file.getFileSize(), 0);
+    const auto reply = recording.message(0);
+    ASSERT_TRUE(reply.has_value());
+    EXPECT_EQ(std::stoi(reply->first.substr(0, 4)), CAPIO_SERVER_REQUEST_TRUNCATE_REPLY);
+}
+
+TEST_F(RemoteHomeTest, TruncateOfAFileHeldByThePeerIsForwarded) {
+    open_file("abcdef", 0, false);
+    home_node_service->learn(path, PEER);
+    truncate_handler((std::to_string(TID) + " " + std::to_string(FD)).c_str());
+
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->second, PEER);
+    EXPECT_EQ(std::stoi(sent->first.substr(0, 4)), CAPIO_SERVER_REQUEST_TRUNCATE);
+
+    const auto message =
+        server_request(CAPIO_SERVER_REQUEST_TRUNCATE_REPLY, path, request_number(sent->first), 0);
+    remote_truncate_reply_handler({message, std::string(PEER)});
+    EXPECT_EQ(client.reply(), 0);
 }

@@ -19,11 +19,16 @@
 #include "utils/thread_manager.hpp"
 
 void handle_getdents(int tid, int fd, long int count) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
+    START_LOG(capio_tid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
 
-    const std::string &app_name                = client_manager->getAppName(tid);
     const std::filesystem::path &path_to_check = storage_manager->getPath(tid, fd);
-    const bool is_prod = CapioCLEngine::get().isProducer(path_to_check, app_name);
+    if (path_to_check.empty()) {
+        LOG("The client has no such descriptor");
+        client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
+        return;
+    }
+    const std::string &app_name = client_manager->getAppName(tid);
+    const bool is_prod          = CapioCLEngine::get().isProducer(path_to_check, app_name);
 
     serve_when_file_exists("getdents", path_to_check, tid, is_prod,
                            [path_to_check, tid, fd, count](bool prod) {

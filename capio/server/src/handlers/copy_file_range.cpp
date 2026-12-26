@@ -19,8 +19,9 @@
 #include "utils/types.hpp"
 
 void handle_local_copy_file_range(const CSCopyFileRange_t &copy, const bool is_prod) {
-    START_LOG(gettid(), "call(tid=%d, path_in=%s, offset_in=%ld, count=%ld, is_prod=%s)", copy.tid,
-              copy.path_in.c_str(), copy.offset_in, copy.count, is_prod ? "true" : "false");
+    START_LOG(capio_tid(), "call(tid=%d, path_in=%s, offset_in=%ld, count=%ld, is_prod=%s)",
+              copy.tid, copy.path_in.c_str(), copy.offset_in, copy.count,
+              is_prod ? "true" : "false");
 
     const CapioFile &c_file_in  = storage_manager->get(copy.path_in);
     const bool file_complete    = c_file_in.isCommitted() || is_prod;
@@ -53,7 +54,7 @@ void copy_file_range_handler(const char *const str) {
     CSCopyFileRange_t copy{};
     sscanf(str, "%d %d %d %ld %ld %ld", &copy.tid, &copy.fd_in, &copy.fd_out, &copy.offset_in,
            &copy.offset_out, &copy.count);
-    START_LOG(gettid(),
+    START_LOG(capio_tid(),
               "call(tid=%d, fd_in=%d, fd_out=%d, offset_in=%ld, offset_out=%ld, count=%ld)",
               copy.tid, copy.fd_in, copy.fd_out, copy.offset_in, copy.offset_out, copy.count);
 

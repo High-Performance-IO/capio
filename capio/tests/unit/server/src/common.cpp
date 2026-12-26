@@ -19,14 +19,15 @@
 #include "common/queue.hpp"
 #include "common/semaphore.hpp"
 #include "common/shm.hpp"
+#include "utils/shm_canary.hpp"
 
 namespace {
 
-/// @brief A name for the shared memory or semaphore of a test, unique to this process
+/// @brief A short (< 31 chars) name for the shared memory or semaphore of a test, unique to this
+/// process
 std::string unique_name(const std::string &what) {
     static int count = 0;
-    return "/capio_common_test_" + what + "_" + std::to_string(getpid()) + "_" +
-           std::to_string(count++);
+    return "/capio_t_" + what + "_" + std::to_string(getpid()) + "_" + std::to_string(count++);
 }
 
 /// @brief Runs @p wait on this thread while another one sends it a signal, whose handler does
@@ -64,16 +65,19 @@ TEST(SemaphoreTest, ANamedSemaphoreCountsAndIsRemovedWithItsObject) {
 }
 
 TEST(SemaphoreTest, InvalidSemaphoresAreRefused) {
-#ifdef __APPLE__
-    GTEST_SKIP() << "macOS takes slashes in names and has its own limits on semaphore values";
-#endif
-    EXPECT_THROW(NamedSemaphore("/no/slashes/inside", 0), std::runtime_error);
+    EXPECT_THROW(NamedSemaphore("", 0), std::runtime_error);
+    EXPECT_THROW(NamedSemaphore(unique_name("sem"), static_cast<unsigned>(SEM_VALUE_MAX) + 1),
+                 std::runtime_error);
     EXPECT_THROW(Semaphore(static_cast<unsigned>(SEM_VALUE_MAX) + 1), std::runtime_error);
 
-    NamedSemaphore named(unique_name("sem"), SEM_VALUE_MAX);
-    EXPECT_THROW(named.unlock(), std::runtime_error); // past the largest value
     Semaphore unnamed(SEM_VALUE_MAX);
     EXPECT_THROW(unnamed.unlock(), std::runtime_error);
+
+#ifndef __APPLE__ // XNU accepts slashes in semaphore names and uses Mach counts for sem_post
+    EXPECT_THROW(NamedSemaphore("/no/slashes/inside", 0), std::runtime_error);
+    NamedSemaphore named(unique_name("sem"), SEM_VALUE_MAX);
+    EXPECT_THROW(named.unlock(), std::runtime_error); // past the largest value
+#endif
 }
 
 /*
@@ -206,4 +210,22 @@ TEST(EnvironmentTest, TheCacheSettingsAndTheWorkflowNameComeFromTheEnvironment) 
                   EXPECT_EQ(get_capio_workflow_name(), CAPIO_DEFAULT_WORKFLOW_NAME);
               }),
               0);
+}
+
+TEST(ShmCanaryTest, RejectsEmptyAndLiveCanariesAndReplacesStaleOnes) {
+    EXPECT_THROW(CapioShmCanary(""), std::runtime_error);
+
+    const std::string workflow = unique_name("canary");
+    {
+        CapioShmCanary live(workflow);
+        EXPECT_THROW(CapioShmCanary{workflow}, std::runtime_error);
+    }
+
+    // Leave a canary behind from a child that exits without running ~CapioShmCanary.
+    ASSERT_EQ(run_in_child([&workflow] {
+                  auto *stale = new CapioShmCanary(workflow);
+                  (void) stale;
+              }),
+              0);
+    EXPECT_NO_THROW({ CapioShmCanary replaced(workflow); });
 }

@@ -487,7 +487,9 @@ TEST_F(CopyFileRangeHandlerTest, onServerAsksUntilTheEndOfTheInput) {
     // the server copies 4 bytes, then 3, then reaches the end of the input
     server_replies({4, 3, 0});
 
-    EXPECT_EQ(onServer(in, out, 100), 7);
+    off64_t error = 0;
+    EXPECT_EQ(onServer(in, out, 100, error), 7);
+    EXPECT_EQ(error, 0);
     EXPECT_EQ(in.position, 9);
     EXPECT_EQ(out.position, 12);
 
@@ -509,8 +511,21 @@ TEST_F(CopyFileRangeHandlerTest, onServerStopsAtTheCount) {
     out.fd = CAPIO_FD_OUT;
     server_replies({4, 4});
 
-    EXPECT_EQ(onServer(in, out, 8), 8);
+    off64_t error = 0;
+    EXPECT_EQ(onServer(in, out, 8, error), 8);
     EXPECT_EQ(pending_requests(), 2);
+}
+
+TEST_F(CopyFileRangeHandlerTest, onServerStopsWhenTheServerOfTheInputIsLost) {
+    CPCopyFileRangeEnd_t in, out;
+    in.fd  = CAPIO_FD_IN;
+    out.fd = CAPIO_FD_OUT;
+    server_replies({4, CAPIO_REPLY_SERVER_LOST});
+
+    off64_t error = 0;
+    EXPECT_EQ(onServer(in, out, 8, error), 4); // the bytes copied before
+    EXPECT_EQ(error, -EIO);
+    EXPECT_EQ(in.position, 4);
 }
 
 TEST_F(CopyFileRangeHandlerTest, finishOfACapioEnd) {

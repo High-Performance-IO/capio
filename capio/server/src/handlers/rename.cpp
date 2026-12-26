@@ -16,7 +16,7 @@
 
 void handle_rename(int tid, const std::filesystem::path &oldpath,
                    const std::filesystem::path &newpath) {
-    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, oldpath.c_str(),
+    START_LOG(capio_tid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, oldpath.c_str(),
               newpath.c_str());
     if (const auto c_file = storage_manager->resolve(oldpath)) {
         c_file->get().rename(tid, newpath);
@@ -26,7 +26,7 @@ void handle_rename(int tid, const std::filesystem::path &oldpath,
 }
 
 void handle_leave(int tid, const std::filesystem::path &oldpath) {
-    START_LOG(gettid(), "call(tid=%d, oldpath=%s)", tid, oldpath.c_str());
+    START_LOG(capio_tid(), "call(tid=%d, oldpath=%s)", tid, oldpath.c_str());
     handle_rename(tid, oldpath, {});
 }
 
@@ -55,7 +55,7 @@ void rename_fs_handler(const char *const str) {
     }
     const std::string text = request_text(tid, str, consumed);
     const std::string_view names(text);
-    START_LOG(gettid(), "call(tid=%d, names=%s)", tid, text.c_str());
+    START_LOG(capio_tid(), "call(tid=%d, names=%s)", tid, text.c_str());
     if (names.size() < old_size) {
         LOG("The names are cut: the request was too long");
         return;

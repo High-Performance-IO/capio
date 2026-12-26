@@ -21,7 +21,7 @@ bool same_time(const timespec &lhs, const timespec &rhs) {
 } // namespace
 
 std::vector<std::string> FsTokenCache::scan(const std::filesystem::path &directory) {
-    START_LOG(gettid(), "call(directory=%s)", directory.c_str());
+    START_LOG(capio_tid(), "call(directory=%s)", directory.c_str());
     std::vector<std::string> found;
     std::unordered_map<std::string, Entry> seen;
 
@@ -35,7 +35,7 @@ std::vector<std::string> FsTokenCache::scan(const std::filesystem::path &directo
         if (stat(file.path().c_str(), &info) != 0) {
             continue; // removed since it was listed
         }
-        Entry entry{info.st_ino, info.st_mtim, info.st_size, {}};
+        Entry entry{info.st_ino, StatTimes::modify(info), info.st_size, {}};
 
         const auto cached = _entries.find(file.path());
         if (cached != _entries.end() && cached->second.inode == entry.inode &&

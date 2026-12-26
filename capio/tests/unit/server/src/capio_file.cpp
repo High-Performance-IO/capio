@@ -9,6 +9,7 @@ extern StorageManager *storage_manager;
 extern Backend *backend;
 
 #include <algorithm>
+#include <cstring>
 #include <gtest/gtest.h>
 #include <thread>
 #include <vector>
@@ -536,13 +537,13 @@ TEST_F(MockBackendTestFixture, TestSimulateDirectoryStreaming) {
     file.copyData(current_offset, reinterpret_cast<char *>(&dirent), sizeof(linux_dirent64));
     current_offset += sizeof(linux_dirent64);
     EXPECT_EQ(strcmp(dirent.d_name, "."), 0);
-    bzero(&dirent, sizeof(linux_dirent64));
+    std::memset(&dirent, 0, sizeof(linux_dirent64));
 
     file.waitForData(current_offset + sizeof(linux_dirent64));
     file.copyData(current_offset, reinterpret_cast<char *>(&dirent), sizeof(linux_dirent64));
     current_offset += sizeof(linux_dirent64);
     EXPECT_EQ(strcmp(dirent.d_name, ".."), 0);
-    bzero(&dirent, sizeof(linux_dirent64));
+    std::memset(&dirent, 0, sizeof(linux_dirent64));
 
     for (auto i = 0; i < NUM_FILES_EXPECTED; ++i) {
 
@@ -550,7 +551,7 @@ TEST_F(MockBackendTestFixture, TestSimulateDirectoryStreaming) {
         file.copyData(current_offset, reinterpret_cast<char *>(&dirent), sizeof(linux_dirent64));
         const std::string expected_filename = "file." + std::to_string(i);
         EXPECT_EQ(strcmp(dirent.d_name, expected_filename.c_str()), 0);
-        bzero(&dirent, sizeof(linux_dirent64));
+        std::memset(&dirent, 0, sizeof(linux_dirent64));
         mutex_continue.unlock();
         current_offset += sizeof(linux_dirent64);
     }

@@ -16,6 +16,8 @@
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
+#include "handlers/capio_seek.hpp"
+#include "handlers/capio_stat.hpp"
 #include "handlers/capio_write.hpp"
 
 /*
@@ -82,6 +84,50 @@ TEST_F(WriteReadCacheTest, WriteToAnotherFileKeepsPrefetchedReadData) {
     EXPECT_TRUE(ReadCacheHasPrefetchedData())
         << "a write to p1_0.dat dropped the prefetched bytes of p0_0.dat";
     EXPECT_EQ(TestCache::reads()._lines[0].offset, 8192);
+}
+
+/*
+ * The server that stores the file is not connected, so the client receives an error. The first read
+ * returns the bytes that were in the cache and moves the offset after them; the next read fails.
+ */
+TEST_F(WriteReadCacheTest, AReadOfAFileOfALostServerFailsAfterTheCachedBytes) {
+    PrepareReadCacheWithPrefetchedInput(/*tid*/ 14, "/capio/lost.dat");
+    off_t ignored;
+    TestClientRequests::responses().read(&ignored); // of the flush, which does not happen here
+    char cached[]                = "abcd";
+    TestCache::reads()._lines[0] = {INPUT_FD, cached, 4, 0, 0};
+    constexpr off64_t lost       = CAPIO_REPLY_SERVER_LOST;
+    TestClientRequests::responses().write(&lost);
+    TestClientRequests::responses().write(&lost);
+
+    char buffer[16] = {};
+    EXPECT_EQ(cache->read(INPUT_FD, buffer, sizeof(buffer), false), 4);
+    EXPECT_STREQ(buffer, "abcd");
+    EXPECT_EQ(fd_table->offset(INPUT_FD), 4);
+    EXPECT_EQ(cache->read(INPUT_FD, buffer, sizeof(buffer), false), -EIO);
+    EXPECT_EQ(fd_table->offset(INPUT_FD), 4);
+}
+
+/*
+ * The calls that ask the server about a file of a lost server fail with EIO: not with ENOENT, as
+ * the file may still be there, nor with a wrong size.
+ */
+TEST_F(WriteReadCacheTest, CallsOnAFileOfALostServerFail) {
+    PrepareReadCacheWithPrefetchedInput(/*tid*/ 15, "/capio/lost.dat");
+    off_t ignored;
+    TestClientRequests::responses().read(&ignored);
+    TestCache::reads()._lines[0] = {};
+    struct stat lost{};
+    lost.st_size          = CAPIO_REPLY_SERVER_LOST;
+    const auto reply_stat = [&lost] {
+        TestClientRequests::responses().write(reinterpret_cast<const off_t *>(&lost), sizeof(lost));
+    };
+    struct stat statbuf{};
+    reply_stat();
+    EXPECT_EQ(CapioStat::fstat(INPUT_FD, &statbuf), -EIO);
+    reply_stat();
+    EXPECT_EQ(CapioSeek::lseek(INPUT_FD, 0, SEEK_END), -EIO);
+    EXPECT_EQ(fd_table->offset(INPUT_FD), 0);
 }
 
 TEST_F(WriteReadCacheTest, WriteToTheCachedFileDropsPrefetchedReadData) {

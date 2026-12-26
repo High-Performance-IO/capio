@@ -25,10 +25,19 @@ class MPIBackend : public Backend {
     static constexpr long MPI_MAX_ELEM_COUNT = 1024L * 1024 * 1024;
 
   public:
+    /**
+     * @brief Create an MPI backend for the server.
+     * @param argc Argument count passed to MPI_Init_thread().
+     * @param argv Argument vector passed to MPI_Init_thread().
+     */
+    static void make(int argc, char **argv);
+
     MPIBackend(int argc, char **argv);
 
     ~MPIBackend() override;
     const std::set<std::string> get_nodes() override;
+
+    bool isConnected(const std::string &server) override;
     void handshake_servers() override;
     RemoteRequest read_next_request() override;
     void send_file(const char *message, int message_len, char *shm, long int nbytes,
@@ -40,6 +49,13 @@ class MPIBackend : public Backend {
 
 class MPISYNCBackend final : public MPIBackend {
   public:
+    /**
+     * @brief Create a synchronous MPI backend for the server.
+     * @param argc Argument count passed to MPI_Init_thread().
+     * @param argv Argument vector passed to MPI_Init_thread().
+     */
+    static void make(int argc, char **argv);
+
     MPISYNCBackend(int argc, char *argv[]);
     ~MPISYNCBackend() override;
     RemoteRequest read_next_request() override;

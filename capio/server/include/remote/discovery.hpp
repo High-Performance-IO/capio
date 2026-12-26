@@ -1,7 +1,9 @@
 #ifndef CAPIO_DISCOVERY_HPP
 #define CAPIO_DISCOVERY_HPP
 
+#include "calf/StdOutLogger.h"
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -56,6 +58,12 @@ class DiscoveryService {
 
   public:
     /**
+     * @brief Create the discovery service selected by the server configuration.
+     * @param configuration Resolved server settings.
+     */
+    static void make(const RuntimeConfiguration &configuration);
+
+    /**
      * @param discovery_interface interface that will execute the actual discovery of other running
      * instances
      * @throws std::runtime_error If @p protocol is unsupported or the selected interface cannot be
@@ -86,15 +94,6 @@ class DiscoveryService {
 
 #include "discovery/include.hpp"
 
-inline DiscoveryService *select_discovery_service() {
-    const auto &config = RuntimeConfiguration::get();
-    if (config.getDiscoveryType() == CAPIO_MCAST_PROTO_FLAG) {
-        return new DiscoveryService(std::make_unique<MulticastDiscoveryInterface>(
-            config.getMulticastDiscoveryAddress(), config.getMulticastDiscoveryPort()));
-    } else {
-        return new DiscoveryService(
-            std::make_unique<FSDiscoveryInterface>(config.getFsDiscoveryTokenDirectory()));
-    }
-}
+inline void select_discovery_service() { DiscoveryService::make(RuntimeConfiguration::get()); }
 
 #endif // CAPIO_DISCOVERY_HPP

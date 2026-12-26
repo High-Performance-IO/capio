@@ -43,12 +43,6 @@ cmake-build-*
 *.log
 capio_logs
 
-#Doxygen generated documentation
-doxy/html
-doxy/latex
-doxy/doxygen-awesome-css-*
-doxy/theme
-
 # Other
 debug
 build
@@ -59,3 +53,7 @@ cmake_test_discovery*.json
 .devcontainer
 .DS_Store
 *.alive_connection
+
+# Tailnet: node state (private key) and local configs with secret keys
+.capio_tailnet/
+capio-tailnet.yaml

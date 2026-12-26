@@ -2,7 +2,11 @@
 #define CAPIO_CLIENT_MANAGER_HPP
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cstdio>
 #include <memory>
+#include <string>
+#include <thread>
 
 #include <client-manager/client_manager.hpp>
 #include <utils/capiocl_adapter.hpp>
@@ -36,13 +40,13 @@ TEST(ClientManagerTestEnvironment, testFailedRequestCode) {
 
     char req[CAPIO_REQ_MAX_SIZE], new_req[CAPIO_REQ_MAX_SIZE];
     constexpr int TEST_REQ_CODE = 123;
-    sprintf(req, "%04d aaaa bbbb cccc", TEST_REQ_CODE);
+    std::snprintf(req, sizeof(req), "%04d aaaa bbbb cccc", TEST_REQ_CODE);
     request_queue->write(req, CAPIO_REQ_MAX_SIZE);
     const auto return_code = client_manager->readNextRequest(new_req);
     EXPECT_EQ(return_code, TEST_REQ_CODE);
     EXPECT_STREQ(new_req, "aaaa bbbb cccc");
 
-    sprintf(req, "abc aaaa bbbb cccc");
+    std::snprintf(req, sizeof(req), "abc aaaa bbbb cccc");
     request_queue->write(req, CAPIO_REQ_MAX_SIZE);
 
     EXPECT_EQ(client_manager->readNextRequest(new_req), -1);
@@ -93,6 +97,31 @@ TEST(ClientManagerTestEnvironment, threadKnowsItsProcess) {
     client_manager->removeClient(1240);
     client_manager->removeClient(1241);
     EXPECT_EQ(client_manager->getPid(1240), 1240);
+}
+
+// A clone request that no handshake waited for goes with the client: a later client with the same
+// id waits for its own
+TEST(ClientManagerTestEnvironment, aCloneRequestIsNotKeptForALaterClientWithTheSameId) {
+    constexpr pid_t TID = 1250;
+    client_manager->registerClient(TID, "app");
+    client_manager->unlockClonedChild(TID);
+    client_manager->removeClient(TID);
+
+    client_manager->registerClient(TID, "app", true);
+    const std::string channel = SHM_COMM_CHAN_NAME_RESP + std::to_string(TID);
+    const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
+    CircularBuffer<off_t> responses(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t), workflow_name,
+                                    false);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_FALSE(responses.hasData());
+
+    client_manager->unlockClonedChild(TID);
+    off_t reply = 0;
+    responses.read(&reply);
+    EXPECT_EQ(reply, 1);
+
+    client_manager->removeClient(TID);
 }
 
 #endif // CAPIO_CLIENT_MANAGER_HPP

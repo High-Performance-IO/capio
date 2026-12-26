@@ -17,6 +17,8 @@ class HandleUser;
 #include "remote/backend.hpp"
 
 class MTCLConnection;
+class MTCLMonitor;
+class RuntimeConfiguration;
 
 /**
  * CAPIO remote backend using MTCL for dynamic point-to-point communication.
@@ -37,6 +39,12 @@ class MTCLBackend : public Backend {
     /// Connected peers indexed by hostname and protected against discovery/send races.
     std::shared_mutex open_connections_lock;
     std::unordered_map<std::string, std::unique_ptr<MTCLConnection>> open_connections;
+    /// Peers whose connection was removed, and whose blocked clients were not yet sent an error.
+    std::vector<std::string> lost;
+
+    /// Connected monitors, by the name of their connection: they are no servers, so they are kept
+    /// apart from open_connections. Only the listening thread uses them.
+    std::unordered_map<std::string, std::unique_ptr<MTCLMonitor>> monitors;
 
     /** File payload retained between decoding a compound READ_REPLY and handling that request. */
     struct PendingFile {
@@ -59,6 +67,9 @@ class MTCLBackend : public Backend {
     /** Release completed sends and remove connections whose sends failed. */
     void cleanup_completed_sends();
 
+    /** Send an error to the clients that are blocked on a peer whose connection was removed. */
+    void report_lost();
+
     /** Advance pending sends to every peer; failures are left to cleanup_completed_sends(). */
     void progress_sends();
 
@@ -75,10 +86,35 @@ class MTCLBackend : public Backend {
      */
     bool receive_frame(MTCL::HandleUser &handle, void *data, size_t size);
 
+    /**
+     * @brief Register a monitor that connected, if the control service lets it in.
+     * @param handle Its connection
+     * @param name The name it gave, which starts with CAPIO_CONTROL_MTCL_PREFIX
+     */
+    void accept_monitor(MTCL::HandleUser handle, const std::string &name);
+
+    /**
+     * @brief Hand the request that a monitor sent to the control service.
+     * @return false if the connection is to be closed.
+     */
+    bool receive_from_monitor(MTCL::HandleUser &handle, MTCLMonitor &monitor);
+
+    /**
+     * @brief Send the monitors the replies that are ready, and remove those that are gone.
+     * @return whether one of them still waits for a reply.
+     */
+    bool serve_monitors();
+
     /** Remove a peer so discovery can establish a replacement connection. */
     void remove_connection(const std::string &hostname);
 
   public:
+    /**
+     * @brief Create the server backend from the server configuration.
+     * @param configuration Resolved server settings.
+     */
+    static void make(const RuntimeConfiguration &configuration);
+
     explicit MTCLBackend(const std::string &proto, const std::string &port, int sleep_time);
 
     ~MTCLBackend() override;
@@ -88,6 +124,12 @@ class MTCLBackend : public Backend {
     void handshake_servers() override;
 
     const std::set<std::string> get_nodes() override;
+
+    bool isConnected(const std::string &server) override;
+
+    bool acceptsMonitors() const override { return true; }
+
+    bool interrupt() override;
 
     void send_request(const char *message, int message_len, const std::string &target) override;
 

@@ -1,15 +1,23 @@
+#include "common/control.hpp"
+#include "control/control_service.hpp"
 #include "remote/backend/mtcl.hpp"
 #include "remote/discovery.hpp"
+#include "remote/remote_replies.hpp"
 #include "utils/common.hpp"
+#include "utils/runtime_configuration.hpp"
 
 #include "utils/server_state.hpp"
 #include <algorithm>
+#include <arpa/inet.h>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <mtcl.hpp>
 #include <stdexcept>
+#include <sys/socket.h>
 #include <thread>
+#include <unistd.h>
 
 /**
  * MTCL message layout:
@@ -34,6 +42,10 @@ constexpr std::uint64_t MTCL_MAX_FILE_TRANSFER_SIZE = 4ULL * 1024 * 1024 * 1024;
 /** Maximum size a MTCL sent frame can have **/
 constexpr size_t MTCL_MAX_FRAME_SIZE = MTCL_HEADER_SIZE + CAPIO_SERVER_REQUEST_MAX_SIZE +
                                        static_cast<size_t>(MTCL_MAX_FILE_TRANSFER_SIZE);
+
+/** Longest wait for an MTCL event while a monitor waits for a reply, in microseconds: the control
+ * service answers on another thread, which does not wake the listening one. */
+constexpr int MTCL_MONITOR_POLL_INTERVAL = 1000;
 
 /** Identifies whether an MTCL message includes a file payload. */
 typedef enum class MessageType : unsigned char { request = 1, request_with_file = 2 } MessageType;
@@ -130,6 +142,94 @@ class MTCLConnection {
         const std::lock_guard lock(send_lock);
         return _cleanup_completed_sends();
     }
+
+    /** @brief Whether a send is not known to be complete. */
+    bool sending() {
+        const std::lock_guard lock(send_lock);
+        return !pending_sends.empty();
+    }
+};
+
+/**
+ * @brief A monitor (capio-tools) that is connected over MTCL.
+ *
+ * It carries the messages of the monitor to a connection of the control service, and the replies
+ * back. The service checks the token, and runs each request on a thread that is not the listening
+ * one, which delivers the replies of the other servers. No operation here waits, as they run on the
+ * listening thread.
+ */
+class MTCLMonitor {
+    MTCLConnection _connection; ///< the monitor
+    const int _service;         ///< the connection to the control service, closed at the end
+    std::string _received;      ///< what the service sent and is not a whole frame yet
+    unsigned long _waiting = 0; ///< how many requests have no reply yet
+
+    /// The most reads of one call to forwardReplies(), so that the servers are not kept waiting
+    static constexpr int _MAX_READS = 16;
+
+  public:
+    /// @param handle the monitor @param service the connection to the control service
+    MTCLMonitor(MTCL::HandleUser handle, const int service)
+        : _connection(std::move(handle)), _service(service) {}
+    ~MTCLMonitor() { close(_service); }
+    MTCLMonitor(const MTCLMonitor &)            = delete;
+    MTCLMonitor &operator=(const MTCLMonitor &) = delete;
+
+    /** @brief Returns receive-side ownership of the handle to MTCL. */
+    void yield() { _connection.yield(); }
+
+    /// @brief Releases buffers for completed sends. @return false if a send failed
+    bool cleanupCompletedSends() { return _connection.cleanup_completed_sends(); }
+
+    /// @return whether the monitor still waits for a reply, or for the rest of one
+    bool isWaiting() { return _waiting > 0 || _connection.sending(); }
+
+    /**
+     * @brief Give a request to the control service
+     * @param request the bytes of the request
+     * @return false if the service ended the connection, or the monitor sends more than it reads
+     */
+    bool forwardRequest(const std::string &request) {
+        ++_waiting;
+        const std::uint32_t length = htonl(static_cast<std::uint32_t>(request.size()));
+        std::string frame(reinterpret_cast<const char *>(&length), sizeof(length));
+        frame += request;
+        return PosixIo::sendNoSignal(_service, frame.data(), frame.size(), MSG_DONTWAIT) ==
+               static_cast<ssize_t>(frame.size());
+    }
+
+    /**
+     * @brief Send the monitor the replies that the control service gave
+     * @return false if the service ended the connection, or the monitor is gone
+     */
+    bool forwardReplies() {
+        std::array<char, 64 * 1024> buffer;
+        for (int reads = 0; reads < _MAX_READS; ++reads) {
+            const ssize_t got = recv(_service, buffer.data(), buffer.size(), MSG_DONTWAIT);
+            if (got < 0) {
+                return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+            }
+            if (got == 0) {
+                return false;
+            }
+            _received.append(buffer.data(), static_cast<size_t>(got));
+            std::uint32_t length = 0;
+            while (_received.size() >= sizeof(length)) {
+                std::memcpy(&length, _received.data(), sizeof(length));
+                const size_t end = sizeof(length) + ntohl(length);
+                if (_received.size() < end) {
+                    break;
+                }
+                if (!_connection.send({_received.begin() + sizeof(length),
+                                       _received.begin() + static_cast<std::ptrdiff_t>(end)})) {
+                    return false;
+                }
+                _received.erase(0, end);
+                _waiting -= _waiting > 0 ? 1 : 0;
+            }
+        }
+        return true;
+    }
 };
 
 /**
@@ -180,10 +280,13 @@ void MTCLBackend::progress_sends() {
         // the connection; removing it here could free the handle being received on.
         [[maybe_unused]] const bool ok = connection->cleanup_completed_sends();
     }
+    for (auto &[name, monitor] : monitors) {
+        [[maybe_unused]] const bool ok = monitor->cleanupCompletedSends();
+    }
 }
 
 bool MTCLBackend::receive_frame(MTCL::HandleUser &handle, void *data, size_t size) {
-    START_LOG(gettid(), "call(size=%zu)", size);
+    START_LOG(capio_tid(), "call(size=%zu)", size);
     MTCL::Request request;
     if (handle.ireceive(data, size, request) < 0) {
         return false;
@@ -206,7 +309,7 @@ bool MTCLBackend::receive_frame(MTCL::HandleUser &handle, void *data, size_t siz
  * accepts peers, removes failed connections, and retains an attached file for recv_file().
  */
 RemoteRequest MTCLBackend::read_next_request() {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     // A valid READ_REPLY consumes this before asking for another request.
     if (pending_file) {
         LOG("Discarding unread MTCL file payload from %s", pending_file->source.c_str());
@@ -214,7 +317,11 @@ RemoteRequest MTCLBackend::read_next_request() {
     pending_file.reset();
     while (continue_execution) {
         cleanup_completed_sends();
-        auto handle = MTCL::Manager::getNext(std::chrono::microseconds(thread_sleep_times));
+        report_lost();
+        const int sleep_time = serve_monitors()
+                                   ? std::min(thread_sleep_times, MTCL_MONITOR_POLL_INTERVAL)
+                                   : thread_sleep_times;
+        auto handle          = MTCL::Manager::getNext(std::chrono::microseconds(sleep_time));
         if (!handle.isValid()) {
             continue;
         }
@@ -224,7 +331,13 @@ RemoteRequest MTCLBackend::read_next_request() {
         }
 
         const std::string remote_hostname = handle.getName();
-        size_t available                  = 0;
+        if (const auto monitor = monitors.find(remote_hostname); monitor != monitors.end()) {
+            if (!receive_from_monitor(handle, *monitor->second)) {
+                monitors.erase(monitor);
+            }
+            continue;
+        }
+        size_t available = 0;
         if (handle.probe(available) <= 0) {
             LOG("Failed to probe MTCL connection from %s", remote_hostname.c_str());
             remove_connection(remote_hostname);
@@ -314,7 +427,7 @@ RemoteRequest MTCLBackend::read_next_request() {
  * used as the open_connections key.
  */
 void MTCLBackend::accept_connection(MTCL::HandleUser handle) {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     size_t hostname_size = 0;
     if (!receive_message(handle, &hostname_size, sizeof(hostname_size)) || hostname_size == 0 ||
         hostname_size > HOST_NAME_MAX) {
@@ -336,6 +449,10 @@ void MTCLBackend::accept_connection(MTCL::HandleUser handle) {
     }
 
     handle.setName(remote_hostname);
+    if (remote_hostname.rfind(CAPIO_CONTROL_MTCL_PREFIX, 0) == 0) {
+        accept_monitor(std::move(handle), remote_hostname);
+        return;
+    }
     const std::unique_lock lock(open_connections_lock);
     if (open_connections.count(remote_hostname) != 0) {
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Rejecting duplicate MTCL connection from %s",
@@ -351,6 +468,53 @@ void MTCLBackend::accept_connection(MTCL::HandleUser handle) {
                      remote_hostname.c_str(), own_port.c_str());
     LOG("Connected to %s:%s:%s (incoming)", used_protocol.c_str(), remote_hostname.c_str(),
         own_port.c_str());
+}
+
+void MTCLBackend::accept_monitor(MTCL::HandleUser handle, const std::string &name) {
+    START_LOG(capio_tid(), "call(name=%s)", name.c_str());
+    const bool known  = monitors.count(name) != 0;
+    const int service = known || control_service == nullptr ? -1 : control_service->connect();
+    if (service < 0) {
+        LOG("Rejecting monitor %s: %s", name.c_str(),
+            known ? "its name is taken" : "the control service does not let it in");
+        handle.close();
+        return;
+    }
+    auto monitor = std::make_unique<MTCLMonitor>(std::move(handle), service);
+    monitor->yield();
+    monitors.emplace(name, std::move(monitor));
+    LOG("Connected to monitor %s", name.c_str());
+}
+
+bool MTCLBackend::receive_from_monitor(MTCL::HandleUser &handle, MTCLMonitor &monitor) {
+    START_LOG(capio_tid(), "call()");
+    size_t available = 0;
+    if (handle.probe(available) <= 0) {
+        return false;
+    }
+    if (available > CAPIO_CONTROL_MAX_REQUEST_SIZE) {
+        LOG("Rejecting a request of %zu bytes of a monitor", available);
+        discard_message(handle);
+        return false;
+    }
+    std::string request(available, '\0');
+    if (!receive_frame(handle, request.data(), request.size()) ||
+        !monitor.forwardRequest(request)) {
+        return false;
+    }
+    handle.yield();
+    return true;
+}
+
+bool MTCLBackend::serve_monitors() {
+    bool waiting = false;
+    for (auto monitor = monitors.begin(); monitor != monitors.end();) {
+        const bool connected =
+            monitor->second->forwardReplies() && monitor->second->cleanupCompletedSends();
+        waiting |= connected && monitor->second->isWaiting();
+        monitor = connected ? std::next(monitor) : monitors.erase(monitor);
+    }
+    return waiting;
 }
 
 /**
@@ -422,6 +586,24 @@ void MTCLBackend::remove_connection(const std::string &hostname) {
         return;
     }
     open_connections.erase(connection);
+    lost.push_back(hostname);
+}
+
+/**
+ * @brief Sends an error to the clients blocked on the peers that were removed since the last call.
+ *
+ * Only the listening thread calls this function. A connection can also be removed by a thread that
+ * failed to send a message, but that thread may hold locks that are needed to reply to the clients.
+ */
+void MTCLBackend::report_lost() {
+    std::vector<std::string> gone;
+    {
+        const std::unique_lock lock(open_connections_lock);
+        gone.swap(lost);
+    }
+    for (const auto &hostname : gone) {
+        remote_replies->serverLost(hostname);
+    }
 }
 
 std::string make_advertisement_token(const std::string &proto, const std::string &port,
@@ -431,6 +613,12 @@ std::string make_advertisement_token(const std::string &proto, const std::string
         return proto + ":" + hostname + ":" + port;
     }
     return proto + ":" + host + ":" + port + "|" + hostname;
+}
+
+void MTCLBackend::make(const RuntimeConfiguration &configuration) {
+    backend = new MTCLBackend(configuration.getMtclProtocol(),
+                              std::to_string(configuration.getMtclPort()),
+                              configuration.getMtclPollInterval());
 }
 
 /**
@@ -462,6 +650,7 @@ MTCLBackend::MTCLBackend(const std::string &proto, const std::string &port, cons
  */
 MTCLBackend::~MTCLBackend() {
     continue_execution = false;
+    monitors.clear();
     {
         const std::unique_lock lock(open_connections_lock);
         open_connections.clear();
@@ -476,6 +665,18 @@ MTCLBackend::~MTCLBackend() {
  */
 void MTCLBackend::handshake_servers() {
     discovery_service->start(advertisement_token, std::max(1, thread_sleep_times / 1000));
+}
+
+/** @brief Makes read_next_request() return: it checks this flag after every wait for an event. */
+bool MTCLBackend::interrupt() {
+    continue_execution = false;
+    return true;
+}
+
+/** @brief Looks for one peer, without copying the names of all of them as get_nodes() does. */
+bool MTCLBackend::isConnected(const std::string &server) {
+    const std::shared_lock lock(open_connections_lock);
+    return server == node_name || open_connections.count(server) != 0;
 }
 
 /** @brief Returns a locked snapshot containing this node and every connected peer. */

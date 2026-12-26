@@ -1,14 +1,17 @@
 #include "handlers.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <pthread.h>
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 #include "client-manager/client_manager.hpp"
 #include "remote/backend.hpp"
@@ -26,38 +29,91 @@
 namespace {
 /// @brief One local read at a time: they move the offsets of descriptors
 std::mutex local_read_mutex;
+
+/// @brief Serve a local read, zero-filling any holes in its range.
+///
+/// @param tid the client thread
+/// @param fd the client descriptor
+/// @param process_offset the current file offset
+/// @param count the requested byte count
+/// @param file_complete whether the file is committed or read by its producer
+/// @param c_file the file being read
+void serve_read(const int tid, const int fd, const off64_t process_offset, const off64_t count,
+                const bool file_complete, CapioFile &c_file) {
+    const off64_t end_of_read = process_offset + count;
+    const off64_t read_end =
+        file_complete ? std::min(end_of_read, c_file.getFileSize()) : end_of_read;
+    if (read_end <= process_offset) {
+        client_manager->replyToClient(tid, process_offset);
+        return;
+    }
+
+    const off64_t bytes_read    = read_end - process_offset;
+    const off64_t end_of_sector = c_file.getSectorEnd(process_offset);
+    auto reply                  = [&](const char *data) {
+        // The offset is stored before the reply: the client may close fd as soon as it answers.
+        storage_manager->setFileOffset(tid, fd, read_end);
+        client_manager->replyToClientWithData(tid, read_end, data, bytes_read);
+    };
+
+    if (end_of_sector >= read_end) {
+        c_file.createBuffer(c_file.path(), false);
+        if (c_file.getBufSize() < read_end) {
+            c_file.expandBuffer(read_end);
+        }
+        c_file.useData(process_offset, bytes_read, reply);
+        return;
+    }
+
+    const auto sectors   = c_file.getSectors();
+    off64_t required_end = process_offset;
+    bool has_data        = false;
+    for (const auto &[start, end] : sectors) {
+        if (end <= process_offset || start >= read_end) {
+            continue;
+        }
+        has_data     = true;
+        required_end = std::max(required_end, std::min(end, read_end));
+    }
+
+    std::vector<char> data(static_cast<size_t>(bytes_read), 0);
+    if (has_data) {
+        c_file.createBuffer(c_file.path(), false);
+        if (c_file.getBufSize() < required_end) {
+            c_file.expandBuffer(required_end);
+        }
+        for (const auto &[start, end] : sectors) {
+            if (end <= process_offset || start >= read_end) {
+                continue;
+            }
+            const off64_t data_start = std::max(process_offset, start);
+            const off64_t data_end   = std::min(end, read_end);
+            if (data_start < data_end) {
+                c_file.copyData(data_start, data.data() + (data_start - process_offset),
+                                data_end - data_start);
+            }
+        }
+    }
+    reply(data.data());
+}
 } // namespace
 
 void handle_pending_read(int tid, int fd, long int process_offset, long int count) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d, process_offset=%ld, count=%ld)", tid, fd,
+    START_LOG(capio_tid(), "call(tid=%d, fd=%d, process_offset=%ld, count=%ld)", tid, fd,
               process_offset, count);
 
     const std::filesystem::path &path = storage_manager->getPath(tid, fd);
-    CapioFile &c_file                 = storage_manager->get(path);
-    off64_t end_of_sector             = c_file.getSectorEnd(process_offset);
-    off64_t end_of_read               = process_offset + count;
-
-    off64_t bytes_read;
-    if (end_of_sector > end_of_read) {
-        bytes_read = count;
-    } else if (end_of_sector == CAPIO_SECTOR_NOT_FOUND) {
-        // woken by the commit of a file holding no data at this offset: read 0 bytes
-        bytes_read = 0;
-    } else {
-        bytes_read = end_of_sector - process_offset;
+    if (path.empty()) {
+        LOG("The file was removed during the wait");
+        client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
+        return;
     }
-
-    c_file.createBuffer(path, false);
-    // The offset is set before the reply: this runs outside the thread that serves the client
-    // requests, so once the client has its answer it may close fd before the offset is stored.
-    storage_manager->setFileOffset(tid, fd, process_offset + bytes_read);
-    c_file.useData(process_offset, bytes_read, [&](char *data) {
-        client_manager->replyToClientWithData(tid, process_offset + bytes_read, data, bytes_read);
-    });
+    CapioFile &c_file = storage_manager->get(path);
+    serve_read(tid, fd, process_offset, count, c_file.isCommitted(), c_file);
 }
 
 void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld, is_prod=%s)", tid, fd, count,
+    START_LOG(capio_tid(), "call(tid=%d, fd=%d, count=%ld, is_prod=%s)", tid, fd, count,
               is_prod ? "true" : "false");
 
     const std::lock_guard<std::mutex> lg(local_read_mutex);
@@ -65,17 +121,28 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
     CapioFile &c_file                 = storage_manager->get(path);
     off64_t process_offset            = storage_manager->getFileOffset(tid, fd);
 
+    // The answers of a read that waits: when it is over, and when it is released
+    const auto pending_read = [tid, fd, process_offset, count] {
+        handle_pending_read(tid, fd, process_offset, count);
+    };
+    const auto end_of_file = [tid, process_offset] {
+        client_manager->replyToClient(tid, process_offset);
+    };
+
     // if a process is the producer of a file, then the file is always complete for that process
     const bool file_complete = c_file.isCommitted() || is_prod;
 
     if (!(file_complete || CapioCLEngine::get().isFirable(path))) {
         // wait for file to be completed and then do what is done inside handle pending read
         LOG("Data is not available yet. Starting async thread to wait for file availability");
-        thread_manager().startWaiter(thread_name("read", path, tid, "its commit"),
-                                     [&c_file, tid, fd, count, process_offset] {
-                                         c_file.waitForCommit();
-                                         handle_pending_read(tid, fd, process_offset, count);
-                                     });
+        thread_manager().startReleasable(
+            thread_name("read", path, tid, "its commit"), end_of_file,
+            [waiter = std::make_shared<CapioFile::Waiter>(c_file)]() mutable {
+                waiter->waitForCommit();
+                waiter
+                    .reset(); // before the answer: a removal waits for it, with the storage locked
+            },
+            pending_read);
         return;
     }
 
@@ -84,11 +151,6 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
 
     const off64_t end_of_sector = c_file.getSectorEnd(process_offset);
     const bool sector_not_found = end_of_sector == CAPIO_SECTOR_NOT_FOUND;
-    if (sector_not_found && file_complete) {
-        LOG("No sector found at offset. returning process_offset without serving data");
-        client_manager->replyToClient(tid, process_offset);
-        return;
-    }
 
     // The file is still being written and the requested range is not fully available, either
     // because no sector holds data at this offset yet (CAPIO_SECTOR_NOT_FOUND) or because the
@@ -99,30 +161,30 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
             "it to client",
             sector_not_found ? "no sector holds data at this offset yet"
                              : "the read goes beyond the end of the available sector");
-        thread_manager().startWaiter(thread_name("read", path, tid, "its data"),
-                                     [&c_file, tid, fd, count, process_offset] {
-                                         c_file.waitForData(process_offset + count);
-                                         handle_pending_read(tid, fd, process_offset, count);
-                                     });
+        thread_manager().startReleasable(
+            thread_name("read", path, tid, "its data"), end_of_file,
+            [waiter = std::make_shared<CapioFile::Waiter>(c_file),
+             end    = process_offset + count]() mutable {
+                waiter->waitForData(end);
+                waiter.reset(); // see above
+            },
+            pending_read);
         return;
     }
 
-    // Never serve more than the cache line
-    const auto read_size = std::min(count, end_of_sector - process_offset);
-    LOG("Requested read within end of sector, and data is available. Serving %ld bytes", read_size);
-
-    c_file.createBuffer(path, false);
-    c_file.useData(process_offset, read_size, [&](char *data) {
-        client_manager->replyToClientWithData(tid, process_offset + read_size, data, read_size);
-    });
-    storage_manager->setFileOffset(tid, fd, process_offset + read_size);
+    serve_read(tid, fd, process_offset, count, file_complete, c_file);
 }
 
 void handle_read(int tid, int fd, off64_t count) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
+    START_LOG(capio_tid(), "call(tid=%d, fd=%d, count=%ld)", tid, fd, count);
 
     const std::filesystem::path &path = storage_manager->getPath(tid, fd);
-    const std::string &app_name       = client_manager->getAppName(tid);
+    if (path.empty()) {
+        LOG("The client has no such descriptor");
+        client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
+        return;
+    }
+    const std::string &app_name = client_manager->getAppName(tid);
     bool is_prod =
         CapioCLEngine::get().isProducer(path, app_name) || client_manager->isProducer(tid, path);
 
@@ -162,8 +224,11 @@ void read_fs_handler(const char *const str) {
         client_manager->replyToClient(tid, *size);
         return;
     }
-    thread_manager().startWaiter(
-        thread_name("read", path, tid, "its data"), [path, tid, end_of_read] {
-            client_manager->replyToClient(tid, fs_storage_manager->waitForData(path, end_of_read));
-        });
+    const auto size = std::make_shared<off64_t>(0);
+    thread_manager().startReleasable(
+        thread_name("read", path, tid, "its data"),
+        // Released, the client reads what is there now, and asks again at the next read
+        [tid] { client_manager->replyToClient(tid, 0); },
+        [path, end_of_read, size] { *size = fs_storage_manager->waitForData(path, end_of_read); },
+        [tid, size] { client_manager->replyToClient(tid, *size); });
 }

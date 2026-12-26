@@ -5,7 +5,7 @@
 
 RemoteRequest::RemoteRequest(std::string buf_recv, std::string source)
     : _source(std::move(source)) {
-    START_LOG(gettid(), "call(buf_recv=%s, source=%s)", buf_recv.c_str(), _source.c_str());
+    START_LOG(capio_tid(), "call(buf_recv=%s, source=%s)", buf_recv.c_str(), _source.c_str());
     if (buf_recv.size() < 5 || buf_recv[4] != ' ') {
         return;
     }

@@ -21,7 +21,7 @@
 #endif
 
 inline long get_cache_lines() {
-    START_LOG(capio_syscall(SYS_gettid), "call()");
+    START_LOG(capio_tid(), "call()");
     static long data_bufs_size = -1;
     if (data_bufs_size == -1) {
         LOG("Value not set. getting value");
@@ -39,7 +39,7 @@ inline long get_cache_lines() {
 }
 
 inline long get_cache_line_size() {
-    START_LOG(capio_syscall(SYS_gettid), "call()");
+    START_LOG(capio_tid(), "call()");
     static long data_bufs_count = -1;
     if (data_bufs_count == -1) {
         LOG("Value not set. getting value");

@@ -16,7 +16,7 @@
 void clone_handler(const char *const str) {
     pid_t parent_tid, child_tid;
     sscanf(str, "%d %d", &parent_tid, &child_tid);
-    START_LOG(gettid(), "call(parent_tid=%d, child_tid=%d)", parent_tid, child_tid);
+    START_LOG(capio_tid(), "call(parent_tid=%d, child_tid=%d)", parent_tid, child_tid);
     storage_manager->clone(parent_tid, child_tid);
     client_manager->unlockClonedChild(child_tid);
 }

@@ -10,6 +10,7 @@
 
 #include "remote/handlers/read.hpp"
 #include "remote/handlers/stat.hpp"
+#include "remote/remote_replies.hpp"
 
 extern StorageManager *storage_manager;
 extern capiocl::engine::Engine *capio_cl_engine;
@@ -61,9 +62,9 @@ class RemoteHandlersTest : public testing::Test {
     /// @brief The times of the file, as a message carries them
     std::string times() const {
         const auto statbuf = storage_manager->get(path).getStat();
-        return std::to_string(to_nanoseconds(statbuf.st_atim)) + " " +
-               std::to_string(to_nanoseconds(statbuf.st_mtim)) + " " +
-               std::to_string(to_nanoseconds(statbuf.st_ctim));
+        return std::to_string(to_nanoseconds(StatTimes::access(statbuf))) + " " +
+               std::to_string(to_nanoseconds(StatTimes::modify(statbuf))) + " " +
+               std::to_string(to_nanoseconds(StatTimes::change(statbuf)));
     }
 
     static RemoteRequest request(const int code, const std::string &content) {
@@ -114,20 +115,21 @@ TEST_F(RemoteHandlersTest, MalformedRequestsAreIgnored) {
 
 TEST_F(RemoteHandlersTest, AStatReplyGoesToTheClient) {
     TestClient client(TID);
+    const auto id = remote_replies->expect(TID, "peer", RemoteReplies::ReplyFormat::STAT);
     // 16872 is a directory rwxr-x---
-    remote_stat_reply_handler(
-        request(CAPIO_SERVER_REQUEST_STAT_REPLY,
-                std::to_string(TID) + " 4096 16872 7 8 1000000005 2000000000 3000000000 " + path));
+    remote_stat_reply_handler(request(
+        CAPIO_SERVER_REQUEST_STAT_REPLY,
+        std::to_string(id.value()) + " 4096 16872 7 8 1000000005 2000000000 3000000000 " + path));
     const auto statbuf = client.statReply();
     ASSERT_TRUE(statbuf.has_value());
     EXPECT_EQ(statbuf->st_size, 4096);
     EXPECT_EQ(statbuf->st_mode, static_cast<mode_t>(S_IFDIR | 0750));
     EXPECT_EQ(statbuf->st_uid, 7);
     EXPECT_EQ(statbuf->st_gid, 8);
-    EXPECT_EQ(statbuf->st_atim.tv_sec, 1);
-    EXPECT_EQ(statbuf->st_atim.tv_nsec, 5);
-    EXPECT_EQ(statbuf->st_mtim.tv_sec, 2);
-    EXPECT_EQ(statbuf->st_ctim.tv_sec, 3);
+    EXPECT_EQ(StatTimes::access(*statbuf).tv_sec, 1);
+    EXPECT_EQ(StatTimes::access(*statbuf).tv_nsec, 5);
+    EXPECT_EQ(StatTimes::modify(*statbuf).tv_sec, 2);
+    EXPECT_EQ(StatTimes::change(*statbuf).tv_sec, 3);
 }
 
 TEST_F(RemoteHandlersTest, AnotherServerChangesTheAttributesOfAFileHeldHere) {
@@ -210,9 +212,10 @@ TEST_F(RemoteHandlersTest, AReadReplyStoresTheDataAndAnswersTheClient) {
     recording.incoming_file = "abcdef";
 
     // count 4 of the 6 bytes sent from offset 2, of a committed file of 8 bytes
+    const auto id = remote_replies->expect(TID, "peer", RemoteReplies::ReplyFormat::NUMBER);
     remote_read_reply_handler(
         request(CAPIO_SERVER_REQUEST_READ_REPLY,
-                std::to_string(TID) + " " + std::to_string(FD) + " 4 6 8 1 0"));
+                std::to_string(id.value()) + " " + std::to_string(FD) + " 4 6 8 1 0"));
     EXPECT_EQ(client.reply(), 2 + 4);
     EXPECT_EQ(storage_manager->getFileOffset(TID, FD), 2 + 4);
 
@@ -231,9 +234,10 @@ TEST_F(RemoteHandlersTest, AReadReplyWithFewerBytesThanAskedAnswersWithWhatItHas
     storage_manager->addFileToTid(TID, FD, path, 0);
     recording.incoming_file = "ab";
 
+    const auto id = remote_replies->expect(TID, "peer", RemoteReplies::ReplyFormat::NUMBER);
     remote_read_reply_handler(
         request(CAPIO_SERVER_REQUEST_READ_REPLY,
-                std::to_string(TID) + " " + std::to_string(FD) + " 10 2 2 1 0"));
+                std::to_string(id.value()) + " " + std::to_string(FD) + " 10 2 2 1 0"));
     EXPECT_EQ(client.reply(), 2);
     storage_manager->removeFromTid(TID, FD);
 }

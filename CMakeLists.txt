@@ -27,13 +27,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -Wall -pedantic -O0 -Werror")
 set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -Werror")
 
-# Apple clang warns where gcc does not, also in the dependencies
-# shortcut: warnings are not errors on macOS, fix them and drop this once macOS is in the CI
-IF (APPLE)
-    add_compile_options(-Wno-error
-            "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${PROJECT_SOURCE_DIR}/capio/common/macos.hpp>")
-ENDIF ()
-
 #####################################
 # Options
 #####################################
@@ -42,17 +35,18 @@ option(CAPIO_LOG "Enable capio debug logging" FALSE)
 option(ENABLE_COVERAGE "Enable code coverage collection" FALSE)
 option(CAPIO_BUILD_SERVER "Build CAPIO server component" TRUE)
 
-# The POSIX interception library is Linux-only; macOS also has no /proc/meminfo
+# The POSIX interception library is Linux-only (libsyscall_intercept).
 IF (APPLE)
     set(_capio_build_posix_default FALSE)
-    set(_capio_memory_checks_default "none")
 ELSE ()
     set(_capio_build_posix_default TRUE)
-    set(_capio_memory_checks_default "full")
 ENDIF ()
-option(CAPIO_BUILD_POSIX  "Build CAPIO posix component" ${_capio_build_posix_default})
-set(CAPIO_MEMORY_CHECKS "${_capio_memory_checks_default}" CACHE STRING
-        "Memory checks for CapioFile buffers: full (MemAvailable from /proc/meminfo), fast (free memory via sysconf), none")
+option(CAPIO_BUILD_POSIX "Build CAPIO posix component" ${_capio_build_posix_default})
+option(CAPIO_ENABLE_TAILNET "Build the tailnet backend and the Headscale discovery" OFF)
+option(CAPIO_TAILNET_LIBTAILSCALE "With CAPIO_ENABLE_TAILNET: also build the libtailscale transport (needs libtailscale, or Go to build it)" ON)
+
+set(CAPIO_MEMORY_CHECKS "full" CACHE STRING
+        "Memory checks for CapioFile buffers: full (MemAvailable from /proc/meminfo or Mach VM statistics), fast (free memory via sysconf), none")
 set_property(CACHE CAPIO_MEMORY_CHECKS PROPERTY STRINGS full fast none)
 
 set(CAPIO_SANITIZERS "" CACHE STRING
@@ -64,6 +58,18 @@ set(CAPIO_SANITIZERS "" CACHE STRING
 include(FetchContent)
 include(GNUInstallDirs)
 
+# Fetch third-party subprojects without inheriting CAPIO's -Werror, while keeping -Werror on every
+# CAPIO target across Linux and macOS.
+macro(capio_fetch_make_available)
+    get_directory_property(_capio_saved_compile_options COMPILE_OPTIONS)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        add_compile_options(-Wno-error)
+    endif ()
+    FetchContent_MakeAvailable(${ARGV})
+    set_property(DIRECTORY PROPERTY COMPILE_OPTIONS "${_capio_saved_compile_options}")
+    unset(_capio_saved_compile_options)
+endmacro()
+
 #####################################
 # Dependencies
 #####################################
@@ -74,6 +80,12 @@ else ()
     message(STATUS "MPI backends disabled (MPI CXX not found)")
 endif ()
 find_package(Threads REQUIRED)
+
+if (CAPIO_ENABLE_TAILNET)
+    message(STATUS "Tailnet backend and Headscale discovery enabled")
+else ()
+    message(STATUS "Tailnet backend and Headscale discovery disabled")
+endif ()
 
 #####################################
 # Definitions
@@ -137,6 +149,32 @@ IF (CAPIO_SANITIZERS)
     message(STATUS "Sanitizers for the server and the unit tests: ${CAPIO_SANITIZERS}")
 ENDIF ()
 
+# capio_enable_tailnet(target): define and link what the tailnet sources of target need, if
+# CAPIO_ENABLE_TAILNET is set
+function(capio_enable_tailnet target)
+    IF (CAPIO_ENABLE_TAILNET)
+        target_compile_definitions(${target} PRIVATE CAPIO_HAS_TAILNET)
+        IF (CAPIO_TAILNET_LIBTAILSCALE)
+            target_compile_definitions(${target} PRIVATE CAPIO_HAS_LIBTAILSCALE)
+            target_link_libraries(${target} PRIVATE ${CAPIO_TAILSCALE_TARGET})
+        ENDIF ()
+    ENDIF ()
+endfunction()
+
+# capio_filter_tailnet_files(list): remove from list the server sources and headers of the tailnet
+# parts that are not built
+function(capio_filter_tailnet_files files)
+    IF (NOT CAPIO_ENABLE_TAILNET)
+        list(FILTER ${files} EXCLUDE REGEX
+                "/src/(tailnet_[a-z]+|headscale_discovery_service)\\.cpp$")
+        list(FILTER ${files} EXCLUDE REGEX
+                "/remote/(backend/tailnet(/[a-z]+)?|discovery/headscale)\\.hpp$")
+    ELSEIF (NOT CAPIO_TAILNET_LIBTAILSCALE)
+        list(FILTER ${files} EXCLUDE REGEX "/src/tailnet_(libtailscale|node)\\.cpp$")
+    ENDIF ()
+    set(${files} "${${files}}" PARENT_SCOPE)
+endfunction()
+
 #####################################
 # Include files and directories
 #####################################
@@ -163,13 +201,20 @@ FetchContent_Declare(
 FetchContent_Declare(
         capio_cl
         GIT_REPOSITORY https://github.com/High-Performance-IO/CAPIO-CL.git
-        GIT_TAG v2.2.0
+        GIT_TAG v2.3.2
 )
 
 FetchContent_Declare(
         mtcl
         GIT_REPOSITORY https://github.com/ParaGroup/MTCL
         GIT_TAG 2d534f7c1d594717e7081d88f1ac90c8b30758b1
+)
+
+# No CMakeLists.txt upstream: FetchContent only downloads it, and it is built with its Makefile
+FetchContent_Declare(
+        libtailscale
+        GIT_REPOSITORY https://github.com/tailscale/libtailscale.git
+        GIT_TAG 6e39932dde8ba75d13a79281cb0792d78e74e79f
 )
 
 FetchContent_Declare(
@@ -197,7 +242,17 @@ if (CALF_FOUND AND COMMAND calf_enable_log)
     set(CAPIO_USE_EXTERNAL_CALF TRUE)
     message(STATUS "Using pre-installed CALF")
 else ()
-    FetchContent_MakeAvailable(calf)
+    # Protobuf backs the CALF logger, which is only active in Debug builds. In Release it is
+    # neither used nor needed, so it is not looked for, fetched or compiled. CALF declares the
+    # option first when it is fetched: the default must be set here. -DCALF_PROTOBUF=ON|OFF
+    # overrides it.
+    set(_CAPIO_CALF_PROTOBUF_DEFAULT ON)
+    if (CMAKE_BUILD_TYPE STREQUAL "Release")
+        set(_CAPIO_CALF_PROTOBUF_DEFAULT OFF)
+    endif ()
+    option(CALF_PROTOBUF "Build the Google Protobuf C++ logging component. Fallback to JSON logging when turned OFF" ${_CAPIO_CALF_PROTOBUF_DEFAULT})
+    unset(_CAPIO_CALF_PROTOBUF_DEFAULT)
+    capio_fetch_make_available(calf)
 endif ()
 
 set(CAPIO_USE_EXTERNAL_CAPIOCL FALSE)
@@ -235,6 +290,44 @@ if (CAPIO_USE_EXTERNAL_YAML_CPP)
     message(STATUS "Using pre-installed yaml-cpp (${CAPIO_YAML_CPP_TARGET})")
 endif ()
 
+set(CAPIO_USE_EXTERNAL_LIBTAILSCALE FALSE)
+set(CAPIO_TAILSCALE_TARGET "")
+if (CAPIO_ENABLE_TAILNET AND CAPIO_TAILNET_LIBTAILSCALE)
+    set(CAPIO_TAILSCALE_TARGET capio_tailscale)
+    find_path(TAILSCALE_INCLUDE_DIR NAMES tailscale.h)
+    find_library(TAILSCALE_LIBRARY NAMES tailscale libtailscale)
+    if (TAILSCALE_INCLUDE_DIR AND TAILSCALE_LIBRARY)
+        set(CAPIO_USE_EXTERNAL_LIBTAILSCALE TRUE)
+        message(STATUS "Using pre-installed libtailscale (${TAILSCALE_LIBRARY})")
+        add_library(${CAPIO_TAILSCALE_TARGET} UNKNOWN IMPORTED)
+        set_target_properties(${CAPIO_TAILSCALE_TARGET} PROPERTIES
+                IMPORTED_LOCATION "${TAILSCALE_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${TAILSCALE_INCLUDE_DIR}")
+    else ()
+        find_program(CAPIO_GO_EXECUTABLE go)
+        if (NOT CAPIO_GO_EXECUTABLE)
+            message(FATAL_ERROR "CAPIO_TAILNET_LIBTAILSCALE needs an installed libtailscale, or Go to build it (or set it OFF)")
+        endif ()
+        FetchContent_MakeAvailable(libtailscale)
+        set(CAPIO_LIBTAILSCALE_ARCHIVE "${libtailscale_SOURCE_DIR}/libtailscale.a")
+        add_custom_command(
+                OUTPUT "${CAPIO_LIBTAILSCALE_ARCHIVE}"
+                COMMAND make c-archive
+                DEPENDS "${libtailscale_SOURCE_DIR}/go.mod"
+                WORKING_DIRECTORY "${libtailscale_SOURCE_DIR}"
+                COMMENT "Building libtailscale"
+                VERBATIM
+        )
+        add_custom_target(libtailscale_build DEPENDS "${CAPIO_LIBTAILSCALE_ARCHIVE}")
+        add_library(${CAPIO_TAILSCALE_TARGET} STATIC IMPORTED)
+        set_target_properties(${CAPIO_TAILSCALE_TARGET} PROPERTIES
+                IMPORTED_LOCATION "${CAPIO_LIBTAILSCALE_ARCHIVE}"
+                INTERFACE_INCLUDE_DIRECTORIES "${libtailscale_SOURCE_DIR}"
+                INTERFACE_LINK_LIBRARIES "Threads::Threads;${CMAKE_DL_LIBS}")
+        add_dependencies(${CAPIO_TAILSCALE_TARGET} libtailscale_build)
+    endif ()
+endif ()
+
 macro(capio_fetch_server_deps)
     set(_capio_server_fetch_deps)
     if (NOT CAPIO_USE_EXTERNAL_YAML_CPP)
@@ -247,7 +340,19 @@ macro(capio_fetch_server_deps)
         list(APPEND _capio_server_fetch_deps mtcl)
     endif ()
     if (_capio_server_fetch_deps)
-        FetchContent_MakeAvailable(${_capio_server_fetch_deps})
+        capio_fetch_make_available(${_capio_server_fetch_deps})
+    endif ()
+    if (TARGET libcapio_cl)
+        get_target_property(_capio_cl_imported libcapio_cl IMPORTED)
+        if (NOT _capio_cl_imported)
+            get_target_property(_capio_cl_inc libcapio_cl INTERFACE_INCLUDE_DIRECTORIES)
+            if (_capio_cl_inc)
+                set_target_properties(libcapio_cl PROPERTIES
+                        INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_capio_cl_inc}")
+            endif ()
+            unset(_capio_cl_inc)
+        endif ()
+        unset(_capio_cl_imported)
     endif ()
     if (NOT CAPIO_USE_EXTERNAL_MTCL AND DEFINED mtcl_SOURCE_DIR)
         set(CAPIO_MTCL_INCLUDE_DIR "${mtcl_SOURCE_DIR}/include")

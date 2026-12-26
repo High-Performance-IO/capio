@@ -11,6 +11,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <climits>
 #include <cstdlib>
@@ -51,12 +52,6 @@ const std::vector<Option> &options() {
         {"capio.root", std::string{""}, CAPIO_SERVER_CONFIG_ROOT_HELP},
         {"capio.metadata_dir", std::string{""}, CAPIO_SERVER_CONFIG_METADATA_DIR_HELP,
          "CAPIO_METADATA_DIR"},
-        {"capio.storage.file_initial_size",
-         static_cast<long long>(CAPIO_DEFAULT_FILE_INITIAL_SIZE),
-         CAPIO_SERVER_CONFIG_FILE_INITIAL_SIZE_HELP,
-         "CAPIO_FILE_INIT_SIZE",
-         {},
-         1},
         {"capio.storage.prefetch_data_size",
          0LL,
          CAPIO_SERVER_CONFIG_PREFETCH_DATA_SIZE_HELP,
@@ -79,7 +74,7 @@ const std::vector<Option> &options() {
          std::string{CAPIO_MCAST_PROTO_FLAG},
          CAPIO_SERVER_CONFIG_DISCOVERY_TYPE_HELP,
          nullptr,
-         {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG}},
+         {CAPIO_MCAST_PROTO_FLAG, CAPIO_FS_PROTO_FLAG, CAPIO_HEADSCALE_PROTO_FLAG}},
         {"capio.discovery.config.mcast.address", std::string{CAPIO_MCAST_ADV_DEFAULT_ADDR},
          CAPIO_SERVER_CONFIG_MCAST_ADDRESS_HELP},
         {"capio.discovery.config.mcast.port",
@@ -91,6 +86,8 @@ const std::vector<Option> &options() {
          65535},
         {"capio.discovery.config.fs.token_directory", std::string{CAPIO_FS_DEFAULT_TOKEN_DIRECTORY},
          CAPIO_SERVER_CONFIG_TOKEN_DIRECTORY_HELP},
+        {"capio.discovery.config.headscale.tag", std::string{},
+         CAPIO_SERVER_CONFIG_HEADSCALE_TAG_HELP},
         {"capio.backend.selected", std::string{"none"}, CAPIO_SERVER_CONFIG_BACKEND_TYPE_HELP},
         {"capio.backend.config.mtcl.protocol", std::string{CAPIO_MTCL_DEFAULT_PROTOCOL},
          CAPIO_SERVER_CONFIG_MTCL_PROTOCOL_HELP},
@@ -108,6 +105,21 @@ const std::vector<Option> &options() {
          {},
          1,
          INT_MAX},
+        {"capio.backend.config.tailnet.control_url", std::string{},
+         CAPIO_SERVER_CONFIG_TAILNET_URL_HELP},
+        {"capio.backend.config.tailnet.auth_key", std::string{},
+         CAPIO_SERVER_CONFIG_TAILNET_AUTH_KEY_HELP, "CAPIO_TAILNET_AUTHKEY"},
+        {"capio.backend.config.tailnet.hostname", std::string{},
+         CAPIO_SERVER_CONFIG_TAILNET_HOSTNAME_HELP},
+        {"capio.backend.config.tailnet.port",
+         static_cast<long long>(CAPIO_TAILNET_DEFAULT_PORT),
+         CAPIO_SERVER_CONFIG_TAILNET_PORT_HELP,
+         nullptr,
+         {},
+         1,
+         65535},
+        {"capio.backend.config.tailnet.state_dir", std::string{".capio_tailnet"},
+         CAPIO_SERVER_CONFIG_TAILNET_STATE_DIR_HELP},
         {"capio.location.query_timeout_ms",
          static_cast<long long>(CAPIO_LOCATION_QUERY_TIMEOUT_DEFAULT_MS),
          CAPIO_SERVER_CONFIG_LOCATION_QUERY_TIMEOUT_HELP,
@@ -123,6 +135,22 @@ const std::vector<Option> &options() {
         {"capio.polling.max_interval_ms",
          static_cast<long long>(CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS),
          CAPIO_SERVER_CONFIG_POLL_MAX_INTERVAL_HELP,
+         nullptr,
+         {},
+         1},
+        {"capio.control.enabled", false, CAPIO_SERVER_CONFIG_CONTROL_ENABLED_HELP},
+        {"capio.control.tailnet_port",
+         static_cast<long long>(CAPIO_CONTROL_TAILNET_DEFAULT_PORT),
+         CAPIO_SERVER_CONFIG_CONTROL_TAILNET_PORT_HELP,
+         nullptr,
+         {},
+         1,
+         65535},
+        {"capio.control.token", std::string{}, CAPIO_SERVER_CONFIG_CONTROL_TOKEN_HELP,
+         "CAPIO_CONTROL_TOKEN"},
+        {"capio.control.relay_timeout_ms",
+         static_cast<long long>(CAPIO_CONTROL_RELAY_TIMEOUT_DEFAULT_MS),
+         CAPIO_SERVER_CONFIG_CONTROL_RELAY_TIMEOUT_HELP,
          nullptr,
          {},
          1},
@@ -176,7 +204,7 @@ const std::vector<Option> &options() {
          CAPIO_SERVER_CONFIG_CL_FS_METADATA_DIR_HELP},
     };
     return table;
-}
+} // namespace
 
 /// @brief Whether the template shows @p key commented out: the server chooses its value, from the
 /// configuration file of CAPIO-CL or from capio.root, and a value written in the file would
@@ -505,6 +533,22 @@ RuntimeConfiguration::getMetadataDir(const std::filesystem::path &root) const {
     return metadata_dir.empty() ? root : std::filesystem::path(metadata_dir);
 }
 
+bool RuntimeConfiguration::getControlEnabled() const {
+    return value<bool>("capio.control.enabled");
+}
+
+unsigned int RuntimeConfiguration::getControlTailnetPort() const {
+    return static_cast<unsigned int>(value<long long>("capio.control.tailnet_port"));
+}
+
+const std::string &RuntimeConfiguration::getControlToken() const {
+    return value<std::string>("capio.control.token");
+}
+
+std::chrono::milliseconds RuntimeConfiguration::getControlRelayTimeout() const {
+    return std::chrono::milliseconds(value<long long>("capio.control.relay_timeout_ms"));
+}
+
 bool RuntimeConfiguration::getContinueOnError() const {
     return value<bool>("capio.continue_on_error");
 }
@@ -513,10 +557,6 @@ long RuntimeConfiguration::getCacheLines() const { return value<long long>("capi
 
 long RuntimeConfiguration::getCacheLineSize() const {
     return value<long long>("capio.cache.line_size");
-}
-
-off64_t RuntimeConfiguration::getFileInitialSize() const {
-    return value<long long>("capio.storage.file_initial_size");
 }
 
 off64_t RuntimeConfiguration::getPrefetchDataSize() const {
@@ -539,6 +579,10 @@ const std::string &RuntimeConfiguration::getFsDiscoveryTokenDirectory() const {
     return value<std::string>("capio.discovery.config.fs.token_directory");
 }
 
+const std::string &RuntimeConfiguration::getHeadscaleTag() const {
+    return value<std::string>("capio.discovery.config.headscale.tag");
+}
+
 const std::string &RuntimeConfiguration::getBackendName() const {
     return value<std::string>("capio.backend.selected");
 }
@@ -553,6 +597,26 @@ int RuntimeConfiguration::getMtclPort() const {
 
 int RuntimeConfiguration::getMtclPollInterval() const {
     return value<long long>("capio.backend.config.mtcl.poll_interval_us");
+}
+
+const std::string &RuntimeConfiguration::getTailnetControlUrl() const {
+    return value<std::string>("capio.backend.config.tailnet.control_url");
+}
+
+const std::string &RuntimeConfiguration::getTailnetAuthKey() const {
+    return value<std::string>("capio.backend.config.tailnet.auth_key");
+}
+
+const std::string &RuntimeConfiguration::getTailnetHostname() const {
+    return value<std::string>("capio.backend.config.tailnet.hostname");
+}
+
+int RuntimeConfiguration::getTailnetPort() const {
+    return value<long long>("capio.backend.config.tailnet.port");
+}
+
+const std::string &RuntimeConfiguration::getTailnetStateDir() const {
+    return value<std::string>("capio.backend.config.tailnet.state_dir");
 }
 
 std::chrono::milliseconds RuntimeConfiguration::getLocationQueryTimeout() const {
@@ -640,12 +704,13 @@ void RuntimeConfiguration::writeTemplate(std::ostream &output) {
     // The option that starts each group of the template, and the heading of the group
     static const std::map<std::string, std::string> titles = {
         {"capio.root", CAPIO_SERVER_CONFIG_TITLE_FILES},
-        {"capio.storage.file_initial_size", CAPIO_SERVER_CONFIG_TITLE_STORAGE},
+        {"capio.storage.prefetch_data_size", CAPIO_SERVER_CONFIG_TITLE_STORAGE},
         {"capio.cache.lines", CAPIO_SERVER_CONFIG_TITLE_CACHE},
         {"capio.discovery.selected", CAPIO_SERVER_CONFIG_TITLE_DISCOVERY},
         {"capio.backend.selected", CAPIO_SERVER_CONFIG_TITLE_BACKEND},
         {"capio.location.query_timeout_ms", CAPIO_SERVER_CONFIG_TITLE_LOCATION},
         {"capio.polling.max_interval_ms", CAPIO_SERVER_CONFIG_TITLE_POLLING},
+        {"capio.control.enabled", CAPIO_SERVER_CONFIG_TITLE_CONTROL},
         {"capio.continue_on_error", CAPIO_SERVER_CONFIG_TITLE_DEBUG},
         {"capiocl.config_path", CAPIO_SERVER_CONFIG_TITLE_CAPIOCL}};
 
@@ -754,7 +819,7 @@ void RuntimeConfiguration::initialize(int argc, char **argv) {
     for (const auto line : CAPIO_LOG_SERVER_CLI_LOGGING_ENABLED_WARNING) {
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "%s", line);
     }
-    auto log = new Logger(__func__, __FILE__, __LINE__, gettid(), "Created new log file");
+    auto log = new Logger(__func__, __FILE__, __LINE__, capio_tid(), "Created new log file");
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "started logging to logfile %s",
                      log->getLogFileName().c_str());
 #endif

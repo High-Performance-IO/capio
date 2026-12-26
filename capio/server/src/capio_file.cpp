@@ -40,8 +40,36 @@ CapioFile::CapioFile(const bool directory, const bool permanent, const off64_t i
       _permanent(permanent) {}
 
 CapioFile::~CapioFile() {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     LOG("Deleting capio_file");
+    std::unique_lock lock(_mutex);
+    _removed = true;
+    _committed_cv.notify_all();
+    _data_avail_cv.notify_all();
+    _no_waiters_cv.wait(lock, [this] { return _waiters == 0; });
+}
+
+CapioFile::Waiter::Waiter(const CapioFile &file) : _file(file) {
+    const std::lock_guard lock(_file._mutex);
+    ++_file._waiters;
+}
+
+CapioFile::Waiter::~Waiter() {
+    const std::lock_guard lock(_file._mutex); // held to notify: the file may be destroyed after it
+    --_file._waiters;
+    _file._no_waiters_cv.notify_all();
+}
+
+void CapioFile::Waiter::waitForCommit() const {
+    std::unique_lock lock(_file._mutex);
+    _file._committed_cv.wait(lock, [this] { return _file._committed || _file._removed; });
+}
+
+void CapioFile::Waiter::waitForData(const off64_t offset) const {
+    std::unique_lock lock(_file._mutex);
+    _file._data_avail_cv.wait(lock, [this, offset] {
+        return _file._getStoredSize() >= offset || _file._committed || _file._removed;
+    });
 }
 
 const std::filesystem::path &CapioFile::path() const { return _path; }
@@ -68,7 +96,7 @@ void CapioFile::create() const {
     }
 }
 
-void CapioFile::close() const {
+void CapioFile::forwardClose() const {
     if (const auto home = remoteHome()) {
         CapioRemoteFile(_path, *home).close();
     }
@@ -91,13 +119,13 @@ void CapioFile::commitOnTermination() {
 }
 
 bool CapioFile::isCommitted() const {
-    START_LOG(gettid(), "capio_file is complete? %s", this->_committed ? "true" : "false");
+    START_LOG(capio_tid(), "capio_file is complete? %s", this->_committed ? "true" : "false");
     std::lock_guard lg(_mutex);
     return this->_committed;
 }
 
 void CapioFile::waitForData(long offset) const {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     LOG("Thread waiting for data to be available");
     std::unique_lock lock(_mutex);
     _data_avail_cv.wait(lock,
@@ -105,7 +133,7 @@ void CapioFile::waitForData(long offset) const {
 }
 
 void CapioFile::setCommitted(const bool commit) {
-    START_LOG(gettid(), "setting capio_file._complete=%s", commit ? "true" : "false");
+    START_LOG(capio_tid(), "setting capio_file._complete=%s", commit ? "true" : "false");
     std::lock_guard lg(_mutex);
     if (this->_committed != commit) {
         this->_committed = commit;
@@ -117,16 +145,16 @@ void CapioFile::setCommitted(const bool commit) {
 }
 
 void CapioFile::addFd(int tid, int fd) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d)", tid, fd);
+    START_LOG(capio_tid(), "call(tid=%d, fd=%d)", tid, fd);
     std::lock_guard lg(_mutex_threads_fd);
     _threads_fd.emplace_back(tid, fd);
 }
 
 void CapioFile::waitForCommit() const {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     LOG("Thread waiting for file to be committed");
     std::unique_lock lock(_mutex);
-    _committed_cv.wait(lock, [this] { return _committed; });
+    _committed_cv.wait(lock, [this] { return _committed.load(); });
 }
 
 namespace {
@@ -139,7 +167,7 @@ void decrement_if_positive(std::atomic<unsigned int> &counter) {
 } // namespace
 
 void CapioFile::close() {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     ++_n_close;
     // A descriptor inherited by a clone is closed without having been counted as an open
     decrement_if_positive(_n_opens);
@@ -147,7 +175,7 @@ void CapioFile::close() {
 }
 
 void CapioFile::dump() {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
 
     if (_permanent && !_directory && _home_node) {
         const off64_t size = getFileSize();
@@ -158,9 +186,11 @@ void CapioFile::dump() {
 }
 
 void CapioFile::createBuffer(const std::filesystem::path &path, const bool home_node) {
-    START_LOG(gettid(), "call(path=%s, home_node=%s)", path.c_str(), home_node ? "true" : "false");
+    START_LOG(capio_tid(), "call(path=%s, home_node=%s)", path.c_str(),
+              home_node ? "true" : "false");
     std::lock_guard lock(_mutex);
     if (std::visit([](const auto &buf) { return buf.empty(); }, _buffer)) {
+        const std::unique_lock buffer_lock(_mutex_buffer);
         _home_node = home_node;
         if (_permanent && home_node) {
             const auto real_path = fs_root().real(path);
@@ -183,13 +213,13 @@ void CapioFile::createBuffer(const std::filesystem::path &path, const bool home_
 }
 
 void CapioFile::expandBuffer(const off64_t data_size) {
-    START_LOG(gettid(), "call(data_size=%lld)", static_cast<long long>(data_size));
+    START_LOG(capio_tid(), "call(data_size=%lld)", static_cast<long long>(data_size));
     std::lock_guard lock(_mutex);
     _grow(data_size);
 }
 
 void CapioFile::_grow(const off64_t data_size) {
-    START_LOG(gettid(), "call(data_size=%lld)", static_cast<long long>(data_size));
+    START_LOG(capio_tid(), "call(data_size=%lld)", static_cast<long long>(data_size));
     const auto sectors = getSectors();
     const std::unique_lock buffer_lock(_mutex_buffer);
     char *const nb = std::visit([&](auto &buf) { return buf.grow(data_size, sectors); }, _buffer);
@@ -221,7 +251,7 @@ off64_t CapioFile::getFileSize() const {
 }
 
 off64_t CapioFile::getSectorEnd(off64_t offset) const {
-    START_LOG(gettid(), "call(offset=%ld)", offset);
+    START_LOG(capio_tid(), "call(offset=%ld)", offset);
 
     const shared_lock_guard slg(_mutex_sectors);
 
@@ -249,7 +279,7 @@ off64_t CapioFile::getStoredSize() const {
 }
 
 void CapioFile::_insertSector(off64_t new_start, off64_t new_end) {
-    START_LOG(gettid(), "call(new_start=%ld, new_end=%ld)", new_start, new_end);
+    START_LOG(capio_tid(), "call(new_start=%ld, new_end=%ld)", new_start, new_end);
     std::lock_guard lock(_mutex_sectors);
 
     // First sector whose start >= new_start
@@ -297,7 +327,7 @@ bool CapioFile::isDirectory() const { return _directory; }
 void CapioFile::open() { ++_n_opens; }
 
 off64_t CapioFile::seekData(off64_t offset) const {
-    START_LOG(gettid(), "call(offset=%ld)", offset);
+    START_LOG(capio_tid(), "call(offset=%ld)", offset);
     // As Linux: the first data at or after offset, or -1 (ENXIO) when there is none
     const shared_lock_guard slg(_mutex_sectors);
     if (offset < 0) {
@@ -312,7 +342,7 @@ off64_t CapioFile::seekData(off64_t offset) const {
 }
 
 off64_t CapioFile::seekHole(off64_t offset) const {
-    START_LOG(gettid(), "call(offset=%ld)", offset);
+    START_LOG(capio_tid(), "call(offset=%ld)", offset);
     // As Linux: the first hole at or after offset, the end of the file being one, or -1 (ENXIO)
     // at or past the end
     const shared_lock_guard slg(_mutex_sectors);
@@ -350,12 +380,12 @@ void CapioFile::_store(const off64_t offset, const off64_t nbytes,
 }
 
 void CapioFile::read(SPSCQueue &queue, const off64_t offset, const off64_t nbytes) {
-    START_LOG(gettid(), "call(offset=%ld, nbytes=%ld)", offset, nbytes);
+    START_LOG(capio_tid(), "call(offset=%ld, nbytes=%ld)", offset, nbytes);
     _store(offset, nbytes, [&](char *dest) { queue.read(dest, nbytes); });
 }
 
 void CapioFile::read(const std::string &node, const off64_t offset, const off64_t nbytes) {
-    START_LOG(gettid(), "call(node=%s, offset=%ld, nbytes=%ld)", node.c_str(), offset, nbytes);
+    START_LOG(capio_tid(), "call(node=%s, offset=%ld, nbytes=%ld)", node.c_str(), offset, nbytes);
     _store(offset, nbytes, [&](char *dest) {
         if (nbytes != 0) {
             backend->recv_file(dest, nbytes, node);
@@ -365,8 +395,8 @@ void CapioFile::read(const std::string &node, const off64_t offset, const off64_
 
 void CapioFile::read(const CapioFile &src, const off64_t src_offset, const off64_t dst_offset,
                      const off64_t nbytes) {
-    START_LOG(gettid(), "call(src_offset=%ld, dst_offset=%ld, nbytes=%ld)", src_offset, dst_offset,
-              nbytes);
+    START_LOG(capio_tid(), "call(src_offset=%ld, dst_offset=%ld, nbytes=%ld)", src_offset,
+              dst_offset, nbytes);
     if (&src == this) {
         // The source is read after the buffer has grown, and may overlap the destination
         _store(dst_offset, nbytes,
@@ -390,7 +420,7 @@ void CapioFile::read(const std::string_view data, const off64_t offset) {
 }
 
 void CapioFile::addDirectoryEntry(linux_dirent64 entry) {
-    START_LOG(gettid(), "call(name=%s)", entry.d_name);
+    START_LOG(capio_tid(), "call(name=%s)", entry.d_name);
     std::lock_guard lock(_mutex);
     const off64_t offset = _getStoredSize();
     const off64_t end    = offset + static_cast<off64_t>(sizeof(entry));
@@ -410,6 +440,23 @@ void CapioFile::copyData(const off64_t offset, char *dest, const off64_t count) 
     }
 }
 
+std::vector<std::pair<off64_t, std::string>> CapioFile::peekData(const off64_t offset,
+                                                                 const off64_t count) const {
+    START_LOG(capio_tid(), "call(offset=%ld, count=%ld)", offset, count);
+    // Without _mutex, which _store() holds while it receives data: it writes the bytes of a sector
+    // before it records the sector, and the buffer does not move under _mutex_buffer
+    const std::shared_lock buffer_lock(_mutex_buffer);
+    std::vector<std::pair<off64_t, std::string>> pieces;
+    for (const auto &[sector_start, sector_end] : getSectors()) {
+        const off64_t start = std::max(offset, sector_start);
+        const off64_t end   = std::min({offset + count, sector_end, getBufSize()});
+        if (start < end) {
+            pieces.emplace_back(start, std::string(_data() + start, end - start));
+        }
+    }
+    return pieces;
+}
+
 void CapioFile::useData(const off64_t offset, const off64_t count,
                         const std::function<void(char *data)> &use) const {
     const std::shared_lock buffer_lock(_mutex_buffer);
@@ -427,6 +474,16 @@ bool CapioFile::bufferToAllocate() const {
     return std::visit([](const auto &buf) { return buf.empty(); }, _buffer);
 }
 
+void CapioFile::truncate() {
+    {
+        const std::lock_guard lock(_mutex);
+        const std::lock_guard sectors_lock(_mutex_sectors);
+        _sectors.clear();
+    }
+    _real_file_size = 0;
+    markModified();
+}
+
 off64_t CapioFile::getRealFileSize() const { return this->_real_file_size; }
 
 void CapioFile::setRealFileSize(const off64_t size) { this->_real_file_size = size; }
@@ -438,7 +495,7 @@ void CapioFile::registerFirstWrite() { this->_first_write = false; }
 bool CapioFile::claimFirstWrite() { return this->_first_write.exchange(false); }
 
 bool CapioFile::hasDirectoryEntry(const std::string &name) const {
-    START_LOG(gettid(), "call(name=%s)", name.c_str());
+    START_LOG(capio_tid(), "call(name=%s)", name.c_str());
     std::lock_guard lock(_mutex);
     const shared_lock_guard sectors_lock(_mutex_sectors);
     const auto end  = _sectors.empty() ? 0 : _sectors.rbegin()->second;
@@ -461,7 +518,7 @@ void CapioFile::incrementDirectoryFileCount(const unsigned int count) {
 }
 
 bool CapioFile::removeDirectoryEntry(const std::string &name) {
-    START_LOG(gettid(), "call(name=%s)", name.c_str());
+    START_LOG(capio_tid(), "call(name=%s)", name.c_str());
     std::lock_guard lock(_mutex);
     std::lock_guard sectors_lock(_mutex_sectors);
     const auto end  = _sectors.empty() ? 0 : _sectors.rbegin()->second;
@@ -518,9 +575,10 @@ void CapioFile::getdents(const int tid, const int fd, const off64_t count, const
 
 void CapioFile::stat(const int tid) {
     const auto home = remoteHome();
-    // A producer sees the file as it wrote it, even when another server holds it
-    if (!home || isCommitted() || CapioCLEngine::get().isFirable(_path) ||
-        client_manager->isProducer(tid, _path)) {
+    // A producer sees the file as it wrote it, even when another server holds it. For any other
+    // client only the home knows the type, the size and the attributes: the copy kept here is made
+    // as an empty regular file, and a read that commits it brings only data.
+    if (!home || client_manager->isProducer(tid, _path)) {
         client_manager->replyToClient(tid, getStat());
         return;
     }
@@ -548,10 +606,10 @@ timespec now() {
 
 struct stat CapioFile::_newStat(const bool directory) {
     struct stat statbuf{};
-    statbuf.st_mode = directory ? S_IFDIR | 0755 : S_IFREG | 0644;
-    statbuf.st_uid  = getuid();
-    statbuf.st_gid  = getgid();
-    statbuf.st_atim = statbuf.st_mtim = statbuf.st_ctim = now();
+    statbuf.st_mode            = directory ? S_IFDIR | 0755 : S_IFREG | 0644;
+    statbuf.st_uid             = getuid();
+    statbuf.st_gid             = getgid();
+    StatTimes::access(statbuf) = StatTimes::modify(statbuf) = StatTimes::change(statbuf) = now();
     return statbuf;
 }
 
@@ -562,7 +620,7 @@ void CapioFile::storeStat(const struct stat &statbuf) {
 
 void CapioFile::markModified() {
     const std::lock_guard lock(_mutex_stat);
-    _stat.st_mtim = _stat.st_ctim = now();
+    StatTimes::modify(_stat) = StatTimes::change(_stat) = now();
 }
 
 struct stat CapioFile::getStat() const {
@@ -577,7 +635,7 @@ struct stat CapioFile::getStat() const {
 
 void CapioFile::storeAttributes(const mode_t mode, const uid_t uid, const gid_t gid) {
     const std::lock_guard lock(_mutex_stat);
-    _stat.st_ctim = now();
+    StatTimes::change(_stat) = now();
     // mode_t is 16 bits on macOS
     if (mode != static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED)) {
         _stat.st_mode = (_stat.st_mode & S_IFMT) | (mode & 07777);
@@ -604,7 +662,7 @@ bool CapioFile::claimCreation(const int tid) {
     {
         // This object may be older than the file: it is made for whoever waits for the file
         const std::lock_guard lock(_mutex_stat);
-        _stat.st_atim = _stat.st_mtim = _stat.st_ctim = now();
+        StatTimes::access(_stat) = StatTimes::modify(_stat) = StatTimes::change(_stat) = now();
     }
     if (home_node_service->claimHome(_path)) {
         storage_manager->updateDirectory(tid, _path);
@@ -631,7 +689,7 @@ void CapioFile::unlink(const int tid) {
 }
 
 void CapioFile::rename(const int tid, const std::filesystem::path &newpath) {
-    START_LOG(gettid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
+    START_LOG(capio_tid(), "call(tid=%d, oldpath=%s, newpath=%s)", tid, _path.c_str(),
               newpath.c_str());
     if (const auto home = remoteHome()) {
         CapioRemoteFile(_path, *home).rename(tid, newpath);

@@ -18,9 +18,19 @@ Backend::Backend(const unsigned int node_name_max_length)
 }
 
 [[nodiscard]] const std::string &Backend::get_node_name() const {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     LOG("THIS node_name = %s", node_name.c_str());
     return node_name;
 }
 
 const std::set<std::string> Backend::get_nodes() { return {node_name}; }
+
+int Backend::listenService([[maybe_unused]] const unsigned int port) { return -1; }
+
+int Backend::acceptService([[maybe_unused]] const int listener) { return -1; }
+
+bool Backend::isConnected(const std::string &server) { return get_nodes().count(server) != 0; }
+
+bool Backend::interrupt() { return false; }
+
+std::string Backend::status() { return {}; }

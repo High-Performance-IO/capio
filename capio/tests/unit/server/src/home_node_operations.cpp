@@ -11,6 +11,7 @@
 #include "common/dirent.hpp"
 #include "remote/handlers/location.hpp"
 #include "remote/home_node_service.hpp"
+#include "remote/remote_replies.hpp"
 #include "storage/manager.hpp"
 #include "test_backend.hpp"
 #include "utils/common.hpp"
@@ -113,7 +114,44 @@ class HomeNodeOperationsTest : public testing::Test {
     }
 
     std::string tid() const { return std::to_string(TID); }
+
+    /// @brief The number of a request to LATER that the client waits on
+    std::string expected_id() const {
+        return std::to_string(
+            remote_replies->expect(TID, LATER, RemoteReplies::ReplyFormat::NUMBER).value());
+    }
 };
+
+/// A close is counted once: on_close:2 commits the file at the second close, and not at the first
+TEST_F(HomeNodeOperationsTest, EveryCloseOfAProducerIsCountedOnce) {
+    capio_cl_engine->setCommitRule(path, capiocl::commitRules::ON_CLOSE);
+    capio_cl_engine->setCommitedCloseNumber(path, 2);
+    produce(path, "data");
+    client_manager->registerProducedFile(TID, path);
+
+    storage_manager->addFileToTid(TID, FD, path, 0);
+    handle_close(TID, FD);
+    EXPECT_FALSE(storage_manager->get(path).isCommitted());
+
+    storage_manager->addFileToTid(TID, FD, path, 0);
+    handle_close(TID, FD);
+    EXPECT_TRUE(storage_manager->get(path).isCommitted());
+    EXPECT_FALSE(sent("0015 ").has_value()) << "this server is the home";
+}
+
+TEST_F(HomeNodeOperationsTest, TheHomeIsToldOfTheCloseOfAProducer) {
+    home_node_service->learn(path, LATER);
+    storage_manager->addFile(path, 0);
+    client_manager->registerProducedFile(TID, path);
+    storage_manager->addFileToTid(TID, FD, path, 0);
+
+    handle_close(TID, FD);
+
+    const auto request = sent("0015 ");
+    ASSERT_TRUE(request.has_value());
+    EXPECT_EQ(request->first, "0015 " + path);
+    EXPECT_EQ(request->second, LATER);
+}
 
 TEST_F(HomeNodeOperationsTest, AnUnlinkOfARemoteFileIsSentToItsHome) {
     home_node_service->learn(path, LATER);
@@ -121,11 +159,12 @@ TEST_F(HomeNodeOperationsTest, AnUnlinkOfARemoteFileIsSentToItsHome) {
 
     const auto request = sent("0010 ");
     ASSERT_TRUE(request.has_value());
-    EXPECT_EQ(request->first, "0010 " + tid() + " " + path);
+    EXPECT_EQ(request->first, "0010 " + request_number(request->first) + " " + path);
     EXPECT_EQ(request->second, LATER);
     EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
 
-    remote_unlink_reply_handler(from(LATER, "0011 " + tid() + " 0 " + path));
+    remote_unlink_reply_handler(
+        from(LATER, "0011 " + request_number(request->first) + " 0 " + path));
     EXPECT_EQ(client.reply(), 0);
 }
 
@@ -133,15 +172,18 @@ TEST_F(HomeNodeOperationsTest, AMalformedUnlinkReplyAnswersTheClientThatTheFileI
     home_node_service->learn(path, LATER);
     unlink_handler((tid() + " " + path).c_str());
 
-    remote_unlink_reply_handler(from(LATER, "0011 " + tid() + " not-a-result"));
+    const auto request = sent("0010 ");
+    ASSERT_TRUE(request.has_value());
+    remote_unlink_reply_handler(
+        from(LATER, "0011 " + request_number(request->first) + " not-a-result"));
     EXPECT_EQ(client.reply(), -1);
 }
 
 TEST_F(HomeNodeOperationsTest, AMalformedRenameReplyAnswersTheClientThatTheFileIsNotThere) {
-    remote_rename_reply_handler(from(LATER, "0013 " + tid() + " 0 not-a-size"));
+    remote_rename_reply_handler(from(LATER, "0013 " + expected_id() + " 0 not-a-size"));
     EXPECT_EQ(client.reply(), 1);
 
-    remote_rename_reply_handler(from(LATER, "0013 " + tid() + " 0 99 short"));
+    remote_rename_reply_handler(from(LATER, "0013 " + expected_id() + " 0 99 short"));
     EXPECT_EQ(client.reply(), 1);
 }
 
@@ -175,10 +217,11 @@ TEST_F(HomeNodeOperationsTest, ARenameOfARemoteFileIsSentToItsHome) {
     const auto request = sent("0012 ");
     ASSERT_TRUE(request.has_value());
     const std::string names = std::to_string(path.size()) + " " + path + other;
-    EXPECT_EQ(request->first, "0012 " + tid() + " " + names);
+    EXPECT_EQ(request->first, "0012 " + request_number(request->first) + " " + names);
     EXPECT_EQ(request->second, LATER);
 
-    remote_rename_reply_handler(from(LATER, "0013 " + tid() + " 0 " + names));
+    remote_rename_reply_handler(
+        from(LATER, "0013 " + request_number(request->first) + " 0 " + names));
     EXPECT_EQ(client.reply(), 0);
 }
 

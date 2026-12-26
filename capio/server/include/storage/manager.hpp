@@ -115,6 +115,9 @@ class StorageManager {
     CapioFile &_add(const std::filesystem::path &path, bool is_dir, size_t init_size);
 
   public:
+    /// @brief Create the server storage manager.
+    static void make();
+
     /**
      * @brief Constructs a new StorageService instance.
      *
@@ -183,7 +186,7 @@ class StorageManager {
      *
      * @param tid The thread ID.
      * @param fd The file descriptor.
-     * @return A constant reference to the file path.
+     * @return A constant reference to the file path, empty if the thread has no such descriptor.
      */
     const std::filesystem::path &getPath(int tid, int fd) const;
 
@@ -261,9 +264,8 @@ class StorageManager {
     CapioFile &addDirectory(const std::filesystem::path &path);
 
     /**
-     * @brief The initial size of the buffer of the regular file @p path: the one set with
-     * CAPIO_FILE_INIT_SIZE, or CAPIO_DEFAULT_FILE_INITIAL_SIZE. CAPIO-CL has no initial size per
-     * file yet (#326): once it has, it is read here.
+     * @brief The initial size of the buffer of the regular file @p path, read from CAPIO-CL
+     * (storage.initial_size, defaulting to 4 GiB).
      *
      * @param path The path of the file.
      * @return The initial size of the buffer, in bytes.
@@ -299,6 +301,40 @@ class StorageManager {
      * @return A vector of `std::filesystem::path` objects.
      */
     std::vector<std::filesystem::path> getPaths() const;
+
+    /// @brief What a file is now
+    struct FileInfo {
+        std::string path;                      ///< its path in CAPIO_DIR
+        bool directory;                        ///< whether it is a directory
+        bool committed;                        ///< whether it is committed
+        off64_t size;                          ///< its logical size
+        off64_t stored;                        ///< how many of its bytes this server holds
+        std::vector<std::pair<int, int>> open; ///< the (tid, fd) that have it open
+    };
+
+    /**
+     * @brief Describe the files held. It waits for no transfer, so that it delays no client.
+     * @param prefix only the files whose path starts with it
+     * @param limit the most files described
+     * @return the first files by path, and whether there are more
+     */
+    std::pair<std::vector<FileInfo>, bool> files(const std::string &prefix, size_t limit) const;
+
+    /// @brief Some bytes of a file
+    struct FileBytes {
+        off64_t size;                                        ///< the logical size of the file
+        std::vector<std::pair<off64_t, std::string>> pieces; ///< its bytes, by offset
+    };
+
+    /**
+     * @brief Copy the bytes of a file that are here now. It waits for no transfer.
+     * @param path the path of the file
+     * @param offset the first byte
+     * @param count the number of bytes
+     * @return the bytes, or nothing if this server does not hold the file
+     * @throws std::runtime_error If @p path is a directory.
+     */
+    std::optional<FileBytes> peek(const std::string &path, off64_t offset, off64_t count) const;
 
     /**
      * @brief Removes a file from the storage map.
@@ -350,6 +386,10 @@ class StorageManager {
      *
      * This is called when a new file or directory is created to ensure the parent
      * directory's content reflects the new entry. Calling it again for the same file adds nothing.
+     * When another server is the home of the parent directory, this server keeps a stand-in for
+     * it, which never becomes its home and holds no entries, and asks the home to add the entry:
+     * listings, served by the home, stay one. The root is held by every server, so an entry in it
+     * goes to all of them.
      *
      * @param tid The thread ID.
      * @param file_path The path of the file/directory whose entry is being added to the parent.
@@ -358,9 +398,29 @@ class StorageManager {
 
     /**
      * @brief Removes the entry of @p file_path from its parent directory's listing, once the file
-     * or directory has been removed.
+     * or directory has been removed: here, or at the home of the parent directory if it is another
+     * server.
      */
     void removeFromDirectory(const std::filesystem::path &file_path);
+
+    /**
+     * @brief Removes the entry of @p file_path from the listing of its parent directory held by
+     * this server, if it holds one, and tells nobody. This is what a server does when another one
+     * says that the file is gone (CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, or a location
+     * forget), unlike removeFromDirectory(), which tells the others.
+     *
+     * @param file_path The path of the file/directory whose entry is being removed.
+     */
+    void removeLocalDirectoryEntry(const std::filesystem::path &file_path);
+
+    /**
+     * @brief Adds to its parent directory, of which this server is the home, the entry of a file
+     * another server created (a CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD). Ignored if this server
+     * does not hold the directory.
+     *
+     * @param file_path The path of the file/directory whose entry is being added to the parent.
+     */
+    void addRemoteDirectoryEntry(const std::filesystem::path &file_path);
 };
 
 #endif // CAPIO_STORAGE_MANAGER_HPP

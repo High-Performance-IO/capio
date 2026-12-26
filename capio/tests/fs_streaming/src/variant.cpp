@@ -29,3 +29,12 @@ TEST(FsStreamingTest, TestFsClientInAMemoryWorkflowIsRefused) {
     // Told at its handshake, before it does anything
     EXPECT_APP(refused(workflow.finish(workflow.start("prod", notRefused)), "cannot be mixed"));
 }
+
+TEST(FsStreamingTest, TestPreloadInitializationWithCapioDir) {
+    for (const auto &library : {fsLibrary(), memoryLibrary()}) {
+        SCOPED_TRACE(library);
+        CapioWorkflow workflow;
+        workflow.startServer({});
+        EXPECT_APP(succeeded(workflow.finish(workflow.start("", [] {}, library))));
+    }
+}

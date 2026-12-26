@@ -16,7 +16,7 @@
 #include "utils/server_state.hpp"
 
 void handle_close(int tid, int fd) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d)", tid, fd);
+    START_LOG(capio_tid(), "call(tid=%d, fd=%d)", tid, fd);
 
     const std::filesystem::path path = storage_manager->getPath(tid, fd);
     if (path.empty()) { // avoid to try to close a file that does not exists
@@ -31,10 +31,13 @@ void handle_close(int tid, int fd) {
 
     // The home of a file produced here and held elsewhere counts the close, and keeps the file
     if (!c_file.isDirectory() && client_manager->isProducer(tid, path)) {
-        c_file.close();
+        c_file.forwardClose();
     }
 
-    if (CapioCLEngine::get().getCommitRule(path) == capiocl::commitRules::ON_CLOSE &&
+    // The close of a directory says nothing about its entries: any client that lists it closes it.
+    // An on_close directory is committed by the exit of its producer.
+    if (!c_file.isDirectory() &&
+        CapioCLEngine::get().getCommitRule(path) == capiocl::commitRules::ON_CLOSE &&
         c_file.closed()) {
         LOG("Capio File %s is closed and commit rule is on_close. setting it to complete",
             path.c_str());

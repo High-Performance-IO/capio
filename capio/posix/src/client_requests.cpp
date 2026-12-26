@@ -17,7 +17,7 @@ ClientRequests::ClientRequests(const long tid)
     : _tid(tid), _responses(SHM_COMM_CHAN_NAME_RESP + std::to_string(tid), CAPIO_REQ_BUFF_CNT,
                             sizeof(off_t), get_capio_workflow_name()),
       _requests(SHM_COMM_CHAN_NAME, CAPIO_REQ_BUFF_CNT, CAPIO_REQ_MAX_SIZE,
-                get_capio_workflow_name()) {}
+                get_capio_workflow_name(), false) {}
 
 void ClientRequests::send(const int code, const char *format, ...) {
     START_LOG(ThreadContext::currentTid(), "call(code=%d)", code);
@@ -216,6 +216,14 @@ off64_t ClientRequests::open(const int fd, const std::filesystem::path &path) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%ld, path=%s, tid=%ld)", fd, path.c_str(),
               _tid);
     pathRequest(CAPIO_REQUEST_OPEN, std::to_string(fd) + " ", PathResolver::virtualPath(path));
+    off64_t res;
+    _responses.read(&res);
+    return res;
+}
+
+off64_t ClientRequests::truncate(const int fd) {
+    START_LOG(ThreadContext::currentTid(), "call(fd=%ld, tid=%ld)", fd, _tid);
+    send(CAPIO_REQUEST_TRUNCATE, " %d", fd);
     off64_t res;
     _responses.read(&res);
     return res;

@@ -113,10 +113,11 @@ class CapioCopy {
      * @param in
      * @param out
      * @param count
+     * @param error set to -EIO if the server that stores the input is not connected
      * @return the number of bytes copied
      */
     static off64_t onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
-                            const off64_t count);
+                            const off64_t count, off64_t &error);
 
     /**
      * Copy @p count bytes between a CAPIO descriptor and a descriptor of the kernel, through a

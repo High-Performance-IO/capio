@@ -5,13 +5,16 @@
 
 #include "common/constants.hpp"
 #include "utils/capiocl_adapter.hpp"
+#include "utils/server_state.hpp"
 
 #include <algorithm>
 #include <vector>
 
+void MPIBackend::make(int argc, char **argv) { backend = new MPIBackend(argc, argv); }
+
 MPIBackend::MPIBackend(int argc, char **argv) : Backend(MPI_MAX_PROCESSOR_NAME) {
     int node_name_len, provided;
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     LOG("Created a MPI backend");
     MPI_Init_thread(&argc, &argv, MPI_THREAD_MULTIPLE, &provided);
     MPI_Comm_size(MPI_COMM_WORLD, &n_servers);
@@ -33,15 +36,17 @@ MPIBackend::MPIBackend(int argc, char **argv) : Backend(MPI_MAX_PROCESSOR_NAME) 
 }
 
 MPIBackend::~MPIBackend() {
-    START_LOG(gettid(), "Call()");
+    START_LOG(capio_tid(), "Call()");
     MPI_Finalize();
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "teardown completed.");
 }
 
 const std::set<std::string> MPIBackend::get_nodes() { return nodes; }
 
+bool MPIBackend::isConnected(const std::string &server) { return nodes.count(server) != 0; }
+
 void MPIBackend::handshake_servers() {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
 
     std::vector local_name(MPI_MAX_PROCESSOR_NAME, '\0');
     std::copy(node_name.begin(), node_name.end(), local_name.begin());
@@ -60,7 +65,7 @@ void MPIBackend::handshake_servers() {
 }
 
 RemoteRequest MPIBackend::read_next_request() {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     MPI_Status status;
     char *buff = new char[CAPIO_SERVER_REQUEST_MAX_SIZE];
     LOG("initiating a lightweight MPI receive");
@@ -85,7 +90,7 @@ RemoteRequest MPIBackend::read_next_request() {
     return {buff, rank_to_hostname[status.MPI_SOURCE]};
 }
 void MPIBackend::send_request(const char *message, int message_len, const std::string &target) {
-    START_LOG(gettid(), "call(message=%s, message_len=%d, target=%s)", message, message_len,
+    START_LOG(capio_tid(), "call(message=%s, message_len=%d, target=%s)", message, message_len,
               target.c_str());
     const std::lock_guard lg(send_mutex);
     const auto mpi_target = hostname_to_rank[target];
@@ -96,7 +101,7 @@ void MPIBackend::send_request(const char *message, int message_len, const std::s
 
 void MPIBackend::send_file(const char *message, const int message_len, char *shm,
                            const long int nbytes, const std::string &target) {
-    START_LOG(gettid(), "call(%s, %d, %.50s, %ld, %s)", message, message_len, shm, nbytes,
+    START_LOG(capio_tid(), "call(%s, %d, %.50s, %ld, %s)", message, message_len, shm, nbytes,
               target.c_str());
     int elem_to_snd = 0;
     const std::lock_guard lg(send_mutex);
@@ -117,7 +122,7 @@ void MPIBackend::send_file(const char *message, const int message_len, char *shm
 }
 
 void MPIBackend::recv_file(char *shm, long int bytes_expected, const std::string &source) {
-    START_LOG(gettid(), "call(shm=%ld, source=%s, bytes_expected=%ld)", shm, source.c_str(),
+    START_LOG(capio_tid(), "call(shm=%ld, source=%s, bytes_expected=%ld)", shm, source.c_str(),
               bytes_expected);
     MPI_Status status;
     int bytes_received = 0, count = 0, source_rank = hostname_to_rank[source];
@@ -137,8 +142,10 @@ void MPIBackend::recv_file(char *shm, long int bytes_expected, const std::string
 }
 void MPIBackend::connect_to(const std::string &target) { return; }
 
+void MPISYNCBackend::make(int argc, char **argv) { backend = new MPISYNCBackend(argc, argv); }
+
 MPISYNCBackend::MPISYNCBackend(int argc, char *argv[]) : MPIBackend(argc, argv) {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     LOG("Wrapped MPI backend with MPISYC backend");
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_STATUS, "initialization completed.");
 }
@@ -146,7 +153,7 @@ MPISYNCBackend::MPISYNCBackend(int argc, char *argv[]) : MPIBackend(argc, argv) 
 MPISYNCBackend::~MPISYNCBackend() = default; // ~MPIBackend finalizes MPI
 
 RemoteRequest MPISYNCBackend::read_next_request() {
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     MPI_Status status;
     char *buff = new char[CAPIO_SERVER_REQUEST_MAX_SIZE];
     LOG("initiating a synchronized MPI receive");

@@ -13,6 +13,7 @@
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/requests.hpp"
+#include "storage/capio_remote_file.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -23,8 +24,8 @@
 
 void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bool is_creat,
                           off64_t offset, const mode_t mode) {
-    START_LOG(gettid(), "call(path=%s, client_tid=%d fd=%d, is_creat=%s, offset=%ld)", path.c_str(),
-              tid, fd, is_creat ? "true" : "false", offset);
+    START_LOG(capio_tid(), "call(path=%s, client_tid=%d fd=%d, is_creat=%s, offset=%ld)",
+              path.c_str(), tid, fd, is_creat ? "true" : "false", offset);
 
     auto c_file_opt   = storage_manager->tryGet(path);
     CapioFile &c_file = c_file_opt ? c_file_opt->get() : storage_manager->addFile(path);
@@ -37,7 +38,7 @@ void update_file_metadata(const std::filesystem::path &path, int tid, int fd, bo
 }
 
 void handle_create(int tid, int fd, const std::filesystem::path &path, const mode_t mode) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
+    START_LOG(capio_tid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
 
     // The other servers are asked only when the configuration does not name this client as a
     // producer of the file: lookup() blocks this thread, and with it every client of this
@@ -51,7 +52,7 @@ void handle_create(int tid, int fd, const std::filesystem::path &path, const mod
 
 void handle_create_exclusive(int tid, int fd, const std::filesystem::path &path,
                              const mode_t mode) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
+    START_LOG(capio_tid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
 
     if (storage_manager->tryGet(path) || home_node_service->getHome(path)) {
         client_manager->replyToClient(tid, 1);
@@ -62,7 +63,7 @@ void handle_create_exclusive(int tid, int fd, const std::filesystem::path &path,
 }
 
 void handle_open(int tid, int fd, const std::filesystem::path &path) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
+    START_LOG(capio_tid(), "call(tid=%d, fd=%d, path_cstr=%s)", tid, fd, path.c_str());
 
     // lookup() is last because it may ask the other servers (short circuit evaluation)
     if (home_node_service->getHome(path) || home_node_service->lookup(path)) {
@@ -74,10 +75,13 @@ void handle_open(int tid, int fd, const std::filesystem::path &path) {
         client_manager->replyToClient(tid, 1);
     } else {
         LOG("File does not exist yet. Halting execution of POSIX client.");
-        after_home_is_known("open", path, tid, "its creation", [path, tid, fd] {
-            update_file_metadata(path, tid, fd, false, 0);
-            client_manager->replyToClient(tid, 0);
-        });
+        after_home_is_known(
+            "open", path, tid, "its creation",
+            [path, tid, fd] {
+                update_file_metadata(path, tid, fd, false, 0);
+                client_manager->replyToClient(tid, 0);
+            },
+            [tid] { client_manager->replyToClient(tid, 1); }); // released: ENOENT
     }
 }
 
@@ -100,10 +104,11 @@ void handle_open_fs(const int tid, const std::filesystem::path &path) {
         client_manager->replyToClient(tid, 1); // if it is missing, the kernel answers ENOENT
         return;
     }
-    thread_manager().startWaiter(thread_name("open", path, tid, "its creation"), [path, tid] {
-        fs_storage_manager->waitForCreation(path);
-        client_manager->replyToClient(tid, 1);
-    });
+    // Released, the kernel opens the file, and answers ENOENT if it is still missing
+    const auto answer = [tid] { client_manager->replyToClient(tid, 1); };
+    thread_manager().startReleasable(
+        thread_name("open", path, tid, "its creation"), answer,
+        [path] { fs_storage_manager->waitForCreation(path); }, answer);
 }
 
 void create_handler(const char *const str) {
@@ -145,6 +150,28 @@ void open_handler(const char *const str) {
         return;
     }
     handle_open(tid, fd, path);
+}
+
+void truncate_handler(const char *const str) {
+    int tid, fd, consumed = 0;
+    if (sscanf(str, "%d %d%n", &tid, &fd, &consumed) != 2) {
+        return;
+    }
+    const std::filesystem::path &path = storage_manager->getPath(tid, fd);
+    if (path.empty()) {
+        client_manager->replyToClient(tid, -1);
+        return;
+    }
+    if (const auto c_file = storage_manager->resolve(path)) {
+        if (const auto home = c_file->get().remoteHome()) {
+            CapioRemoteFile(path, *home).truncate(tid);
+        } else {
+            c_file->get().truncate();
+            client_manager->replyToClient(tid, 0);
+        }
+    } else {
+        client_manager->replyToClient(tid, -1);
+    }
 }
 
 void create_fs_handler(const char *const str) {

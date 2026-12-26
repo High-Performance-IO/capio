@@ -41,7 +41,8 @@ ENV LD_LIBRARY_PATH="/usr/local/lib"
 
 RUN apt update                              \
  && apt install -y --no-install-recommends  \
-        gcovr                               \
+        python3-pip                         \
+ && pip3 install --no-cache-dir --break-system-packages --upgrade gcovr \
  && rm -rf /var/lib/apt/lists/*
 
 

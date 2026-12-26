@@ -13,6 +13,7 @@ file(GLOB_RECURSE SERVER_SOURCES
 if (NOT MPI_CXX_FOUND)
     list(FILTER SERVER_SOURCES EXCLUDE REGEX "/src/mpi_backend\\.cpp$")
 endif ()
+capio_filter_tailnet_files(SERVER_SOURCES)
 
 file(GLOB_RECURSE TARGET_TEST_SOURCE
         "${CMAKE_CURRENT_SOURCE_DIR}/**/*.cpp"
@@ -31,6 +32,7 @@ file(GLOB_RECURSE CAPIO_SERVER_HEADERS "${TARGET_INCLUDE_FOLDER}/include/**/*.hp
 if (NOT MPI_CXX_FOUND)
     list(FILTER CAPIO_SERVER_HEADERS EXCLUDE REGEX "/remote/backend/mpi\\.hpp$")
 endif ()
+capio_filter_tailnet_files(CAPIO_SERVER_HEADERS)
 target_sources(${TARGET_NAME} PRIVATE
         "${CAPIO_COMMON_HEADERS}"
         "${CAPIO_SERVER_HEADERS}"
@@ -39,7 +41,7 @@ target_include_directories(${TARGET_NAME} PRIVATE
         "${TARGET_INCLUDE_FOLDER}/include"
 )
 if (DEFINED capio_cl_SOURCE_DIR)
-    target_include_directories(${TARGET_NAME} PRIVATE ${capio_cl_SOURCE_DIR})
+    target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${capio_cl_SOURCE_DIR})
 endif ()
 target_include_directories(${TARGET_NAME} SYSTEM PRIVATE ${CAPIO_MTCL_INCLUDE_DIR})
 
@@ -57,6 +59,7 @@ if (NOT APPLE)
     set(_capio_linux_libs rt)
 endif ()
 target_link_libraries(${TARGET_NAME} PRIVATE GTest::gtest_main ${_capio_linux_libs} ${CAPIO_CL_TARGET} ${CAPIO_YAML_CPP_TARGET})
+capio_enable_tailnet(${TARGET_NAME})
 if (MPI_CXX_FOUND)
     target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_HAS_MPI)
     target_link_libraries(${TARGET_NAME} PRIVATE MPI::MPI_CXX)

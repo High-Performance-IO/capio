@@ -24,8 +24,8 @@ class RuntimeConfigurationTest : public testing::Test {
 
     void SetUp() override {
         for (const auto env :
-             {"CAPIO_CACHE_LINES", "CAPIO_CACHE_LINE_SIZE", "CAPIO_FILE_INIT_SIZE",
-              "CAPIO_PREFETCH_DATA_SIZE", "CAPIO_METADATA_DIR", "CAPIO_WORKFLOW_NAME"}) {
+             {"CAPIO_CACHE_LINES", "CAPIO_CACHE_LINE_SIZE", "CAPIO_PREFETCH_DATA_SIZE",
+              "CAPIO_METADATA_DIR", "CAPIO_WORKFLOW_NAME"}) {
             const char *value      = std::getenv(env);
             saved_environment[env] = value ? std::optional<std::string>{value} : std::nullopt;
             unsetenv(env);
@@ -79,7 +79,6 @@ TEST_F(RuntimeConfigurationTest, UsesDefaultsWithNoConfig) {
     EXPECT_EQ(config.getMtclPollInterval(), CAPIO_MTCL_DEFAULT_POLL_INTERVAL);
     EXPECT_EQ(config.getCacheLines(), CAPIO_CACHE_LINES_DEFAULT);
     EXPECT_EQ(config.getCacheLineSize(), CAPIO_CACHE_LINE_SIZE_DEFAULT);
-    EXPECT_EQ(config.getFileInitialSize(), CAPIO_DEFAULT_FILE_INITIAL_SIZE);
     EXPECT_EQ(config.getPrefetchDataSize(), 0);
     EXPECT_EQ(config.getLocationQueryTimeout().count(), CAPIO_LOCATION_QUERY_TIMEOUT_DEFAULT_MS);
     EXPECT_EQ(config.getLocationRequeryInterval().count(),
@@ -132,14 +131,12 @@ capio:
 TEST_F(RuntimeConfigurationTest, ReadsEnvironment) {
     setenv("CAPIO_CACHE_LINES", "20", 1);
     setenv("CAPIO_CACHE_LINE_SIZE", "8192", 1);
-    setenv("CAPIO_FILE_INIT_SIZE", "4096", 1);
     setenv("CAPIO_PREFETCH_DATA_SIZE", "1024", 1);
 
     const auto config = parse();
 
     EXPECT_EQ(config.getCacheLines(), 20);
     EXPECT_EQ(config.getCacheLineSize(), 8192);
-    EXPECT_EQ(config.getFileInitialSize(), 4096);
     EXPECT_EQ(config.getPrefetchDataSize(), 1024);
 }
 

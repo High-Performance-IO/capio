@@ -227,6 +227,14 @@ class ClientRequests {
     off64_t open(const int fd, const std::filesystem::path &path);
 
     /**
+     * Memory variant: truncate an open file.
+     *
+     * @param fd the descriptor
+     * @return 0 on success, -1 if there is no such file
+     */
+    off64_t truncate(int fd);
+
+    /**
      * Ask the server to copy between two CAPIO descriptors, at most up to the end of the data that
      * follows @p offset_in. It does not move their file offsets.
      *

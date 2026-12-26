@@ -51,9 +51,63 @@ class Backend {
     virtual const std::set<std::string> get_nodes();
 
     /**
+     * @brief Check whether another server is currently connected.
+     * @param server Name of the server
+     * @return true if it is connected. The default implementation looks for it in get_nodes().
+     */
+    [[nodiscard]] virtual bool isConnected(const std::string &server);
+
+    /**
+     * The state of the virtual network that this backend runs on, which the Headscale discovery
+     * reads. Only the tailnet backend has one: the JSON of `GET /localapi/v0/status` of Tailscale.
+     *
+     * @return The status, or an empty string if the backend has none (the default).
+     * @throws std::runtime_error If the backend has a status and cannot read it.
+     */
+    virtual std::string status();
+
+    /**
+     * @brief Whether the backend has a network of its own, where listenService() works (the tailnet
+     * backend)
+     * @return false by default
+     */
+    [[nodiscard]] virtual bool hasNetwork() const { return false; }
+
+    /**
+     * @brief Listen for another service of the server (the control service) on the network of the
+     * backend, so that only the members of that network reach it. Only a backend over a virtual
+     * network has one (the tailnet backend); the others are reached on the network of the host.
+     * @param port Port of the service
+     * @return A listener that is readable when a connection can be accepted, or -1 if the backend
+     * has no network of its own or cannot listen (the default)
+     */
+    virtual int listenService(unsigned int port);
+
+    /**
+     * @brief Accept a connection on a listener of listenService().
+     * @param listener A listener that listenService() returned
+     * @return The connection, a descriptor that read(2) and write(2) work on, or -1
+     */
+    virtual int acceptService(int listener);
+
+    /**
+     * @brief Whether monitors connect to the backend itself, as the other servers do (the MTCL
+     * backend). It then hands them to the control service: see ControlService::connect().
+     * @return false by default
+     */
+    [[nodiscard]] virtual bool acceptsMonitors() const { return false; }
+
+    /**
      * Handshake the server applications
      */
     virtual void handshake_servers() = 0;
+
+    /**
+     * @brief Make the current call to read_next_request(), and all later ones, return immediately.
+     * Called when the server shuts down.
+     * @return true if the backend supports this. The default implementation returns false.
+     */
+    virtual bool interrupt();
 
     /**
      * Read the next message from the incoming queue

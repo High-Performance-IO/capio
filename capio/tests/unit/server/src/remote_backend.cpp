@@ -84,13 +84,13 @@ TEST(RemoteRequestsTest, SerializesStatReply) {
     ScopedBackend scoped_backend(&recording_backend);
 
     struct stat statbuf{};
-    statbuf.st_size = 1234;
-    statbuf.st_mode = S_IFREG | 0640;
-    statbuf.st_uid  = 7;
-    statbuf.st_gid  = 8;
-    statbuf.st_atim = {1, 5};
-    statbuf.st_mtim = {2, 0};
-    statbuf.st_ctim = {3, 0};
+    statbuf.st_size            = 1234;
+    statbuf.st_mode            = S_IFREG | 0640;
+    statbuf.st_uid             = 7;
+    statbuf.st_gid             = 8;
+    StatTimes::access(statbuf) = {1, 5};
+    StatTimes::modify(statbuf) = {2, 0};
+    StatTimes::change(statbuf) = {3, 0};
     serve_remote_stat_request("/some/file", 42, statbuf, "node-b");
 
     ASSERT_EQ(recording_backend.calls.size(), 1);

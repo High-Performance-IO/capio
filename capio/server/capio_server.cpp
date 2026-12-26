@@ -26,6 +26,7 @@
 #include "client-manager/client_manager.hpp"
 #include "client-manager/request_manager.hpp"
 #include "common/requests.hpp"
+#include "control/control_service.hpp"
 #include "remote/backend.hpp"
 #include "remote/discovery.hpp"
 #include "storage/capio_file.hpp"
@@ -34,13 +35,16 @@
 #include "utils/types.hpp"
 
 ClientManager *client_manager;
+ControlService *control_service = nullptr;
 StorageManager *storage_manager;
 FsStorageManager *fs_storage_manager;
 Backend *backend;
 DiscoveryService *discovery_service;
 HomeNodeService *home_node_service;
+RemoteReplies *remote_replies;
 
 #include "remote/home_node_service.hpp"
+#include "remote/remote_replies.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/signals.hpp"
 
@@ -75,23 +79,34 @@ int main(int argc, char **argv) {
     RuntimeConfiguration::initialize(argc, argv);
     thread_manager().setMaxPollInterval(RuntimeConfiguration::get().getMaxPollInterval());
 
-    START_LOG(gettid(), "call()");
+    START_LOG(capio_tid(), "call()");
     capio_cl_engine = RuntimeConfiguration::get().createCapioClEngine();
 
     UPDATE_CALF_WORKFLOW_NAME(capio_cl_engine->getWorkflowName());
 
     capio_cl_engine->print();
 
-    discovery_service = select_discovery_service();
-    backend           = select_backend(argc, argv);
+    select_discovery_service();
+    select_backend(argc, argv);
 
-    home_node_service =
-        new HomeNodeService(RuntimeConfiguration::get().getLocationQueryTimeout(),
-                            RuntimeConfiguration::get().getLocationRequeryInterval());
+    // Optional: when it is off, nothing of it is made. Without its token the server stops here,
+    // before it makes its shared memory or connects to another one
+    if (RuntimeConfiguration::get().getControlEnabled()) {
+        try {
+            ControlService::make();
+        } catch (const std::exception &error) {
+            CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Control service failed: %s", error.what());
+            delete backend; // it ends the threads of MTCL, and leaves the tailnet
+            exit(EXIT_FAILURE);
+        }
+    }
 
-    storage_manager    = new StorageManager();
-    fs_storage_manager = new FsStorageManager();
-    client_manager     = new ClientManager();
+    HomeNodeService::make(RuntimeConfiguration::get());
+    RemoteReplies::make();
+
+    StorageManager::make();
+    FsStorageManager::make();
+    ClientManager::make();
 
     setup_signal_handlers();
 
@@ -109,11 +124,15 @@ int main(int argc, char **argv) {
         // exists before the first request, of a client or of another server.
         storage_manager->createDirectory(getpid(), "/");
 
+        if (control_service != nullptr) {
+            control_service->start();
+        }
+
         // The handshake is over: the other servers can be listened to
         requests_thread = std::thread(ClientRequestManager::start);
         LOG("client requests thread started");
-        remote_listener_thread = std::thread(capio_remote_listener);
-        LOG("capio_remote_listener thread started.");
+        remote_listener_thread = std::thread(RemoteListener::run);
+        LOG("remote listener thread started");
     }
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_STATUS, "Server instance successfully started!");
     requests_thread.join();

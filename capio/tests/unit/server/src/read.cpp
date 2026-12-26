@@ -4,10 +4,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <memory>
 #include <optional>
-#include <semaphore.h>
 #include <thread>
 
 #include "capiocl.hpp"
@@ -39,10 +40,7 @@ class StreamingReadTest : public testing::Test {
     static constexpr int FD             = 3;
 
     std::string path;
-    // Attaches to the consumer's response channel, the one the POSIX client reads replies from.
-    // Not deleted: the destructor would unlink the shared memory still owned by client_manager.
-    CircularBuffer<off_t> *responses = nullptr;
-    sem_t *responses_available       = nullptr;
+    std::unique_ptr<CircularBuffer<off_t>> responses;
 
     void SetUp() override {
         ASSERT_EQ(backend, nullptr);
@@ -68,23 +66,22 @@ class StreamingReadTest : public testing::Test {
 
         const std::string channel = SHM_COMM_CHAN_NAME_RESP + std::to_string(CONSUMER_TID);
         const auto &workflow_name = CapioCLEngine::get().getWorkflowName();
-        responses =
-            new CircularBuffer<off_t>(channel, CAPIO_REQ_BUFF_CNT, sizeof(off_t), workflow_name);
-        responses_available = sem_open((workflow_name + SHM_SEM_ELEMS + channel).c_str(), 0);
-        ASSERT_NE(responses_available, SEM_FAILED);
+        responses = std::make_unique<CircularBuffer<off_t>>(channel, CAPIO_REQ_BUFF_CNT,
+                                                            sizeof(off_t), workflow_name, false);
     }
 
     void TearDown() override {
         // Release any read still waiting on the file before its client goes away.
         storage_manager->get(path).setCommitted();
-        while (pending_responses() > 0) {
-            off_t ignored;
-            responses->read(&ignored);
+        off_t ignored{};
+        while (responses->tryRead(&ignored)) {
         }
         // A handler thread replies before it moves the file offset: give a reply released by
         // the commit above time to finish before the file it uses is removed.
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        sem_close(responses_available);
+        while (responses->tryRead(&ignored)) {
+        }
+        responses.reset();
         // Leave the shared storage as it was: other suites count the files it holds.
         storage_manager->remove(path);
         client_manager->removeClient(PRODUCER_TID);
@@ -105,24 +102,28 @@ class StreamingReadTest : public testing::Test {
         return true;
     }
 
-    int pending_responses() const {
-        int value = 0;
-        sem_getvalue(responses_available, &value);
-        return value;
-    }
-
     // The next reply to the consumer, or nullopt if none arrives within the timeout.
     std::optional<off_t> next_response(std::chrono::milliseconds timeout) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
-        while (pending_responses() == 0) {
+        off_t offset{};
+        while (!responses->tryRead(&offset)) {
             if (std::chrono::steady_clock::now() > deadline) {
                 return std::nullopt;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        off_t offset;
-        responses->read(&offset);
         return offset;
+    }
+
+    void expectSparseReadData() {
+        const auto &config = RuntimeConfiguration::get();
+        auto *data         = new SPSCQueue(SHM_SPSC_PREFIX_READ + std::to_string(CONSUMER_TID),
+                                           config.getCacheLines(), config.getCacheLineSize(),
+                                           CapioCLEngine::get().getWorkflowName());
+        std::vector<char> received(5, 'X');
+        data->read(received.data(), received.size());
+        const std::vector<char> expected{'\0', '\0', '\0', '\0', 'x'};
+        EXPECT_EQ(received, expected);
     }
 
     // What a producer's write() of `count` bytes does on the server side.
@@ -130,7 +131,7 @@ class StreamingReadTest : public testing::Test {
         const std::vector<char> data(count, 'x');
         client_manager->getClientToServerDataBuffers(PRODUCER_TID).write(data.data(), count);
         char request[CAPIO_REQ_MAX_SIZE];
-        sprintf(request, "%d %d %ld", PRODUCER_TID, FD, count);
+        std::snprintf(request, sizeof(request), "%d %d %ld", PRODUCER_TID, FD, count);
         write_handler(request);
     }
 
@@ -250,6 +251,39 @@ TEST_F(StreamingReadTest, readOfFileCommittedWithoutDataReturnsEndOfFile) {
     // The producer closed the file without writing: the read ends at offset 0 (end of file).
     EXPECT_EQ(next_response(std::chrono::seconds(2)), 0);
     EXPECT_EQ(storage_manager->getFileOffset(CONSUMER_TID, FD), 0);
+}
+
+TEST_F(StreamingReadTest, readOfCommittedSparseFileZeroFillsHoles) {
+    CapioFile &file = storage_manager->get(path);
+    file.createBuffer(path, false);
+    file.read("x", 4);
+    file.setCommitted();
+
+    handle_local_read(CONSUMER_TID, FD, 5, false);
+    ASSERT_EQ(next_response(std::chrono::seconds(2)), 5);
+
+    expectSparseReadData();
+}
+
+TEST_F(StreamingReadTest, pendingReadOfSparseFileZeroFillsHoles) {
+    handle_local_read(CONSUMER_TID, FD, 5, false);
+    storage_manager->get(path).read("x", 4);
+
+    ASSERT_EQ(next_response(std::chrono::seconds(2)), 5);
+    expectSparseReadData();
+}
+
+// A descriptor that the server does not know is an error for the client, not the end of the server
+TEST_F(StreamingReadTest, readOfAnUnknownDescriptorIsAnError) {
+    constexpr int UNKNOWN_FD = FD + 1;
+
+    handle_read(CONSUMER_TID, UNKNOWN_FD, 8);
+    EXPECT_EQ(next_response(std::chrono::seconds(2)), CAPIO_REPLY_BAD_DESCRIPTOR);
+    handle_getdents(CONSUMER_TID, UNKNOWN_FD, 8);
+    EXPECT_EQ(next_response(std::chrono::seconds(2)), CAPIO_REPLY_BAD_DESCRIPTOR);
+
+    // Asking did not add it
+    EXPECT_EQ(storage_manager->getFileDescriptors(CONSUMER_TID), std::vector<int>{FD});
 }
 
 /*
