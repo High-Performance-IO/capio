@@ -136,6 +136,51 @@ inline void remote_unlink_reply_handler(const RemoteRequest &request) {
     client_manager->replyToClient(*tid, fields == 2 ? result : -1);
 }
 
+/// Another server asks this one, the home, to empty a file: "<id> <path>"
+inline void remote_truncate_handler(const RemoteRequest &request) {
+    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+              request.get_content());
+    int tid, path_start = 0;
+    if (sscanf(request.get_content(), "%d %n", &tid, &path_start) < 1 || path_start == 0) {
+        LOG("malformed truncate request");
+        return;
+    }
+    const std::filesystem::path path(request.get_content() + path_start);
+    const bool is_home = home_node_service->isHomeNode(path);
+    const auto c_file  = is_home ? storage_manager->tryGet(path) : std::nullopt;
+    if (tid < 0) {
+        if (c_file) {
+            c_file->get().truncate();
+        }
+        return;
+    }
+    if (c_file) {
+        c_file->get().truncate();
+    }
+    const long result = c_file ? 0 : -1;
+    const std::string message =
+        server_request(CAPIO_SERVER_REQUEST_TRUNCATE_REPLY, path, tid, result);
+    backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
+}
+
+/// The home answers a truncate: "<id> <result> <path>"
+inline void remote_truncate_reply_handler(const RemoteRequest &request) {
+    START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
+              request.get_content());
+    int id;
+    long result;
+    const int fields = sscanf(request.get_content(), "%d %ld", &id, &result);
+    if (fields < 1) {
+        LOG("malformed truncate reply");
+        return;
+    }
+    const auto tid = remote_replies->arrived(id);
+    if (!tid) {
+        return;
+    }
+    client_manager->replyToClient(*tid, fields == 2 ? result : -1);
+}
+
 /// Another server asks this one, the home, to rename a file: "<id> <old size> <old path><new
 /// path>", with no new path if the file leaves CAPIO_DIR
 inline void remote_rename_handler(const RemoteRequest &request) {

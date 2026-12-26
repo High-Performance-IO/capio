@@ -6,6 +6,7 @@
 #include "capiocl.hpp"
 #include "capiocl/engine.h"
 #include "common/dirent.hpp"
+#include "remote/handlers/location.hpp"
 #include "remote/handlers/read.hpp"
 #include "remote/handlers/stat.hpp"
 #include "remote/home_node_service.hpp"
@@ -384,4 +385,32 @@ TEST_F(RenameHandlerTest, MalformedRequestsAreIgnored) {
     rename_handler("not a request");
     rename_handler((std::to_string(TID) + " 100 short").c_str()); // the names are cut
     EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
+}
+
+TEST_F(RemoteHomeTest, TruncateRequestEmptiesTheHomeFile) {
+    auto &file = open_file("abcdef", 0, false);
+    home_node_service->setHome(path);
+    const auto message = server_request(CAPIO_SERVER_REQUEST_TRUNCATE, path, 77);
+    remote_truncate_handler({message, std::string(PEER)});
+
+    EXPECT_EQ(file.getFileSize(), 0);
+    const auto reply = recording.message(0);
+    ASSERT_TRUE(reply.has_value());
+    EXPECT_EQ(std::stoi(reply->first.substr(0, 4)), CAPIO_SERVER_REQUEST_TRUNCATE_REPLY);
+}
+
+TEST_F(RemoteHomeTest, TruncateOfAFileHeldByThePeerIsForwarded) {
+    open_file("abcdef", 0, false);
+    home_node_service->learn(path, PEER);
+    truncate_handler((std::to_string(TID) + " " + std::to_string(FD)).c_str());
+
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->second, PEER);
+    EXPECT_EQ(std::stoi(sent->first.substr(0, 4)), CAPIO_SERVER_REQUEST_TRUNCATE);
+
+    const auto message =
+        server_request(CAPIO_SERVER_REQUEST_TRUNCATE_REPLY, path, request_number(sent->first), 0);
+    remote_truncate_reply_handler({message, std::string(PEER)});
+    EXPECT_EQ(client.reply(), 0);
 }

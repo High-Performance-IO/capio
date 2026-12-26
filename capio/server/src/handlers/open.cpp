@@ -13,6 +13,7 @@
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/requests.hpp"
+#include "storage/capio_remote_file.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -149,6 +150,28 @@ void open_handler(const char *const str) {
         return;
     }
     handle_open(tid, fd, path);
+}
+
+void truncate_handler(const char *const str) {
+    int tid, fd, consumed = 0;
+    if (sscanf(str, "%d %d%n", &tid, &fd, &consumed) != 2) {
+        return;
+    }
+    const std::filesystem::path &path = storage_manager->getPath(tid, fd);
+    if (path.empty()) {
+        client_manager->replyToClient(tid, -1);
+        return;
+    }
+    if (const auto c_file = storage_manager->resolve(path)) {
+        if (const auto home = c_file->get().remoteHome()) {
+            CapioRemoteFile(path, *home).truncate(tid);
+        } else {
+            c_file->get().truncate();
+            client_manager->replyToClient(tid, 0);
+        }
+    } else {
+        client_manager->replyToClient(tid, -1);
+    }
 }
 
 void create_fs_handler(const char *const str) {
