@@ -91,6 +91,13 @@ class ThreadContext {
     static void initialize(const bool wait = false);
 
     /**
+     * Destroy the calling thread's context and clear thread_context, cache and client_requests.
+     * Queues created by another thread (for example inherited across fork) are unmapped without
+     * unlinking their names.
+     */
+    static void destroy();
+
+    /**
      * Called in the parent after a clone: tell the server about the child.
      *
      * @param child_tid the result of the clone

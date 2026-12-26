@@ -24,6 +24,8 @@ template <class T, class Mutex> class Queue {
     long int _buff_size;                       // buffer size in bytes
     long int *_first_elem = nullptr, *_last_elem = nullptr;
     const std::string _shm_name, _first_elem_name, _last_elem_name;
+    const bool _unlink_on_destroy; ///< Whether this object may unlink its shared memory names.
+    const long _owner_tid;         ///< Thread that created this object; fork children skip unlink.
     Mutex _mutex;
     NamedSemaphore _sem_num_elems, _sem_num_empty;
 
@@ -50,15 +52,27 @@ template <class T, class Mutex> class Queue {
     }
 
   public:
+    /**
+     * Open or create a shared-memory circular queue.
+     *
+     * @param shm_name Queue base name.
+     * @param max_num_elems Maximum number of elements in the queue.
+     * @param elem_size Size of each element in bytes.
+     * @param workflow_name Workflow prefix used to build shared memory names.
+     * @param unlink_on_destroy If true, unlink shared memory and semaphore names on destruction
+     * from the owning thread.
+     */
     Queue(const std::string &shm_name, const long int max_num_elems, const long int elem_size,
-          const std::string &workflow_name)
+          const std::string &workflow_name, bool unlink_on_destroy = true)
         : _max_num_elems(max_num_elems), _elem_size(elem_size),
           _buff_size(_max_num_elems * _elem_size), _shm_name(workflow_name + "_" + shm_name),
           _first_elem_name(workflow_name + SHM_FIRST_ELEM + shm_name),
           _last_elem_name(workflow_name + SHM_LAST_ELEM + shm_name),
-          _mutex(workflow_name + SHM_MUTEX_PREFIX + shm_name, 1),
-          _sem_num_elems(workflow_name + SHM_SEM_ELEMS + shm_name, 0),
-          _sem_num_empty(workflow_name + SHM_SEM_EMPTY + shm_name, max_num_elems) {
+          _unlink_on_destroy(unlink_on_destroy), _owner_tid(capio_syscall(SYS_gettid)),
+          _mutex(workflow_name + SHM_MUTEX_PREFIX + shm_name, 1, unlink_on_destroy),
+          _sem_num_elems(workflow_name + SHM_SEM_ELEMS + shm_name, 0, unlink_on_destroy),
+          _sem_num_empty(workflow_name + SHM_SEM_EMPTY + shm_name, max_num_elems,
+                         unlink_on_destroy) {
         START_LOG(capio_syscall(SYS_gettid),
                   "call(shm_name=%s, _max_num_elems=%ld, elem_size=%ld, "
                   "workflow_name=%s)",
@@ -80,9 +94,23 @@ template <class T, class Mutex> class Queue {
         START_LOG(capio_syscall(SYS_gettid),
                   "call(_shm_name=%s, _first_elem_name=%s, _last_elem_name=%s)", _shm_name.c_str(),
                   _first_elem_name.c_str(), _last_elem_name.c_str());
-        SHM_DESTROY_CHECK(_shm_name.c_str());
-        SHM_DESTROY_CHECK(_first_elem_name.c_str());
-        SHM_DESTROY_CHECK(_last_elem_name.c_str());
+        if (_shm != nullptr) {
+            munmap(_shm, _buff_size);
+            _shm = nullptr;
+        }
+        if (_first_elem != nullptr) {
+            munmap(_first_elem, sizeof(long int));
+            _first_elem = nullptr;
+        }
+        if (_last_elem != nullptr) {
+            munmap(_last_elem, sizeof(long int));
+            _last_elem = nullptr;
+        }
+        if (_unlink_on_destroy && capio_syscall(SYS_gettid) == _owner_tid) {
+            SHM_DESTROY_CHECK(_shm_name.c_str());
+            SHM_DESTROY_CHECK(_first_elem_name.c_str());
+            SHM_DESTROY_CHECK(_last_elem_name.c_str());
+        }
     }
 
     inline T *fetch() {

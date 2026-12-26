@@ -42,12 +42,38 @@ void ThreadContext::initialize(const bool wait) {
 
     START_LOG(tid, "call(tid=%d, pid=%d, app_name=%s)", tid, pid, capio_app_name);
 
+    destroy(); // unmap a context inherited across fork without unlinking the parent's queues
+
     thread_context  = new ThreadContext(tid);
     cache           = &thread_context->getCache();
     client_requests = &thread_context->getRequests();
 
+    // Register teardown on thread exit for this thread. A forked child replaces its inherited
+    // context safely because Queue and NamedSemaphore only unlink when called by their owner tid.
+    struct ThreadContextGuard {
+        ~ThreadContextGuard() { ThreadContext::destroy(); }
+    };
+    static thread_local ThreadContextGuard guard;
+    (void) guard;
+
     client_requests->handshake(pid, capio_app_name, wait);
     LOG("Starting child thread %d", tid);
+    syscall_no_intercept_flag = flag_was_set;
+}
+
+void ThreadContext::destroy() {
+    if (thread_context == nullptr) {
+        return;
+    }
+    const bool flag_was_set   = syscall_no_intercept_flag;
+    syscall_no_intercept_flag = true;
+
+    ThreadContext *old = thread_context;
+    thread_context     = nullptr;
+    cache              = nullptr;
+    client_requests    = nullptr;
+    delete old;
+
     syscall_no_intercept_flag = flag_was_set;
 }
 
