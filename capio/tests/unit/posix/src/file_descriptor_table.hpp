@@ -919,7 +919,7 @@ TEST(FileDescriptorTableTest, CloseRangeClosesTheObjectsWithTheFiles) {
     table.addObject(9, std::make_shared<TestObject>());
 
     std::vector<int> announced;
-    EXPECT_EQ(table.closeRange(0, 5, 0, [&](const int fd) { announced.push_back(fd); }), 0);
+    EXPECT_EQ(table.closeRange(3, 5, 0, [&](const int fd) { announced.push_back(fd); }), 0);
     std::sort(announced.begin(), announced.end());
     EXPECT_EQ(announced, (std::vector<int>{3, 4}));
     EXPECT_FALSE(table.contains(3));

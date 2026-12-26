@@ -14,7 +14,15 @@
 
 class NoLock {
   public:
-    NoLock(const std::string &name, unsigned int init_value) {
+    /**
+     * Construct a no-op lock matching NamedSemaphore's constructor signature.
+     *
+     * @param name Semaphore name (unused).
+     * @param init_value Initial semaphore value (unused).
+     * @param unlink_on_destroy Whether destruction would unlink the name (unused).
+     */
+    NoLock(const std::string &name, unsigned int init_value,
+           [[maybe_unused]] bool unlink_on_destroy = true) {
         START_LOG(capio_syscall(SYS_gettid), "call(name=%s, initial_value=%d)", name.c_str(),
                   init_value);
     }
@@ -32,9 +40,20 @@ class NamedSemaphore {
   private:
     const std::string _name;
     sem_t *_sem;
+    const bool _unlink_on_destroy; ///< Whether this object may unlink _name on destruction.
+    const long _owner_tid;         ///< Thread that created this object; fork children skip unlink.
 
   public:
-    NamedSemaphore(std::string name, unsigned int init_value) : _name(std::move(name)) {
+    /**
+     * Open or create a named POSIX semaphore.
+     *
+     * @param name POSIX semaphore name.
+     * @param init_value Initial value when creating the semaphore.
+     * @param unlink_on_destroy If true, unlink @p name on destruction from the owning thread.
+     */
+    NamedSemaphore(std::string name, unsigned int init_value, bool unlink_on_destroy = true)
+        : _name(std::move(name)), _unlink_on_destroy(unlink_on_destroy),
+          _owner_tid(capio_syscall(SYS_gettid)) {
         START_LOG(capio_syscall(SYS_gettid), " call(name=%s, init_value=%d)", _name.c_str(),
                   init_value);
 
@@ -53,12 +72,14 @@ class NamedSemaphore {
             ERR_EXIT_EXCEPT_CHOICE(false, " closing of semaphore %s failed", _name.c_str());
         }
         LOG(" Closed shared semaphore %s", _name.c_str());
-        // Another object of the same name, e.g. a queue attached to the one of the server, may
-        // have unlinked it already: the name is gone either way
-        if (sem_unlink(_name.c_str()) != 0 && errno != ENOENT) {
-            ERR_EXIT_EXCEPT_CHOICE(false, " destruction of semaphore %s failed", _name.c_str());
+        if (_unlink_on_destroy && capio_syscall(SYS_gettid) == _owner_tid) {
+            // Another object of the same name, e.g. a queue attached to the one of the server, may
+            // have unlinked it already: the name is gone either way
+            if (sem_unlink(_name.c_str()) != 0 && errno != ENOENT) {
+                ERR_EXIT_EXCEPT_CHOICE(false, " destruction of semaphore %s failed", _name.c_str());
+            }
+            LOG(" Unlinked shared semaphore %s", _name.c_str());
         }
-        LOG(" Unlinked shared semaphore %s", _name.c_str());
     }
 
     inline void lock() {

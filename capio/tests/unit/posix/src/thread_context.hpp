@@ -3,11 +3,18 @@
 
 #include <gtest/gtest.h>
 
+#include <fstream>
+#include <string>
 #include <thread>
 
+#include <fcntl.h>
 #include <linux/sched.h>
 #include <signal.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
+#include "common/constants.hpp"
+#include "common/env.hpp"
 #include "utils/thread_context.hpp"
 
 // The pointers are set by who makes the context, not by the context or what it holds
@@ -61,6 +68,49 @@ TEST(ThreadContextTest, ACloneThatSharesTheMemoryIsNotedByItsParent) {
         EXPECT_FALSE(ThreadContext::isCreatingProcess());
     });
     parent.join();
+}
+
+// Creating and destroying many thread contexts must not leak /proc/self/maps entries and must not
+// unlink the shared request queue.
+TEST(ThreadContextTest, DestroyingContextUnmapsMappingsAndKeepsSharedRequestQueue) {
+    auto count_capio_maps = [] {
+        std::ifstream maps("/proc/self/maps");
+        std::string line;
+        int count = 0;
+        while (std::getline(maps, line)) {
+            if (line.find(get_capio_workflow_name()) != std::string::npos) {
+                ++count;
+            }
+        }
+        return count;
+    };
+
+    const std::string workflow = get_capio_workflow_name();
+    CircularBuffer<char> shared_requests(SHM_COMM_CHAN_NAME, CAPIO_REQ_BUFF_CNT, CAPIO_REQ_MAX_SIZE,
+                                         workflow);
+    const int baseline = count_capio_maps();
+
+    for (int i = 0; i < 20; ++i) {
+        std::thread worker([i] {
+            thread_context  = new ThreadContext(4600 + i);
+            cache           = &thread_context->getCache();
+            client_requests = &thread_context->getRequests();
+            ThreadContext::destroy();
+            EXPECT_EQ(thread_context, nullptr);
+            EXPECT_EQ(cache, nullptr);
+            EXPECT_EQ(client_requests, nullptr);
+        });
+        worker.join();
+    }
+
+    EXPECT_EQ(count_capio_maps(), baseline);
+
+    const std::string req_name = workflow + "_" + SHM_COMM_CHAN_NAME;
+    const int fd               = shm_open(req_name.c_str(), O_RDWR, 0);
+    EXPECT_GE(fd, 0);
+    if (fd >= 0) {
+        close(fd);
+    }
 }
 
 #endif // CAPIO_TEST_UNIT_POSIX_THREAD_CONTEXT_HPP
