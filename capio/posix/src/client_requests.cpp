@@ -48,7 +48,7 @@ void ClientRequests::pathRequest(const int code, const std::string &arguments,
 
 struct stat ClientRequests::readStat() {
     struct stat statbuf{};
-    _responses.read(reinterpret_cast<off_t *>(&statbuf), sizeof(statbuf));
+    _responses.read(reinterpret_cast<off64_t *>(&statbuf), sizeof(statbuf));
     return statbuf;
 }
 

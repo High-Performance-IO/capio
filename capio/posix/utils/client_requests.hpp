@@ -66,8 +66,8 @@ class ClientRequests {
 
   protected:
     // the unit tests read the requests, and write the answers of the server
-    CircularBuffer<off_t> _responses; ///< the answers of the server
-    CircularBuffer<char> _requests;   ///< the requests to the server
+    CircularBuffer<off64_t> _responses; ///< the answers of the server
+    CircularBuffer<char> _requests;     ///< the requests to the server
 
   public:
     /**

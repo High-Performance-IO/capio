@@ -87,8 +87,9 @@ endif ()
 add_compile_definitions(CAPIO_VERSION="${CAPIO_FULL_VERSION}")
 
 # The size of the syscall table of the posix component: one past the largest system call number of
-# the kernel headers that CAPIO is built with, which are those the SYS_* constants come from
-IF (CAPIO_BUILD_POSIX)
+# the kernel headers that CAPIO is built with, which are those the SYS_* constants come from.
+# PyCAPIO needs it too, and does not set CAPIO_BUILD_POSIX
+IF (NOT APPLE)
     execute_process(
             COMMAND ${CMAKE_CXX_COMPILER} -E -dM -include asm/unistd.h -x c++ /dev/null
             OUTPUT_VARIABLE CAPIO_UNISTD_MACROS
