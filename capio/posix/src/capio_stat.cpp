@@ -4,7 +4,6 @@
 #include <string>
 
 #include <fcntl.h>
-#include <sys/syscall.h>
 #include <sys/vfs.h>
 
 #include "common/env.hpp"
@@ -12,6 +11,7 @@
 #include "utils/cache.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
+#include "utils/kernel.hpp"
 #include "utils/path_resolver.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
@@ -345,7 +345,7 @@ CPResult_t CapioStat::fstatfs(int fd, [[maybe_unused]] struct statfs *buf) {
     if (!fd_table->isFile(fd)) {
         return CAPIO_TO_KERNEL;
     }
-    MEMORY_MODE({ return syscall_no_intercept(SYS_statfs, PathResolver::capioDir().c_str(), buf); })
+    MEMORY_MODE({ return Kernel::statfs(PathResolver::capioDir().c_str(), buf); })
     FS_MODE({
         // The kernel runs it, once the file is there
         cache->requestConsent(fd_table->path(fd), __FUNCTION__);

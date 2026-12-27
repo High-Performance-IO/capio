@@ -3,11 +3,11 @@
 #include <filesystem>
 
 #include <fcntl.h>
-#include <sys/syscall.h>
 
 #include "common/path.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
+#include "utils/kernel.hpp"
 #include "utils/path_resolver.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
@@ -42,8 +42,8 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
     if (PathResolver::isCapioPath(path)) {
         MEMORY_MODE({
             // Close-on-exec in the kernel too, which then closes it at an exec
-            int fd = static_cast<int>(syscall_no_intercept(SYS_openat, AT_FDCWD, "/dev/null",
-                                                           O_RDONLY | (flags & O_CLOEXEC)));
+            int fd = static_cast<int>(
+                Kernel::openAt(AT_FDCWD, "/dev/null", O_RDONLY | (flags & O_CLOEXEC)));
             if (fd < 0) {
                 ERR_EXIT("capio_open, /dev/null opening");
             }
@@ -55,11 +55,11 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
                     client_requests->createExclusive(fd, path, process_state->applyUmask(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
-                    syscall_no_intercept(SYS_close, fd);
+                    Kernel::close(fd);
                     return CAPIO_TO_KERNEL;
                 }
                 if (return_code == 1) {
-                    syscall_no_intercept(SYS_close, fd);
+                    Kernel::close(fd);
                     return -EEXIST;
                 }
             } else if (create) {
@@ -68,7 +68,7 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
                     client_requests->create(fd, path, process_state->applyUmask(mode));
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
-                    syscall_no_intercept(SYS_close, fd);
+                    Kernel::close(fd);
                     return CAPIO_TO_KERNEL;
                 }
                 if (return_code == 1) {
@@ -79,16 +79,16 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
                 off64_t return_code = client_requests->open(fd, path);
                 if (return_code == CAPIO_REPLY_EXCLUDED) {
                     // excluded from CAPIO: the file is opened on the file system
-                    syscall_no_intercept(SYS_close, fd);
+                    Kernel::close(fd);
                     return CAPIO_TO_KERNEL;
                 }
                 if (return_code == 1) {
-                    syscall_no_intercept(SYS_close, fd);
+                    Kernel::close(fd);
                     return -ENOENT;
                 }
             }
             if ((flags & O_TRUNC) != 0 && client_requests->truncate(fd) < 0) {
-                syscall_no_intercept(SYS_close, fd);
+                Kernel::close(fd);
                 return -EIO;
             }
             int actual_flags = flags & ~O_CLOEXEC;
@@ -107,8 +107,8 @@ CPResult_t CapioOpen::_open(int dirfd, const std::string_view &pathname, int fla
             if (!create && !client_requests->openFs(path)) {
                 return CAPIO_TO_KERNEL;
             }
-            const int new_fd = static_cast<int>(
-                syscall_no_intercept(SYS_openat, dirfd, pathname.data(), flags, mode));
+            const int new_fd =
+                static_cast<int>(Kernel::openAt(dirfd, pathname.data(), flags, mode));
             if (new_fd < 0) {
                 return new_fd;
             }

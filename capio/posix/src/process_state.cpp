@@ -10,23 +10,21 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include <libsyscall_intercept_hook_point.h>
-#include <sys/syscall.h>
-
 #include "calf/SyscallLogger.h"
 #include "common/constants.hpp"
 #include "common/syscall.hpp"
 #include "utils/client_requests.hpp"
+#include "utils/kernel.hpp"
 #include "utils/thread_context.hpp"
 
 ProcessState::ProcessState(const long tid)
     : _fdTable(tid < 0 ? FileDescriptorTable() : FileDescriptorTable(tid)) {
-    const auto mask = static_cast<mode_t>(syscall_no_intercept(SYS_umask, 0));
-    syscall_no_intercept(SYS_umask, mask);
+    const auto mask = static_cast<mode_t>(Kernel::umask(0));
+    Kernel::umask(mask);
     _umask = mask;
 
     const std::unique_ptr<char[]> buf(new char[PATH_MAX]);
-    syscall_no_intercept(SYS_getcwd, buf.get(), PATH_MAX);
+    Kernel::getcwd(buf.get(), PATH_MAX);
     _currentDir = buf.get();
 }
 
@@ -61,8 +59,8 @@ long ProcessState::flushFd(const int fd) const {
     if (!_fdTable.isFile(fd) || (_fdTable.flags(fd) & O_ACCMODE) == O_RDONLY) {
         return 0;
     }
-    long res = syscall_no_intercept(SYS_dup, fd);
-    res = res >= 0 ? syscall_no_intercept(SYS_close, res) : syscall_no_intercept(SYS_fdatasync, fd);
+    long res = Kernel::dup(fd);
+    res      = res >= 0 ? Kernel::close(res) : Kernel::fdatasync(fd);
     return res < 0 && res != -EINTR ? -res : 0; // EINTR: the copy is closed anyway
 }
 

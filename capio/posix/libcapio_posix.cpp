@@ -17,6 +17,7 @@
 
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
+#include "utils/kernel.hpp"
 #include "utils/path_resolver.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
@@ -41,8 +42,7 @@
  */
 extern "C" void *mmap(void *address, size_t length, int protection, int flags, int fd,
                       off_t offset) noexcept {
-    const long result =
-        syscall_no_intercept(SYS_mmap, address, length, protection, flags, fd, offset);
+    const long result = Kernel::mmap(address, length, protection, flags, fd, offset);
     if (result < 0 && result >= -4095) {
         errno = static_cast<int>(-result);
         return MAP_FAILED;
@@ -58,7 +58,7 @@ extern "C" void *mmap(void *address, size_t length, int protection, int flags, i
  * @return zero on success, or -1 with errno set
  */
 extern "C" int munmap(void *address, size_t length) noexcept {
-    const long result = syscall_no_intercept(SYS_munmap, address, length);
+    const long result = Kernel::munmap(address, length);
     if (result < 0 && result >= -4095) {
         errno = static_cast<int>(-result);
         return -1;
@@ -85,8 +85,8 @@ void Interceptor::reportException(const std::exception &exception, const long sy
               << ", arg2:" << arg2 << ", arg3:" << arg3 << ", arg4:" << arg4 << ", arg5: " << arg5
               << ")" << std::endl
               << "|  TID of offending thread: " << ThreadContext::currentTid() << std::endl
-              << "|  PID of offending thread: " << syscall_no_intercept(SYS_getpid) << std::endl
-              << "|  PPID of offending thread: " << syscall_no_intercept(SYS_getppid) << std::endl
+              << "|  PID of offending thread: " << Kernel::getpid() << std::endl
+              << "|  PPID of offending thread: " << Kernel::getppid() << std::endl
               << "|  " << std::endl
               << "|  `" << demangledName(exception) << ": " << exception.what() << std::endl
               << "|" << std::endl
@@ -196,8 +196,7 @@ static __attribute__((constructor)) void init() {
         for (const int fd : fd_table->fds()) {
             struct stat info{};
             const bool writes = (fd_table->flags(fd) & O_ACCMODE) != O_RDONLY &&
-                                syscall_no_intercept(SYS_fstat, fd, &info) == 0 &&
-                                !S_ISDIR(info.st_mode);
+                                Kernel::fstat(fd, &info) == 0 && !S_ISDIR(info.st_mode);
             client_requests->createFs(fd_table->path(fd), fd,
                                       writes ? CAPIO_FS_PRODUCED_IF_NO_PRODUCER
                                              : CAPIO_FS_NOT_PRODUCED);

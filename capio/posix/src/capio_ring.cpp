@@ -6,9 +6,9 @@
 
 #include <fcntl.h>
 #include <sys/mman.h>
-#include <sys/syscall.h>
 
 #include "common/syscall.hpp"
+#include "utils/kernel.hpp"
 
 // IORING_SETUP_NO_SQARRAY is not in older kernel headers
 #ifndef IORING_SETUP_NO_SQARRAY
@@ -17,10 +17,10 @@
 
 CapioRing::Mapping::~Mapping() {
     if (sqRing != nullptr) {
-        syscall_no_intercept(SYS_munmap, sqRing, sqSize);
+        Kernel::munmap(sqRing, sqSize);
     }
     if (sqes != nullptr) {
-        syscall_no_intercept(SYS_munmap, sqes, sqesSize);
+        Kernel::munmap(sqes, sqesSize);
     }
 }
 
@@ -30,8 +30,8 @@ CapioRing::CapioRing(std::shared_ptr<Mapping> mapping, const int flags, const bo
 std::shared_ptr<CapioRing> CapioRing::create(const int ringFd, const io_uring_params &params,
                                              const bool msgRing) {
     return create(params, msgRing, [ringFd](const size_t size, const unsigned long long offset) {
-        const long memory = syscall_no_intercept(SYS_mmap, nullptr, size, PROT_READ | PROT_WRITE,
-                                                 MAP_SHARED | MAP_POPULATE, ringFd, offset);
+        const long memory = Kernel::mmap(nullptr, size, PROT_READ | PROT_WRITE,
+                                         MAP_SHARED | MAP_POPULATE, ringFd, offset);
         return memory < 0 ? nullptr : reinterpret_cast<void *>(memory);
     });
 }

@@ -8,7 +8,6 @@
 #include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 
 #include "common/env.hpp"
@@ -17,6 +16,7 @@
 #include "utils/cache.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
+#include "utils/kernel.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
@@ -52,9 +52,9 @@ CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset) {
         return end;
     }
 
-    const long flags = syscall_no_intercept(SYS_fcntl, fd, F_GETFL);
+    const long flags = Kernel::fcntl(fd, F_GETFL);
     struct stat statbuf{};
-    if (flags < 0 || syscall_no_intercept(SYS_fstat, fd, &statbuf) < 0) {
+    if (flags < 0 || Kernel::fstat(fd, &statbuf) < 0) {
         LOG("fd %d is not an open descriptor", fd);
         return end;
     }
@@ -63,7 +63,7 @@ CPCopyFileRangeEnd_t CapioCopy::gatherEnd(const int fd, loff_t *offset) {
     end.is_dir     = S_ISDIR(statbuf.st_mode);
     end.is_regular = S_ISREG(statbuf.st_mode);
     end.size       = statbuf.st_size;
-    end.position   = offset != nullptr ? *offset : syscall_no_intercept(SYS_lseek, fd, 0, SEEK_CUR);
+    end.position   = offset != nullptr ? *offset : Kernel::lseek(fd, 0, SEEK_CUR);
     LOG("fd %d is a posix fd: flags=%d, is_dir=%s, size=%ld, position=%ld", fd, end.flags,
         end.is_dir ? "true" : "false", end.size, end.position);
     return end;
@@ -87,14 +87,13 @@ off64_t CapioCopy::readEnd(CPCopyFileRangeEnd_t &end, char *buffer, const off64_
         return bytes_read;
     }
     if (end.offset != nullptr) {
-        const long bytes_read =
-            syscall_no_intercept(SYS_pread64, end.fd, buffer, count, end.position);
+        const long bytes_read = Kernel::pread(end.fd, buffer, count, end.position);
         if (bytes_read > 0) {
             end.position += bytes_read;
         }
         return bytes_read;
     }
-    return syscall_no_intercept(SYS_read, end.fd, buffer, count);
+    return Kernel::read(end.fd, buffer, count);
 }
 
 off64_t CapioCopy::writeEnd(CPCopyFileRangeEnd_t &end, const char *buffer, const off64_t count) {
@@ -107,14 +106,13 @@ off64_t CapioCopy::writeEnd(CPCopyFileRangeEnd_t &end, const char *buffer, const
         return count;
     }
     if (end.offset != nullptr) {
-        const long bytes_written =
-            syscall_no_intercept(SYS_pwrite64, end.fd, buffer, count, end.position);
+        const long bytes_written = Kernel::pwrite(end.fd, buffer, count, end.position);
         if (bytes_written > 0) {
             end.position += bytes_written;
         }
         return bytes_written;
     }
-    return syscall_no_intercept(SYS_write, end.fd, buffer, count);
+    return Kernel::write(end.fd, buffer, count);
 }
 
 off64_t CapioCopy::writeAll(CPCopyFileRangeEnd_t &end, const char *buffer, const off64_t count,
@@ -139,7 +137,7 @@ void CapioCopy::unread(CPCopyFileRangeEnd_t &end, const off64_t count) {
     if (end.is_capio || end.offset != nullptr) {
         end.position -= count;
     } else {
-        syscall_no_intercept(SYS_lseek, end.fd, -count, SEEK_CUR);
+        Kernel::lseek(end.fd, -count, SEEK_CUR);
     }
 }
 
@@ -196,8 +194,8 @@ off64_t CapioCopy::throughBuffer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t 
 
     // the buffer is not allocated with new or malloc: for a buffer this large, malloc issues mmap
     // and munmap itself, and those system calls would be intercepted again by CAPIO
-    const long mapping = syscall_no_intercept(SYS_mmap, nullptr, chunk_size, PROT_READ | PROT_WRITE,
-                                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    const long mapping = Kernel::mmap(nullptr, chunk_size, PROT_READ | PROT_WRITE,
+                                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (syscall_error_code(mapping) != 0) {
         LOG("cannot map a buffer of %ld bytes", chunk_size);
         error = -ENOMEM;
@@ -225,7 +223,7 @@ off64_t CapioCopy::throughBuffer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t 
             break;
         }
     }
-    syscall_no_intercept(SYS_munmap, buffer, chunk_size);
+    Kernel::munmap(buffer, chunk_size);
     return copied;
 }
 

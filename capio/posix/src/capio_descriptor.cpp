@@ -8,6 +8,7 @@
 #include "utils/thread_context.hpp"
 
 #include "common/syscall.hpp"
+#include "utils/kernel.hpp"
 #include "utils/types.hpp"
 #include <fcntl.h>
 #include <string>
@@ -26,7 +27,7 @@ CPResult_t CapioDescriptor::dupOnto(const int fd, const int fd2, const int flags
     }
     bool replaced = false;
     long error    = 0;
-    if (fd2_is_capio && syscall_no_intercept(SYS_fcntl, fd, F_GETFD) >= 0) { // else nothing closes
+    if (fd2_is_capio && Kernel::fcntl(fd, F_GETFD) >= 0) { // else nothing closes
         replaced = true;
         MEMORY_MODE({
             cache->flushWrites();
@@ -34,12 +35,8 @@ CPResult_t CapioDescriptor::dupOnto(const int fd, const int fd2, const int flags
         })
         FS_MODE({ error = process_state->flushFd(fd2); })
     }
-#ifdef SYS_dup2
-    const long res = is_dup3 ? syscall_no_intercept(SYS_dup3, fd, fd2, flags)
-                             : syscall_no_intercept(SYS_dup2, fd, fd2);
-#else
-    const long res = syscall_no_intercept(SYS_dup3, fd, fd2, flags);
-#endif
+    // Kernel::dup2 is dup3 with no flags where the architecture has no dup2
+    const long res = is_dup3 ? Kernel::dup3(fd, fd2, flags) : Kernel::dup2(fd, fd2);
     if (res < 0) {
         return res;
     }
@@ -66,8 +63,7 @@ std::unordered_map<std::string, uint64_t> &CapioDescriptor::rwHints() {
 long CapioDescriptor::fcntlDupFd(int fd, int min_fd, bool is_cloexec) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, min_fd=%d, is_cloexec=%d)", fd, min_fd,
               is_cloexec);
-    const long res =
-        syscall_no_intercept(SYS_fcntl, fd, is_cloexec ? F_DUPFD_CLOEXEC : F_DUPFD, min_fd);
+    const long res = Kernel::fcntl(fd, is_cloexec ? F_DUPFD_CLOEXEC : F_DUPFD, min_fd);
     if (res < 0) {
         return res;
     }
@@ -131,7 +127,7 @@ CPResult_t CapioDescriptor::dup(const int fd) {
         FS_MODE({ kernel_copy = true; })
         long res;
         if (kernel_copy) {
-            res = syscall_no_intercept(SYS_dup, fd);
+            res = Kernel::dup(fd);
         } else {
             res = open("/dev/null", O_WRONLY);
             if (res == -1) {
@@ -164,7 +160,7 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
             return CapioDescriptor::fcntlDupFd(fd, static_cast<int>(arg), cmd == F_DUPFD_CLOEXEC);
         }
         if (cmd == F_SETFD) {
-            const long res = syscall_no_intercept(SYS_fcntl, fd, cmd, arg);
+            const long res = Kernel::fcntl(fd, cmd, arg);
             if (res == 0) {
                 fd_table->setCloexec(fd, (arg & FD_CLOEXEC) == FD_CLOEXEC);
             }
@@ -185,7 +181,7 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
 
     case F_SETFD: {
         // The kernel too, which then closes the descriptor at an exec
-        const long res = syscall_no_intercept(SYS_fcntl, fd, cmd, arg);
+        const long res = Kernel::fcntl(fd, cmd, arg);
         if (res == 0) {
             fd_table->setCloexec(fd, (arg & FD_CLOEXEC) == FD_CLOEXEC);
         }
@@ -220,7 +216,7 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
     case F_GETOWN_EX:
     case F_SETOWN_EX:
 #endif
-        return syscall_no_intercept(SYS_fcntl, fd, cmd, arg);
+        return Kernel::fcntl(fd, cmd, arg);
 
     // A lease needs the kernel to tell its holder when another process opens the file, which
     // CAPIO cannot do: no lease is held, and asking for one fails as if the file were open
@@ -253,7 +249,7 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
                        ? 1
                        : 0;
         }
-        return syscall_no_intercept(SYS_fcntl, other, F_GETFD) < 0 ? -EBADF : 0;
+        return Kernel::fcntl(other, F_GETFD) < 0 ? -EBADF : 0;
     }
 #endif
 

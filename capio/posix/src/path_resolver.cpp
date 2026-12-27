@@ -10,12 +10,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <libsyscall_intercept_hook_point.h>
-#include <sys/syscall.h>
-
 #include "calf/SyscallLogger.h"
 #include "common/path.hpp"
 #include "common/syscall.hpp"
+#include "utils/kernel.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
@@ -169,7 +167,7 @@ std::filesystem::path PathResolver::dirPath(const int dirfd) {
     char proclnk[128];
     char dir_pathname[PATH_MAX + 1]{}; // readlink does not terminate it
     sprintf(proclnk, "/proc/self/fd/%d", dirfd);
-    if (syscall_no_intercept(SYS_readlinkat, AT_FDCWD, proclnk, dir_pathname, PATH_MAX) < 0) {
+    if (Kernel::readlinkAt(AT_FDCWD, proclnk, dir_pathname, PATH_MAX) < 0) {
         LOG("failed to readlink\n");
         return {};
     }

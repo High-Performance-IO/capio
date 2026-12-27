@@ -5,13 +5,13 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/uio.h>
 
 #include "common/constants.hpp"
 
 #include "utils/cache.hpp"
 #include "utils/common.hpp"
+#include "utils/kernel.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
@@ -122,7 +122,7 @@ void CapioRead::waitForDataFs(int fd, off64_t offset, off64_t count) {
         return; // not CAPIO, or a writer (fopen(..., "a") seeks to the end)
     }
     if (offset < 0) {
-        offset = std::max<long>(syscall_no_intercept(SYS_lseek, fd, 0, SEEK_CUR), 0);
+        offset = std::max<long>(Kernel::lseek(fd, 0, SEEK_CUR), 0);
     }
     const off64_t end_of_read = count > LLONG_MAX - offset ? LLONG_MAX : offset + count;
     if (cache->hasData(fd, end_of_read)) {
@@ -130,8 +130,7 @@ void CapioRead::waitForDataFs(int fd, off64_t offset, off64_t count) {
     }
     // fstat asks the file system for the size, which is slow on a file that another node is
     // writing: only a call that may have to wait makes it
-    if (struct stat info{};
-        syscall_no_intercept(SYS_fstat, fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+    if (struct stat info{}; Kernel::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
         return; // nothing that streams
     }
     cache->waitForData(fd, end_of_read);

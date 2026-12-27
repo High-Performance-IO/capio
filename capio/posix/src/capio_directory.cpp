@@ -13,6 +13,7 @@
 #include "utils/cache.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
+#include "utils/kernel.hpp"
 #include "utils/path_resolver.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
@@ -57,7 +58,7 @@ CPResult_t CapioDirectory::mkdirAt(int dirfd, const std::string_view &pathname, 
         })
         FS_MODE({
             // Announced once it worked: a failed mkdir must not make a producer
-            const long res = syscall_no_intercept(SYS_mkdirat, dirfd, pathname.data(), mode);
+            const long res = Kernel::mkdirAt(dirfd, pathname.data(), mode);
             if (res == 0) {
                 client_requests->createFs(path, -1, CAPIO_FS_PRODUCED);
             }
@@ -91,8 +92,7 @@ CPResult_t CapioDirectory::rmdir(const std::string_view &pathname) {
 
     if (PathResolver::isCapioPath(path)) {
         FS_MODE({
-            const long res =
-                syscall_no_intercept(SYS_unlinkat, AT_FDCWD, path.c_str(), AT_REMOVEDIR);
+            const long res = Kernel::unlinkAt(AT_FDCWD, path.c_str(), AT_REMOVEDIR);
             if (res == 0 && fd_table->containsPath(path)) {
                 fd_table->removePath(path);
             }
@@ -152,7 +152,7 @@ CPResult_t CapioDirectory::unlinkAbs(const std::filesystem::path &abs_path, bool
         return res;
     })
     FS_MODE({
-        const long res = syscall_no_intercept(SYS_unlinkat, AT_FDCWD, abs_path.c_str(), 0);
+        const long res = Kernel::unlinkAt(AT_FDCWD, abs_path.c_str(), 0);
         if (res == 0 && fd_table->containsPath(abs_path)) {
             fd_table->removePath(abs_path);
         }
@@ -237,8 +237,7 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
         // and tell the server, which moves what it knows about the file to the new name.
         // RENAME_EXCHANGE swaps two files without giving either a new name, so the server is not
         // told.
-        const long res =
-            syscall_no_intercept(SYS_renameat2, olddirfd, oldpath, newdirfd, newpath, flags);
+        const long res = Kernel::renameAt2(olddirfd, oldpath, newdirfd, newpath, flags);
         if (res < 0 || old_path_abs == new_path_abs || (flags & RENAME_EXCHANGE) != 0) {
             return res;
         }
@@ -281,8 +280,7 @@ CPResult_t CapioDirectory::renameAt2(const int olddirfd, const char *oldpath, co
         }
         if ((flags & RENAME_NOREPLACE) != 0 &&
             (new_is_capio ? client_requests->access(new_path_abs) == 0
-                          : syscall_no_intercept(SYS_faccessat, AT_FDCWD, new_path_abs.c_str(),
-                                                 F_OK) == 0)) {
+                          : Kernel::faccessAt(AT_FDCWD, new_path_abs.c_str(), F_OK) == 0)) {
             return -EEXIST;
         }
 
@@ -374,7 +372,7 @@ CPResult_t CapioDirectory::getdents64(const int fd, linux_dirent64 *buffer, cons
 
 void CapioDirectory::followKernelCurrentDir() {
     char buf[PATH_MAX];
-    if (syscall_no_intercept(SYS_getcwd, buf, PATH_MAX) > 0) {
+    if (Kernel::getcwd(buf, PATH_MAX) > 0) {
         process_state->setCurrentDir(buf);
     }
 }
@@ -401,7 +399,7 @@ CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
             if (res == CAPIO_REPLY_EXCLUDED) {
                 // Excluded from CAPIO: the kernel's. By the resolved path, as the kernel stays in
                 // the directory before a chdir into CAPIO_DIR
-                const long ret = syscall_no_intercept(SYS_chdir, path.c_str());
+                const long ret = Kernel::chdir(path.c_str());
                 if (ret == 0) {
                     followKernelCurrentDir();
                 }
@@ -424,7 +422,7 @@ CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
             // A real directory: wait for it, then the kernel changes directory as for any other
             // path
             cache->requestConsent(path, __FUNCTION__);
-            const long ret = syscall_no_intercept(SYS_chdir, pathname.data());
+            const long ret = Kernel::chdir(pathname.data());
             if (ret == 0) {
                 process_state->setCurrentDir(path);
             }
@@ -434,7 +432,7 @@ CPResult_t CapioDirectory::chdir(const std::string_view &pathname) {
 
     // Not a CAPIO path: the kernel changes directory, and CAPIO follows it, since it resolves
     // relative paths against its own working directory.
-    const long ret = syscall_no_intercept(SYS_chdir, pathname.data());
+    const long ret = Kernel::chdir(pathname.data());
     if (ret == 0) {
         followKernelCurrentDir();
     }
@@ -451,7 +449,7 @@ CPResult_t CapioDirectory::fchdir(const int fd) {
         }
     })
     // FS variant: a CAPIO directory is a real one too
-    const long ret = syscall_no_intercept(SYS_fchdir, fd);
+    const long ret = Kernel::fchdir(fd);
     if (ret == 0) {
         followKernelCurrentDir();
     }

@@ -2,10 +2,10 @@
 
 #include <libsyscall_intercept_hook_point.h>
 #include <linux/sched.h>
-#include <sys/syscall.h>
 
 #include "calf/SyscallLogger.h"
 #include "common/syscall.hpp"
+#include "utils/kernel.hpp"
 #include "utils/process_state.hpp"
 
 ThreadContext::ThreadContext(const long tid) : _tid(tid), _cache(tid), _requests(tid) {}
@@ -15,11 +15,11 @@ Cache &ThreadContext::getCache() { return _cache; }
 ClientRequests &ThreadContext::getRequests() { return _requests; }
 
 long ThreadContext::currentTid() {
-    return thread_context != nullptr ? thread_context->_tid : syscall_no_intercept(SYS_gettid);
+    return thread_context != nullptr ? thread_context->_tid : Kernel::gettid();
 }
 
 long ThreadContext::resetTid() {
-    const long tid = syscall_no_intercept(SYS_gettid);
+    const long tid = Kernel::gettid();
     if (thread_context != nullptr) {
         thread_context->_tid = tid;
     }
@@ -36,7 +36,7 @@ void ThreadContext::initialize(const bool wait) {
     syscall_no_intercept_flag = true;
 
     const long tid = resetTid(); // a new thread, or the child of a fork
-    const long pid = syscall_no_intercept(SYS_getpid);
+    const long pid = Kernel::getpid();
 
     const auto capio_app_name = ProcessState::appName();
 
@@ -70,7 +70,7 @@ void ThreadContext::destroy() {
 }
 
 bool ThreadContext::inVforkChild() {
-    return (_process & vforkParent) != 0 && syscall_no_intercept(SYS_gettid) != _vforkParentTid;
+    return (_process & vforkParent) != 0 && Kernel::gettid() != _vforkParentTid;
 }
 
 void ThreadContext::deferSetup(const bool announced) {
@@ -84,14 +84,14 @@ void ThreadContext::noteClone(const unsigned long flags) {
     // runs only after the child has execed or exited
     _announcesChild = (flags & CLONE_VFORK) == 0 && (_process & needsSetup) == 0;
     if ((flags & CLONE_VM) != 0 && (flags & CLONE_THREAD) == 0) {
-        _vforkParentTid = syscall_no_intercept(SYS_gettid);
+        _vforkParentTid = Kernel::gettid();
         _process |= vforkParent;
     }
 }
 
 bool ThreadContext::settle(const bool handled, const bool createsProcess) {
     if ((_process & vforkParent) != 0) {
-        if (syscall_no_intercept(SYS_gettid) != _vforkParentTid) {
+        if (Kernel::gettid() != _vforkParentTid) {
             return false; // the child, until it execs
         }
         _process &= ~vforkParent; // the parent runs again: the child has execed or exited
@@ -125,7 +125,7 @@ void ThreadContext::cloneParent(const long child_tid) {
 }
 
 void ThreadContext::cloneChild() {
-    if (syscall_no_intercept(SYS_getpid) == syscall_no_intercept(SYS_gettid)) {
+    if (Kernel::getpid() == Kernel::gettid()) {
         deferSetup(_announcesChild); // a new process: see the description of the class
         return;
     }
