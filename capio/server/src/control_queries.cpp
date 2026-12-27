@@ -144,7 +144,7 @@ std::string ControlQueries::info() const {
     info.root      = _root.known() ? _root.real("/").string() : std::string{};
     info.uptime_s  = uptime.count();
     info.clients   = _clients.getConnectedPosixClients();
-    info.threads   = _threads.running().size();
+    info.threads   = _threads.waiterSnapshot().size();
     info.files     = _storage.getPaths().size();
     return _serializer.info(info);
 }
@@ -258,7 +258,7 @@ std::string ControlQueries::waiters() const {
     }
     const auto now = std::chrono::steady_clock::now();
     std::vector<ControlSerializer::Waiter> waiters;
-    for (const auto &thread : _threads.running()) {
+    for (const auto &thread : _threads.waiterSnapshot()) {
         const std::chrono::duration<double> since = now - thread.since;
         const auto app                            = apps.find(thread.client);
         ControlSerializer::Waiter one;

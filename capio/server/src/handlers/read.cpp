@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "client-manager/client_manager.hpp"
@@ -135,9 +136,15 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
     if (!(file_complete || CapioCLEngine::get().isFirable(path))) {
         // wait for file to be completed and then do what is done inside handle pending read
         LOG("Data is not available yet. Starting async thread to wait for file availability");
+        auto waiter = storage_manager->waiter(path);
+        if (!waiter) {
+            client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
+            return;
+        }
+        auto guard = std::make_shared<CapioFile::Waiter>(std::move(*waiter));
         thread_manager().startReleasable(
             thread_name("read", path, tid, "its commit"), end_of_file,
-            [waiter = std::make_shared<CapioFile::Waiter>(c_file)]() mutable {
+            [waiter = std::move(guard)]() mutable {
                 waiter->waitForCommit();
                 waiter
                     .reset(); // before the answer: a removal waits for it, with the storage locked
@@ -161,10 +168,15 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
             "it to client",
             sector_not_found ? "no sector holds data at this offset yet"
                              : "the read goes beyond the end of the available sector");
+        auto waiter = storage_manager->waiter(path);
+        if (!waiter) {
+            client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
+            return;
+        }
+        auto guard = std::make_shared<CapioFile::Waiter>(std::move(*waiter));
         thread_manager().startReleasable(
             thread_name("read", path, tid, "its data"), end_of_file,
-            [waiter = std::make_shared<CapioFile::Waiter>(c_file),
-             end    = process_offset + count]() mutable {
+            [waiter = std::move(guard), end = process_offset + count]() mutable {
                 waiter->waitForData(end);
                 waiter.reset(); // see above
             },

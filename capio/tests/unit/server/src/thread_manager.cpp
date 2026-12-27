@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <thread>
 
+#include "storage/capio_file.hpp"
 #include "utils/thread_manager.hpp"
 
 namespace {
@@ -175,10 +176,12 @@ TEST(ThreadManagerTest, AReleasedWaiterDoesNotAnswer) {
     EXPECT_EQ(waiter.client, 7);
     EXPECT_TRUE(waiter.releasable);
     EXPECT_FALSE(waiter.released);
+    EXPECT_EQ(waiter.state, ThreadManager::WaiterState::Active);
     manager.release(waiter.id);
     EXPECT_EQ(releases, 1);
     EXPECT_FALSE(manager.running().at(0).releasable);
     EXPECT_TRUE(manager.running().at(0).released);
+    EXPECT_EQ(manager.running().at(0).state, ThreadManager::WaiterState::Released);
     EXPECT_THROW(manager.release(waiter.id), std::runtime_error); // once only
     wake.set_value();
     EXPECT_TRUE(ends(manager));
@@ -198,6 +201,7 @@ TEST(ThreadManagerTest, AWaiterThatAnswersCannotBeReleased) {
         }));
     answering.get_future().wait();
     EXPECT_FALSE(manager.running().at(0).releasable);
+    EXPECT_EQ(manager.running().at(0).state, ThreadManager::WaiterState::Completed);
     EXPECT_THROW(manager.release(manager.running().at(0).id), std::runtime_error);
     end.set_value();
     EXPECT_TRUE(ends(manager));
@@ -262,6 +266,8 @@ TEST(ThreadManagerTest, RunningSnapshotsAreSafeWhileWaitersAreReleasedAndEnd) {
             for (std::size_t i = 0; i < threads.size(); ++i) {
                 const auto &thread = threads[i];
                 if (thread.id == 0 || (thread.released && thread.releasable) ||
+                    thread.released != (thread.state == ThreadManager::WaiterState::Released) ||
+                    (thread.releasable && thread.state != ThreadManager::WaiterState::Active) ||
                     (i > 0 && threads[i - 1].id >= thread.id)) {
                     ++failures;
                 }
@@ -303,4 +309,56 @@ TEST(ThreadManagerTest, RunningSnapshotsAreSafeWhileWaitersAreReleasedAndEnd) {
     snapshotter.join();
     EXPECT_EQ(failures.load(), 0);
     EXPECT_GT(snapshots.load(), 0);
+}
+
+TEST(ThreadManagerTest, TerminalTransitionsHaveOneWinner) {
+    ThreadManager manager;
+    std::promise<void> wake;
+    ASSERT_TRUE(manager.startWaiter("wait", [&wake] { wake.get_future().wait(); }));
+    const auto id = manager.running().at(0).id;
+
+    EXPECT_TRUE(manager.completeWaiter(id));
+    EXPECT_FALSE(manager.cancelWaiter(id));
+    EXPECT_THROW(manager.release(id), std::runtime_error);
+    wake.set_value();
+    ASSERT_TRUE(ends(manager));
+
+    std::promise<void> cancelled_wake;
+    ASSERT_TRUE(manager.startWaiter("cancelled",
+                                    [&cancelled_wake] { cancelled_wake.get_future().wait(); }));
+    const auto cancelled = manager.running().at(0).id;
+    EXPECT_TRUE(manager.cancelWaiter(cancelled));
+    EXPECT_FALSE(manager.completeWaiter(cancelled));
+    EXPECT_THROW(manager.release(cancelled), std::runtime_error);
+    cancelled_wake.set_value();
+    EXPECT_TRUE(ends(manager));
+}
+
+TEST(ThreadManagerTest, FileTeardownFinishesAStoppedWaitWithoutAnAnswer) {
+    ThreadManager manager;
+    auto *file = new CapioFile;
+    std::promise<void> waiting;
+    auto waiting_future = waiting.get_future();
+    std::atomic<int> answers{0};
+    std::atomic<int> releases{0};
+
+    ASSERT_TRUE(manager.startReleasable(
+        "file wait", [&releases] { ++releases; },
+        [file, &waiting] {
+            CapioFile::Waiter waiter(*file);
+            waiting.set_value();
+            waiter.waitForCommit();
+        },
+        [&answers] { ++answers; }));
+    waiting_future.wait();
+
+    ASSERT_TRUE(manager.stop(0ms));
+    const auto snapshot = manager.running();
+    ASSERT_EQ(snapshot.size(), 1U);
+    EXPECT_EQ(snapshot.front().state, ThreadManager::WaiterState::Cancelled);
+
+    delete file; // wakes the wait and waits for its guard before destroying the CVs
+    EXPECT_TRUE(ends(manager));
+    EXPECT_EQ(answers.load(), 0);
+    EXPECT_EQ(releases.load(), 0);
 }

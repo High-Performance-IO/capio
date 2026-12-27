@@ -10,6 +10,7 @@
  */
 
 #include <thread>
+#include <utility>
 
 #include "calf/StlLogger.h"
 #include "remote/backend.hpp"
@@ -73,8 +74,15 @@ inline void handle_remote_copy_file_range_data(const std::filesystem::path &path
     START_LOG(gettid(), "call(path_in=%s, dest=%s, tid=%d, offset_in=%ld, count=%ld)",
               path_in.c_str(), dest.c_str(), tid, offset_in, count);
 
-    const auto serve = [path_in, dest, tid, fd_in, fd_out, offset_in, offset_out, count] {
-        CapioFile &c_file    = storage_manager->get(path_in);
+    CapioFile &c_file = storage_manager->get(path_in);
+    const auto serve  = [path_in, dest, tid, fd_in, fd_out, offset_in, offset_out, count] {
+        const auto file = storage_manager->tryGet(path_in);
+        if (!file) {
+            serve_remote_copy_file_range_request(tid, fd_in, fd_out, offset_in, offset_out, count,
+                                                 0, 0, true, dest, nullptr);
+            return;
+        }
+        CapioFile &c_file    = file->get();
         const off64_t nbytes = remote_reply_size(c_file, offset_in);
         c_file.useData(offset_in, nbytes, [&](char *data) {
             serve_remote_copy_file_range_request(tid, fd_in, fd_out, offset_in, offset_out, count,
@@ -83,17 +91,24 @@ inline void handle_remote_copy_file_range_data(const std::filesystem::path &path
         });
     };
 
-    const CapioFile &c_file   = storage_manager->get(path_in);
     const bool data_available = offset_in + count <= c_file.getStoredSize();
     if (c_file.isCommitted() || (CapioCLEngine::get().isFirable(path_in) && data_available)) {
         serve();
         return;
     }
     LOG("Waiting on a separate thread for the data of the input");
+    auto waiter = storage_manager->waiter(path_in);
+    if (!waiter) {
+        serve();
+        return;
+    }
     thread_manager().startWaiter(thread_name("copy_file_range", path_in, dest, "its data"),
-                                 [&c_file, offset_in, count, serve] {
-                                     c_file.waitForData(offset_in + count);
-                                     serve();
+                                 [waiter = std::move(*waiter), offset_in, count, serve]() mutable {
+                                     waiter.waitForData(offset_in + count);
+                                     waiter.reset();
+                                     if (!thread_manager().stopped()) {
+                                         serve();
+                                     }
                                  });
 }
 
