@@ -183,6 +183,14 @@ also differ.
   attribute updates. `CommitTracker` owns the atomic open, close, and directory-entry counts and the
   commit/removal threshold predicates. `CapioFile` retains its public API and delegates to these
   classes; it does not own a waiter registry or a waiter state machine.
+- `StorageManager` owns the in-memory path registry and delegates descriptor state to `FdTable`;
+  `FsStorageManager` owns file-system commit/listing state and delegates its process/descriptor
+  paths to `FsFdTable`. The tables do not access server globals. When a compound operation holds
+  both the descriptor and storage locks, it takes the descriptor lock first, as the original managers
+  did. `inspection::FileInfo` and `inspection::FileBytes` are immutable inspection DTOs;
+  `StorageManager` keeps aliases for compatibility. `DirectoryEntryFormatter` owns
+  `linux_dirent64` construction and slicing, including real-directory reads through an explicit real
+  path; registry lookup and commit decisions stay in the managers.
 - `ThreadManager` owns the thread/waiter registry and the `Active -> Completed | Released |
   Cancelled` lifecycle. A terminal transition is synchronized and wins exactly once. `RELEASE`
   answers through its registered callback without terminating the thread; completion and release

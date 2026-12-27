@@ -17,6 +17,7 @@
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
 #include "storage/capio_file.hpp"
+#include "storage/directory_entry_formatter.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
@@ -41,8 +42,6 @@ void StorageManager::addDirectoryEntry(const pid_t tid, const std::filesystem::p
         d_type           = !entry ? DT_UNKNOWN : entry->get().isDirectory() ? DT_DIR : DT_REG;
     }
 
-    linux_dirent64 ld;
-    ld.d_ino = std::hash<std::string>{}(file_path);
     std::filesystem::path file_name;
     if (type == REGULAR_ENTRY) {
         file_name = file_path.filename();
@@ -53,9 +52,8 @@ void StorageManager::addDirectoryEntry(const pid_t tid, const std::filesystem::p
         file_name = "..";
     }
 
-    strcpy(ld.d_name, file_name.c_str());
+    linux_dirent64 ld = DirectoryEntryFormatter::make(file_path, file_name, d_type);
     LOG("FILENAME LD: %s", ld.d_name);
-    ld.d_reclen = sizeof(linux_dirent64);
 
     CapioFile &c_file = get(dir);
     const std::lock_guard directories_lock(_mutex_directories);
@@ -64,7 +62,6 @@ void StorageManager::addDirectoryEntry(const pid_t tid, const std::filesystem::p
         client_manager->registerProducedFile(tid, dir);
         return;
     }
-    ld.d_type = d_type;
     c_file.addDirectoryEntry(ld);
     c_file.markModified();
     c_file.incrementDirectoryFileCount();
@@ -85,12 +82,12 @@ StorageManager::~StorageManager() {
 
     const auto file_descriptors = getFileDescriptors();
 
-    std::lock_guard lg1(_mutex_opened_fd_map);
+    auto fd_lock = _fd_table.lockExclusive();
     std::lock_guard lg2(_mutex_storage);
 
     for (auto &[tid, fds] : file_descriptors) {
         for (const auto &fd : fds) {
-            _removeFromTid(tid, fd);
+            _fd_table._removeFromTid(tid, fd);
         }
     }
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "teardown completed.");
@@ -129,74 +126,37 @@ CapioFile &StorageManager::get(const std::filesystem::path &path) const {
     return const_cast<CapioFile &>(_storage.at(path));
 }
 CapioFile &StorageManager::get(const pid_t pid, const int fd) const {
-    START_LOG(gettid(), "call(pid=%d, fd=%d)", pid, fd);
-    const shared_lock_guard slg(_mutex_opened_fd_map);
-
-    if (_opened_fd_map[pid].find(fd) == _opened_fd_map[pid].end()) {
-        ERR_EXIT("File descriptor %d is not opened for process with tid %d", fd, pid);
-    }
-
-    return *_opened_fd_map[pid][fd]._pointer;
+    return _fd_table.get(pid, fd);
 }
 
 const std::filesystem::path &StorageManager::getPath(const pid_t tid, const int fd) const {
-    static const std::filesystem::path unknown;
-    const shared_lock_guard slg(_mutex_opened_fd_map);
-    // Not operator[]: it would add a descriptor that the client does not have
-    const auto client = _opened_fd_map.find(tid);
-    if (client == _opened_fd_map.end()) {
-        return unknown;
-    }
-    const auto descriptor = client->second.find(fd);
-    return descriptor == client->second.end() ? unknown : descriptor->second._path;
+    return _fd_table.getPath(tid, fd);
 }
 
 std::vector<int> StorageManager::getFileDescriptors(const pid_t tid) const {
-    const shared_lock_guard slg(_mutex_opened_fd_map);
-    std::vector<int> fds;
-    for (const auto &[file_descriptor, _] : _opened_fd_map[tid]) {
-        fds.push_back(file_descriptor);
-    }
-    return fds;
+    return _fd_table.getFileDescriptors(tid);
 }
 
 std::unordered_map<int, std::vector<int>> StorageManager::getFileDescriptors() const {
-    const shared_lock_guard slg(_mutex_opened_fd_map);
-    std::unordered_map<int, std::vector<int>> tid_fd_pairs;
-    for (auto &[thread_id, opened_files] : _opened_fd_map) {
-        for (auto &[file_descriptor, _] : opened_files) {
-            tid_fd_pairs[thread_id].push_back(file_descriptor);
-        }
-    }
-    return tid_fd_pairs;
+    return _fd_table.getFileDescriptors();
 }
 
 off64_t StorageManager::setFileOffset(const pid_t tid, const int fd, const off64_t offset) const {
-    START_LOG(gettid(), "call(tid=%d, fd=%d, offset=%ld)", tid, fd, offset);
-
-    const std::lock_guard lg(_mutex_opened_fd_map);
-    return *_opened_fd_map[tid][fd]._offset = offset;
+    return _fd_table.setFileOffset(tid, fd, offset);
 }
 
 off64_t StorageManager::getFileOffset(const int tid, const int fd) const {
-    const shared_lock_guard slg(_mutex_opened_fd_map);
-    return *_opened_fd_map[tid][fd]._offset;
+    return _fd_table.getFileOffset(tid, fd);
 }
 
 void StorageManager::rename(const std::filesystem::path &oldpath,
                             const std::filesystem::path &newpath) {
     START_LOG(gettid(), "call(oldpath=%s, newpath=%s)", oldpath.c_str(), newpath.c_str());
 
-    const std::lock_guard lg(_mutex_opened_fd_map);
+    auto fd_lock = _fd_table.lockExclusive();
     const std::lock_guard storage_lock(_mutex_storage);
 
-    for (auto &[thread_id, opened_files] : _opened_fd_map) {
-        for (auto &[file_descriptor, capio_file_repr] : opened_files) {
-            if (capio_file_repr._path == oldpath) {
-                capio_file_repr._path = newpath;
-            }
-        }
-    }
+    _fd_table._rename(oldpath, newpath);
 
     auto node  = _storage.extract(oldpath);
     node.key() = newpath;
@@ -272,30 +232,22 @@ CapioFile &StorageManager::_add(const std::filesystem::path &path, bool is_dir, 
 }
 
 void StorageManager::dup(const pid_t tid, const int old_fd, const int new_fd) {
-    START_LOG(gettid(), "call(old_fd=%d, new_fd=%d)", old_fd, new_fd);
-    const std::lock_guard lg(_mutex_opened_fd_map);
-
-    _opened_fd_map[tid][new_fd]._path    = _opened_fd_map[tid][old_fd]._path;
-    _opened_fd_map[tid][new_fd]._pointer = _opened_fd_map[tid][old_fd]._pointer;
-    _opened_fd_map[tid][new_fd]._offset  = _opened_fd_map[tid][old_fd]._offset;
-
-    _opened_fd_map[tid][new_fd]._pointer->open();
-    _opened_fd_map[tid][new_fd]._pointer->addFd(tid, new_fd);
+    _fd_table.dup(tid, old_fd, new_fd);
 }
 
 void StorageManager::clone(const pid_t parent_tid, const pid_t child_tid) {
     START_LOG(gettid(), "call(parent_tid=%d, child_tid=%d)", parent_tid, child_tid);
     const auto file_descriptors = getFileDescriptors(parent_tid);
 
-    std::lock_guard lg_opened_fd_map(_mutex_opened_fd_map);
+    auto fd_lock = _fd_table.lockExclusive();
     std::lock_guard lg_storage(_mutex_storage);
 
     for (const auto &fd : file_descriptors) {
-        const auto path   = _opened_fd_map[parent_tid][fd]._path;
-        const auto offset = *_opened_fd_map[parent_tid][fd]._offset;
+        const auto path   = _fd_table._getPath(parent_tid, fd);
+        const auto offset = _fd_table._getFileOffset(parent_tid, fd);
 
         _addNewFdToStorage(child_tid, fd, path, false);
-        _addNewFdToMap(child_tid, fd, path, offset);
+        _fd_table._add(child_tid, fd, path, &_storage[path], offset);
     }
 }
 
@@ -309,8 +261,8 @@ std::vector<std::filesystem::path> StorageManager::getPaths() const {
     return paths;
 }
 
-std::pair<std::vector<StorageManager::FileInfo>, bool>
-StorageManager::files(const std::string &prefix, const size_t limit) const {
+std::pair<std::vector<inspection::FileInfo>, bool> StorageManager::files(const std::string &prefix,
+                                                                         const size_t limit) const {
     START_LOG(gettid(), "call(prefix=%s, limit=%zu)", prefix.c_str(), limit);
     const shared_lock_guard slg(_mutex_storage); // the files are not removed meanwhile
     std::map<std::string_view, const CapioFile *> first;
@@ -324,7 +276,7 @@ StorageManager::files(const std::string &prefix, const size_t limit) const {
             }
         }
     }
-    std::vector<FileInfo> files;
+    std::vector<inspection::FileInfo> files;
     files.reserve(first.size());
     for (const auto &[path, c_file] : first) {
         off64_t stored = 0;
@@ -338,7 +290,7 @@ StorageManager::files(const std::string &prefix, const size_t limit) const {
     return {std::move(files), more};
 }
 
-std::optional<StorageManager::FileBytes>
+std::optional<inspection::FileBytes>
 StorageManager::peek(const std::string &path, const off64_t offset, const off64_t count) const {
     START_LOG(gettid(), "call(path=%s, offset=%ld, count=%ld)", path.c_str(), offset, count);
     const shared_lock_guard slg(_mutex_storage); // the file is not removed meanwhile
@@ -350,8 +302,8 @@ StorageManager::peek(const std::string &path, const off64_t offset, const off64_
     if (c_file.isDirectory()) {
         throw std::runtime_error(path + " is a directory");
     }
-    return FileBytes{std::max(c_file.getRealFileSize(), c_file.getFileSize()),
-                     c_file.peekData(offset, count)};
+    return inspection::FileBytes{std::max(c_file.getRealFileSize(), c_file.getFileSize()),
+                                 c_file.peekData(offset, count)};
 }
 
 void StorageManager::remove(const std::filesystem::path &name) {
@@ -361,9 +313,9 @@ void StorageManager::remove(const std::filesystem::path &name) {
     const CapioFile &c_file = get(path);
 
     {
-        std::lock_guard lg(_mutex_opened_fd_map);
+        auto fd_lock = _fd_table.lockExclusive();
         for (auto &[tid, fd] : c_file.getFds()) {
-            _removeFromTid(tid, fd);
+            _fd_table._removeFromTid(tid, fd);
         }
     }
 
@@ -372,28 +324,8 @@ void StorageManager::remove(const std::filesystem::path &name) {
         _storage.erase(path);
     }
 }
-void StorageManager::_removeFromTid(const pid_t tid, const int fd) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d)", tid, fd);
-    if (_opened_fd_map[tid][fd]._path.empty()) {
-        LOG("PATH is empty. returning");
-        return;
-    }
-
-    _opened_fd_map[tid][fd]._pointer->removeFd(tid, fd);
-    _opened_fd_map[tid].erase(fd);
-}
-
 void StorageManager::removeFromTid(const pid_t tid, const int fd) {
-    START_LOG(gettid(), "call(tid=%d, fd=%d)", tid, fd);
-    const std::lock_guard lg(_mutex_opened_fd_map);
-    _removeFromTid(tid, fd);
-}
-
-void StorageManager::_addNewFdToMap(const pid_t tid, const int fd,
-                                    const std::filesystem::path &path, off64_t offset) {
-    _opened_fd_map[tid][fd]._path    = path;
-    _opened_fd_map[tid][fd]._pointer = &_storage[path];
-    _opened_fd_map[tid][fd]._offset  = std::make_shared<off64_t>(offset);
+    _fd_table.removeFromTid(tid, fd);
 }
 
 void StorageManager::_addNewFdToStorage(const pid_t tid, const int fd,
@@ -415,8 +347,8 @@ void StorageManager::addFileToTid(const pid_t tid, const int fd, const std::file
     }
 
     {
-        const std::lock_guard lg(_mutex_opened_fd_map);
-        _addNewFdToMap(tid, fd, path, offset);
+        auto fd_lock = _fd_table.lockExclusive();
+        _fd_table._add(tid, fd, path, &_storage[path], offset);
     }
 }
 

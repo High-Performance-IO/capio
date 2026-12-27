@@ -1,4 +1,5 @@
 #include "storage/fs_storage_manager.hpp"
+#include "storage/directory_entry_formatter.hpp"
 #include "utils/fs_root.hpp"
 
 #include <algorithm>
@@ -81,48 +82,6 @@ bool is_directory_committed(const std::filesystem::path &directory) {
         CapioCLEngine::get().setCommitted(directory);
     }
     return entries < 0 || entries >= expected || CapioCLEngine::get().isCommitted(directory);
-}
-
-/// @brief The records of @p entries from @p offset, at most @p count bytes of them, with their
-/// d_off
-std::vector<linux_dirent64> slice(const std::vector<linux_dirent64> &entries, const off64_t offset,
-                                  const off64_t count) {
-    const auto first = std::min(entries.size(), static_cast<size_t>(offset / RECORD));
-    const auto last =
-        std::min(entries.size(), first + static_cast<size_t>(std::max<off64_t>(count, 0) / RECORD));
-    std::vector<linux_dirent64> records(entries.begin() + first, entries.begin() + last);
-    for (size_t i = 0; i < records.size(); ++i) {
-        records[i].d_off = static_cast<off64_t>(first + i + 1) * RECORD;
-    }
-    return records;
-}
-
-/// @brief The entries of @p path as linux_dirent64 records, with "." and ".." but without
-/// CAPIO-CL's token files
-std::vector<linux_dirent64> read_directory(const std::filesystem::path &path) {
-    std::vector<linux_dirent64> records;
-    const auto add = [&records](const std::string &name, const std::filesystem::path &entry) {
-        linux_dirent64 record{};
-        struct stat info{};
-        if (::lstat(entry.c_str(), &info) == 0) {
-            record.d_ino  = info.st_ino;
-            record.d_type = IFTODT(info.st_mode);
-        }
-        record.d_reclen = RECORD;
-        strncpy(record.d_name, name.c_str(), sizeof(record.d_name) - 1);
-        records.push_back(record);
-    };
-    const auto real_path = fs_root().real(path);
-    add(".", real_path);
-    add("..", real_path / "..");
-    std::error_code error;
-    for (std::filesystem::directory_iterator entry(real_path, error), end; !error && entry != end;
-         entry.increment(error)) {
-        if (const std::string name = entry->path().filename(); !is_forbidden_path(name)) {
-            add(name, entry->path());
-        }
-    }
-    return records;
 }
 
 } // namespace
@@ -210,28 +169,20 @@ void FsStorageManager::closed(const pid_t tid, const std::filesystem::path &path
 void FsStorageManager::addFileToPid(const pid_t pid, const int fd,
                                     const std::filesystem::path &path) {
     START_LOG(gettid(), "call(pid=%d, fd=%d, path=%s)", pid, fd, path.c_str());
-    _opened_fd_map[pid][fd] = path;
+    _fd_table.add(pid, fd, path);
 }
 
 void FsStorageManager::dup(const pid_t pid, const int old_fd, const int new_fd) {
     START_LOG(gettid(), "call(pid=%d, old_fd=%d, new_fd=%d)", pid, old_fd, new_fd);
-    if (const auto path = getPath(pid, old_fd); !path.empty() && old_fd != new_fd) {
-        _opened_fd_map[pid][new_fd] = path;
-    }
+    _fd_table.dup(pid, old_fd, new_fd);
 }
 
 std::string FsStorageManager::getPath(const pid_t pid, const int fd) const {
-    const auto process = _opened_fd_map.find(pid);
-    if (process == _opened_fd_map.end()) {
-        return {};
-    }
-    const auto descriptor = process->second.find(fd);
-    return descriptor == process->second.end() ? std::string{} : descriptor->second;
+    return _fd_table.getPath(pid, fd);
 }
 
 bool FsStorageManager::ownsDescriptor(const pid_t pid, const int fd) const {
-    const auto process = _opened_fd_map.find(pid);
-    return process != _opened_fd_map.end() && process->second.count(fd) != 0;
+    return _fd_table.owns(pid, fd);
 }
 
 void FsStorageManager::closed(const pid_t tid, const pid_t pid, const int fd, const int error) {
@@ -240,24 +191,18 @@ void FsStorageManager::closed(const pid_t tid, const pid_t pid, const int fd, co
         const std::lock_guard lock(_listings_mutex);
         _listings.erase({pid, fd});
     }
-    const auto process = _opened_fd_map.find(pid);
-    if (process == _opened_fd_map.end()) {
+    const bool known_process = _fd_table.hasProcess(pid);
+    const auto path          = _fd_table.remove(pid, fd);
+    if (!path) {
+        if (known_process) {
+            LOG("Descriptor %d of process %d is not known", fd, pid);
+        }
         return;
-    }
-    const auto descriptor = process->second.find(fd);
-    if (descriptor == process->second.end()) {
-        LOG("Descriptor %d of process %d is not known", fd, pid);
-        return;
-    }
-    const std::filesystem::path path = descriptor->second;
-    process->second.erase(descriptor);
-    if (process->second.empty()) {
-        _opened_fd_map.erase(process);
     }
     if (error != 0) {
-        closeFailed(tid, path, error);
+        closeFailed(tid, *path, error);
     } else {
-        closed(tid, path);
+        closed(tid, *path);
     }
 }
 
@@ -274,12 +219,7 @@ void FsStorageManager::forgetHistory(const std::string &path) {
     erase_at_or_below(_close_counts, path);
     erase_at_or_below(_failed_closes, path);
     erase_at_or_below(_new_entries, path);
-    for (auto &[pid, descriptors] : _opened_fd_map) {
-        for (auto descriptor = descriptors.begin(); descriptor != descriptors.end();) {
-            descriptor = is_at_or_below(descriptor->second, path) ? descriptors.erase(descriptor)
-                                                                  : std::next(descriptor);
-        }
-    }
+    _fd_table.forgetAtOrBelow(path);
     client_manager->forgetProducedFiles(path);
 }
 
@@ -287,13 +227,7 @@ void FsStorageManager::moveHistory(const std::string &from, const std::string &t
     move_at_or_below(_close_counts, from, to);
     move_at_or_below(_failed_closes, from, to);
     move_at_or_below(_new_entries, from, to);
-    for (auto &[pid, descriptors] : _opened_fd_map) {
-        for (auto &[fd, path] : descriptors) {
-            if (is_at_or_below(path, from)) {
-                path = to + path.substr(from.size());
-            }
-        }
-    }
+    _fd_table.moveAtOrBelow(from, to);
     client_manager->renameProducedFiles(from, to);
 }
 
@@ -414,7 +348,8 @@ void FsStorageManager::serveListing(const pid_t tid, const std::pair<pid_t, int>
 bool FsStorageManager::nextEntries(const std::pair<pid_t, int> key, const std::string &path,
                                    const off64_t offset, const off64_t count, const bool committed,
                                    std::vector<linux_dirent64> &records) {
-    const auto found = read_directory(path); // before the lock: it may be slow
+    // Read before the lock: it may be slow
+    const auto found = DirectoryEntryFormatter::read(fs_root().real(path));
     const std::lock_guard lock(_listings_mutex);
     if (committed && _listings.count(key) == 0) {
         return true; // dropped at its end, after the commit
@@ -425,7 +360,7 @@ bool FsStorageManager::nextEntries(const std::pair<pid_t, int> key, const std::s
             listing.entries.push_back(record);
         }
     }
-    records = slice(listing.entries, offset, count);
+    records = DirectoryEntryFormatter::slice(listing.entries, offset, count);
     if (records.empty()) {
         if (!committed) {
             return false; // no new entry yet
