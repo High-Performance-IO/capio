@@ -12,7 +12,7 @@
 #include <thread>
 #include <vector>
 
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/constants.hpp"
 #include "common/queue.hpp"
 #include "remote/backend.hpp"

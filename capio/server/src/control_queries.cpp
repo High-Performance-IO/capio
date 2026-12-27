@@ -16,7 +16,7 @@
 
 #include "calf/StlLogger.h"
 
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/control.hpp"
 #include "common/path.hpp"
 #include "common/requests.hpp"

@@ -6,7 +6,7 @@
 #include <thread>
 #include <unistd.h>
 
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "remote/backend.hpp"
 #include "remote/handlers/copy_file_range.hpp"
 #include "remote/home_node_service.hpp"

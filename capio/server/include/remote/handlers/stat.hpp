@@ -2,7 +2,7 @@
 #define CAPIO_SERVER_REMOTE_HANDLERS_STAT_HPP
 
 #include "calf/StlLogger.h"
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "remote/backend.hpp"
 #include "remote/remote_replies.hpp"
 #include "remote/requests.hpp"

@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_CLIENT_MANAGER_CLONE_GATE_HPP
-#define CAPIO_SERVER_CLIENT_MANAGER_CLONE_GATE_HPP
+#ifndef CAPIO_SERVER_CLIENT_MANAGER_CLONE_HPP
+#define CAPIO_SERVER_CLIENT_MANAGER_CLONE_HPP
 
 #include <condition_variable>
 #include <mutex>
@@ -33,4 +33,4 @@ class CloneGate {
     void forget(pid_t tid);
 };
 
-#endif // CAPIO_SERVER_CLIENT_MANAGER_CLONE_GATE_HPP
+#endif // CAPIO_SERVER_CLIENT_MANAGER_CLONE_HPP

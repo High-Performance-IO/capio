@@ -15,7 +15,7 @@
 #include "calf/StlLogger.h"
 #include "capiocl.hpp"
 #include "capiocl/engine.h"
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/constants.hpp"
 #include "common/path.hpp"
 #include "utils/capiocl_adapter.hpp"

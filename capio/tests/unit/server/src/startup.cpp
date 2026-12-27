@@ -7,7 +7,7 @@
 #include "capiocl.hpp"
 #include "capiocl/engine.h"
 #include "child.hpp"
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "remote/discovery.hpp"
 #include "remote/home_node_service.hpp"
 #include "storage/fs_storage_manager.hpp"

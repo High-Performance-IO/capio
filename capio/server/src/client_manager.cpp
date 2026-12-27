@@ -1,6 +1,6 @@
 #include <algorithm>
 
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
