@@ -3,12 +3,11 @@
 #include <cstdarg>
 #include <cstdio>
 
-#include <sys/syscall.h>
-
 #include "common/requests.hpp"
 
 #include "calf/SyscallLogger.h"
 #include "common/env.hpp"
+#include "utils/kernel.hpp"
 #include "utils/path_resolver.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
@@ -174,13 +173,13 @@ void ClientRequests::handshake(const long pid, const std::string &app_name, cons
     if (res == CAPIO_REPLY_VARIANT_REFUSED) {
         const auto &message = MEMORY_MODE(CAPIO_REFUSED_MEMORY_CLIENT_MESSAGE)
             FS_MODE(CAPIO_REFUSED_FS_CLIENT_MESSAGE);
-        syscall_no_intercept(SYS_write, STDERR_FILENO, message, sizeof(message) - 1);
-        syscall_no_intercept(SYS_exit_group, EXIT_FAILURE);
+        Kernel::write(STDERR_FILENO, message, sizeof(message) - 1);
+        Kernel::exitGroup(EXIT_FAILURE);
     }
     if (res == CAPIO_REPLY_ROOT_REFUSED) {
-        syscall_no_intercept(SYS_write, STDERR_FILENO, CAPIO_REFUSED_ROOT_CLIENT_MESSAGE,
-                             sizeof(CAPIO_REFUSED_ROOT_CLIENT_MESSAGE) - 1);
-        syscall_no_intercept(SYS_exit_group, EXIT_FAILURE);
+        Kernel::write(STDERR_FILENO, CAPIO_REFUSED_ROOT_CLIENT_MESSAGE,
+                      sizeof(CAPIO_REFUSED_ROOT_CLIENT_MESSAGE) - 1);
+        Kernel::exitGroup(EXIT_FAILURE);
     }
 }
 

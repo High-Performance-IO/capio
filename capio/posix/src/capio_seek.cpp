@@ -1,7 +1,6 @@
 #include "handlers/capio_seek.hpp"
 
 #include <fcntl.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 
 #include "common/constants.hpp"
@@ -10,6 +9,7 @@
 #include "utils/cache.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
+#include "utils/kernel.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
@@ -118,11 +118,11 @@ CPResult_t CapioSeek::lseekFs(int fd, off64_t offset, int whence) {
     if (!looks_for_data) {
         return CAPIO_TO_KERNEL;
     }
-    long res = syscall_no_intercept(SYS_lseek, fd, offset, whence);
+    long res = Kernel::lseek(fd, offset, whence);
     if (res == -ENXIO) {
         // Only a hole so far. Whether data follows is known at the commit.
         CapioRead::waitForDataFs(fd, 0, CAPIO_UNTIL_COMMIT_FS);
-        res = syscall_no_intercept(SYS_lseek, fd, offset, whence);
+        res = Kernel::lseek(fd, offset, whence);
     }
     return res;
 }

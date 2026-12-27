@@ -14,6 +14,7 @@
 #include "utils/cache.hpp"
 #include "utils/common.hpp"
 #include "utils/file_descriptor_table.hpp"
+#include "utils/kernel.hpp"
 #include "utils/thread_context.hpp"
 
 std::shared_ptr<CapioRing> CapioUring::findRing(const int fd) {
@@ -131,8 +132,7 @@ bool CapioUring::hasMsgRing(const int ringFd) {
     constexpr unsigned OPS = 64;
     alignas(io_uring_probe) char buffer[sizeof(io_uring_probe) + OPS * sizeof(io_uring_probe_op)]{};
     auto *probe = reinterpret_cast<io_uring_probe *>(buffer);
-    if (syscall_no_intercept(SYS_io_uring_register, ringFd, IORING_REGISTER_PROBE, probe, OPS) <
-        0) {
+    if (Kernel::ioUringRegister(ringFd, IORING_REGISTER_PROBE, probe, OPS) < 0) {
         return false;
     }
     return probe->last_op >= IORING_OP_MSG_RING &&
@@ -151,14 +151,14 @@ CPResult_t CapioUring::ioUringSetup(const unsigned entries, io_uring_params *par
         LOG("rejecting setup: flags=0x%x", params->flags);
         return -EINVAL;
     }
-    const long fd = syscall_no_intercept(SYS_io_uring_setup, entries, params);
+    const long fd = Kernel::ioUringSetup(entries, params);
     if (fd < 0) {
         return fd;
     }
     const auto ring =
         CapioRing::create(static_cast<int>(fd), *params, hasMsgRing(static_cast<int>(fd)));
     if (ring == nullptr) {
-        syscall_no_intercept(SYS_close, fd);
+        Kernel::close(fd);
         return -ENOMEM;
     }
     fd_table->addObject(static_cast<int>(fd), ring, true);
@@ -186,20 +186,18 @@ CPResult_t CapioUring::ioUringEnter(const int ringFd, const unsigned toSubmit,
     std::unique_lock lock(ring->lock());
     gate(*ring, toSubmit);
     if (!(flags & IORING_ENTER_GETEVENTS)) {
-        return syscall_no_intercept(SYS_io_uring_enter, ringFd, toSubmit, minComplete, flags, arg,
-                                    argSize);
+        return Kernel::ioUringEnter(ringFd, toSubmit, minComplete, flags, arg, argSize);
     }
     // The kernel takes the SQEs with the lock held, and waits without it: the SQEs of another
     // thread are then not taken, nor are CAPIO's own run, in between
-    const long submitted =
-        syscall_no_intercept(SYS_io_uring_enter, ringFd, toSubmit, 0,
-                             flags & ~(IORING_ENTER_GETEVENTS | IORING_ENTER_EXT_ARG), 0, 0);
+    const long submitted = Kernel::ioUringEnter(
+        ringFd, toSubmit, 0, flags & ~(IORING_ENTER_GETEVENTS | IORING_ENTER_EXT_ARG), 0, 0);
     lock.unlock();
     if (submitted != static_cast<long>(toSubmit)) {
         return submitted; // an error, or SQEs the kernel did not take: it does not wait either
     }
     // The SQEs are taken: if the wait is cut short, what the call gives is still their number
-    syscall_no_intercept(SYS_io_uring_enter, ringFd, 0, minComplete, flags, arg, argSize);
+    Kernel::ioUringEnter(ringFd, 0, minComplete, flags, arg, argSize);
     return submitted;
 }
 

@@ -11,6 +11,7 @@
 #include "utils/cache.hpp"
 #include "utils/client_requests.hpp"
 #include "utils/common.hpp"
+#include "utils/kernel.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
@@ -24,8 +25,7 @@ void CapioProcess::closeAllFs() {
 bool CapioProcess::isLastThreadFs() {
     struct stat tasks{};
     // a directory has a link for each subdirectory, plus two
-    return syscall_no_intercept(SYS_newfstatat, AT_FDCWD, "/proc/self/task", &tasks, 0) == 0 &&
-           tasks.st_nlink <= 3;
+    return Kernel::fstatAt(AT_FDCWD, "/proc/self/task", &tasks, 0) == 0 && tasks.st_nlink <= 3;
 }
 
 void CapioProcess::exitThread(const bool whole_process) {
@@ -54,7 +54,7 @@ void CapioProcess::exitThread(const bool whole_process) {
 
 CPResult_t CapioProcess::fork() {
 #ifdef SYS_fork
-    auto pid = static_cast<pid_t>(syscall_no_intercept(SYS_fork));
+    auto pid = static_cast<pid_t>(Kernel::fork());
     if (pid == 0) {
         ThreadContext::resetTid(); // the child has the id of its parent until here
     }
@@ -107,7 +107,7 @@ CPResult_t CapioProcess::execve() {
     // Nothing is closed before the exec works. The snapshot tells the program after it which
     // descriptors the kernel closed (close-on-exec), and that program tells the server.
     for (const int fd : fd_table->fds()) {
-        const long fd_flags = syscall_no_intercept(SYS_fcntl, fd, F_GETFD);
+        const long fd_flags = Kernel::fcntl(fd, F_GETFD);
         if (fd_flags < 0) { // closed by a call CAPIO does not handle yet
             fd_table->remove(fd);
         } else {
@@ -121,7 +121,7 @@ CPResult_t CapioProcess::execve() {
     })
     // Named after the process: after the exec, its only thread has the process id, whichever
     // thread called it
-    fd_table->createSnapshot(syscall_no_intercept(SYS_getpid));
+    fd_table->createSnapshot(Kernel::getpid());
 
     return CAPIO_TO_KERNEL;
 }
@@ -137,7 +137,7 @@ CPResult_t CapioProcess::exitGroup() {
 }
 
 CPResult_t CapioProcess::umask(const mode_t mask) {
-    const long previous = syscall_no_intercept(SYS_umask, mask);
+    const long previous = Kernel::umask(mask);
     process_state->setUmask(mask);
     return previous;
 }

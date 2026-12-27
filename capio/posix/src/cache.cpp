@@ -14,6 +14,7 @@
 #include "common/requests.hpp"
 #include "common/syscall.hpp"
 #include "utils/client_requests.hpp"
+#include "utils/kernel.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
 
@@ -266,7 +267,7 @@ void ConsentRequestCache::consent_request(const std::filesystem::path &path,
 #ifdef SYS_statx
         // NFS may still have the size from before the wait cached
         struct statx fresh{};
-        capio_syscall(SYS_statx, AT_FDCWD, path.c_str(), AT_STATX_FORCE_SYNC, STATX_SIZE, &fresh);
+        Kernel::statx(AT_FDCWD, path.c_str(), AT_STATX_FORCE_SYNC, STATX_SIZE, &fresh);
 #endif
         received_consents.emplace(path);
     }
@@ -284,7 +285,7 @@ void ReadCacheFS::read(const int fd, const off64_t end_of_read) {
 #ifdef SYS_statx
     // NFS may still have the old size cached, and would answer end of file
     struct statx fresh{};
-    capio_syscall(SYS_statx, fd, "", AT_EMPTY_PATH | AT_STATX_FORCE_SYNC, STATX_SIZE, &fresh);
+    Kernel::statx(fd, "", AT_EMPTY_PATH | AT_STATX_FORCE_SYNC, STATX_SIZE, &fresh);
 #endif
 }
 

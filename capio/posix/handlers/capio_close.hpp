@@ -1,8 +1,6 @@
 #ifndef CAPIO_POSIX_HANDLERS_CAPIO_CLOSE_HPP
 #define CAPIO_POSIX_HANDLERS_CAPIO_CLOSE_HPP
 
-#include <sys/syscall.h>
-
 #include "utils/types.hpp"
 
 /**

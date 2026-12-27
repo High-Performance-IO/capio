@@ -10,11 +10,9 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 
-#include <libsyscall_intercept_hook_point.h>
-#include <sys/syscall.h>
-
 #include "common/constants.hpp"
 #include "common/path.hpp"
+#include "utils/kernel.hpp"
 
 std::string FileDescriptorTable::snapshotPath(const long tid) {
     return SHM_SNAPSHOT_PREFIX + std::to_string(tid);
@@ -25,31 +23,29 @@ size_t FileDescriptorTable::snapshotLength(const size_t count) {
 }
 
 void *FileDescriptorTable::mapSnapshot(const long fd, const size_t length, const int protection) {
-    const long address =
-        syscall_no_intercept(SYS_mmap, nullptr, length, protection, MAP_SHARED, fd, 0);
+    const long address = Kernel::mmap(nullptr, length, protection, MAP_SHARED, fd, 0);
     // An address of user space is never negative: a negative result is -errno
     return address < 0 ? nullptr : reinterpret_cast<void *>(address);
 }
 
 void FileDescriptorTable::removeSnapshot(const std::string &path) {
-    syscall_no_intercept(SYS_unlinkat, AT_FDCWD, path.c_str(), 0);
+    Kernel::unlinkAt(AT_FDCWD, path.c_str(), 0);
 }
 
 FileDescriptorTable::FileDescriptorTable(const long tid) {
     const auto path = snapshotPath(tid);
-    const long file =
-        syscall_no_intercept(SYS_openat, AT_FDCWD, path.c_str(), O_RDONLY | O_CLOEXEC);
+    const long file = Kernel::openAt(AT_FDCWD, path.c_str(), O_RDONLY | O_CLOEXEC);
     if (file < 0) {
         return;
     }
     removeSnapshot(path); // read once: a later exec writes its own
     struct stat info{};
     void *memory = nullptr;
-    if (syscall_no_intercept(SYS_fstat, file, &info) == 0 &&
+    if (Kernel::fstat(file, &info) == 0 &&
         static_cast<size_t>(info.st_size) >= sizeof(SnapshotHeader)) {
         memory = mapSnapshot(file, info.st_size, PROT_READ);
     }
-    syscall_no_intercept(SYS_close, file);
+    Kernel::close(file);
     if (memory == nullptr) {
         return;
     }
@@ -72,7 +68,7 @@ FileDescriptorTable::FileDescriptorTable(const long tid) {
             }
         }
     }
-    syscall_no_intercept(SYS_munmap, memory, info.st_size);
+    Kernel::munmap(memory, info.st_size);
 }
 
 void FileDescriptorTable::createSnapshot(const long tid) const {
@@ -89,17 +85,16 @@ void FileDescriptorTable::createSnapshot(const long tid) const {
         return;
     }
     const auto length = snapshotLength(files);
-    const long file =
-        syscall_no_intercept(SYS_openat, AT_FDCWD, path.c_str(),
-                             O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    const long file = Kernel::openAt(AT_FDCWD, path.c_str(), O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC,
+                                     S_IRUSR | S_IWUSR);
     if (file < 0) {
         return;
     }
     void *memory = nullptr;
-    if (syscall_no_intercept(SYS_ftruncate, file, length) == 0) {
+    if (Kernel::ftruncate(file, length) == 0) {
         memory = mapSnapshot(file, length, PROT_READ | PROT_WRITE);
     }
-    syscall_no_intercept(SYS_close, file);
+    Kernel::close(file);
     if (memory == nullptr) {
         removeSnapshot(path);
         return;
@@ -126,7 +121,7 @@ void FileDescriptorTable::createSnapshot(const long tid) const {
         entry.path[PATH_MAX - 1] = '\0';
         ++i;
     }
-    syscall_no_intercept(SYS_munmap, memory, length);
+    Kernel::munmap(memory, length);
 }
 
 void FileDescriptorTable::_remove(const int fd) {
@@ -231,7 +226,7 @@ void FileDescriptorTable::remove(const int fd) {
 long FileDescriptorTable::close(const int fd, const std::function<void(long result)> &announce) {
     const std::lock_guard lock(mutex());
     _remove(fd);
-    const long result = syscall_no_intercept(SYS_close, fd);
+    const long result = Kernel::close(fd);
     if (announce) {
         announce(result);
     }
@@ -242,11 +237,7 @@ long FileDescriptorTable::closeRange(const unsigned first, const unsigned last,
                                      const unsigned flags,
                                      const std::function<void(int fd)> &announce) {
     const std::lock_guard lock(mutex());
-#ifdef SYS_close_range
-    const long result = syscall_no_intercept(SYS_close_range, first, last, flags);
-#else
-    const long result = -ENOSYS;
-#endif
+    const long result = Kernel::closeRange(first, last, flags);
     if (result < 0) {
         return result;
     }

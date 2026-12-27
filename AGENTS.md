@@ -140,10 +140,17 @@ also differ.
   through its caches and the server; in the FS variant the kernel opens, reads and writes the real
   files and CAPIO coordinates producers and commits via `*_fs` requests and `CAPIO_FS_*` flags.
 - **For new code, no re-entrant libc syscalls inside `capio/posix`.** Never call libc wrappers
-  (`open`, `close`, `read`, `stat`, `realpath`, ...) that invoke intercepted system calls: call
-  `syscall_no_intercept(SYS_...)` directly (or `capio_syscall` in `capio/common`), and wrap
-  unavoidable libc helpers such as `realpath` with `syscall_no_intercept_flag`. Legacy violations
-  remain debt; do not copy them into new code.
+  (`open`, `close`, `read`, `stat`, `realpath`, ...) that invoke intercepted system calls: call the
+  member of `Kernel` (`utils/kernel.hpp`) of that system call (or `capio_syscall` in
+  `capio/common`), and wrap unavoidable libc helpers such as `realpath` with
+  `syscall_no_intercept_flag`. Legacy violations remain debt; do not copy them into new code.
+- `Kernel` has one typed static member for each system call that the posix component makes to the
+  kernel itself, which returns the result or the negated errno, as `syscall_no_intercept` does.
+  `src/kernel.cpp` makes them with `syscall_no_intercept`: no other file of `capio/posix` calls it
+  with a `SYS_*` number. A new system call gets a member there. A program that runs the handlers
+  without intercepting system calls (PyCAPIO, on macOS) builds its own source file of the class
+  instead, so the members say nothing of the system they run on. A guard on a `SYS_*` number that
+  only picks the call (`dup2`, `close_range`) is in the member, not at the call site.
 - **Fork and clone hooks must not allocate:** glibc holds its malloc lock across `fork()`. A forked
   child defers its `ThreadContext` setup until its first handled system call (`ThreadContext::settle`),
   and a `vfork` or `posix_spawn` child runs in its parent's memory and TLS, so its calls go straight
