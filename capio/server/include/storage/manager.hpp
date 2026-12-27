@@ -143,6 +143,16 @@ class StorageManager {
     std::optional<std::reference_wrapper<CapioFile>>
     tryGet(const std::filesystem::path &path) const;
 
+    /**
+     * @brief Construct a wait guard while holding the storage lock
+     * @param path virtual path of the file
+     * @return a guard for the file, or an empty optional if the path is absent
+     *
+     * The guard keeps the file and its synchronization state alive after the storage lock is
+     * released. The caller must reset it before looking the path up again.
+     */
+    [[nodiscard]] std::optional<CapioFile::Waiter> waiter(const std::filesystem::path &path) const;
+
     /// @brief A key no virtual path can name (they all start with "/"), for a file that lost its
     /// name but may still be open
     static std::string namelessKey();

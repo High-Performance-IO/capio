@@ -98,24 +98,57 @@ struct ThreadLabel {
  * tell which wait is stuck, and the control service lists them.
  *
  * A waiter started with startReleasable() can be released: its client gets an answer now, and what
- * the thread waits for does not matter any more.
+ * the thread waits for does not matter any more. Every waiter has one synchronized lifecycle:
+ * Active, Completed, Released, or Cancelled. stop() cancels active waiters without terminating
+ * their threads. running() and waiterSnapshot() return immutable DTO snapshots.
  *
  * One thread per wait, not a pool: a waiter can wait forever, so a bounded pool would make the
  * other waits queue behind it, and hang clients that have nothing to do with it.
  */
 class ThreadManager {
   public:
-    enum class Kind { WAITER, TASK };
+    /// @brief The kind of work owned by a registry entry
+    enum class Kind {
+        WAITER, ///< a wait that may answer a client
+        TASK    ///< work that stop() waits for
+    };
 
-    /// @brief A thread running
+    /// @brief The synchronized lifecycle of a waiter
+    enum class WaiterState {
+        Active,    ///< the condition has not produced a terminal outcome
+        Completed, ///< the normal wait completed and may answer
+        Released,  ///< RELEASE answered the client
+        Cancelled  ///< teardown cancelled the wait
+    };
+
+    /// @brief An immutable snapshot of a registry entry
     struct Running {
-        Kind kind;
-        std::string name; ///< see thread_name()
-        std::chrono::steady_clock::time_point since;
-        std::uint64_t id; ///< its number, for release()
-        pid_t client;     ///< the client that it answers, -1 if none
-        bool releasable;  ///< whether release() can answer its client
-        bool released;    ///< whether release() did
+        const Kind kind;                                   ///< whether this is a waiter or a task
+        const std::string name;                            ///< see thread_name()
+        const std::chrono::steady_clock::time_point since; ///< start time
+        const std::uint64_t id;                            ///< its number, for release()
+        const pid_t client;                                ///< the client answered, -1 if none
+        const bool releasable;                             ///< whether RELEASE can answer
+        const bool released;                               ///< whether RELEASE answered
+        const WaiterState state;                           ///< lifecycle at the snapshot
+
+        /**
+         * @brief Copy registry fields into an immutable DTO
+         * @param kind whether this is a waiter or a task
+         * @param name thread label
+         * @param since start time
+         * @param id registry identifier
+         * @param client client answered by the thread
+         * @param releasable whether RELEASE can answer
+         * @param released whether RELEASE answered
+         * @param state lifecycle at the snapshot
+         */
+        Running(const Kind kind, std::string name,
+                const std::chrono::steady_clock::time_point since, const std::uint64_t id,
+                const pid_t client, const bool releasable, const bool released,
+                const WaiterState state)
+            : kind(kind), name(std::move(name)), since(since), id(id), client(client),
+              releasable(releasable), released(released), state(state) {}
     };
 
     /**
@@ -159,8 +192,8 @@ class ThreadManager {
     }
 
     /**
-     * @brief Run @p wait, then @p answer, on a thread. release() can answer the client before:
-     * then @p answer never runs, so that the client gets one answer.
+     * @brief Run @p wait, then @p answer, on a thread. release() or stop() can finish the wait
+     * before: then @p answer never runs, so that the client gets at most one answer.
      * @param label the name of the thread, and its client: see thread_name()
      * @param released answers the client when the thread is released, as the server does when there
      * is nothing to wait for. It does not wait
@@ -192,9 +225,11 @@ class ThreadManager {
     void setMaxPollInterval(const std::chrono::milliseconds max) { _max_poll_interval = max; }
 
     /**
-     * @brief For the shutdown: start no more threads, wait at most @p timeout for the tasks
-     * running, then log every thread still running. The waiters are not waited for. Called from a
-     * thread of the manager (a fault in it), that thread is not waited for.
+     * @brief For the shutdown: start no more threads, cancel active waiters, wait at most @p
+     * timeout for the tasks running, then log every thread still running. The waiters are not
+     * waited for. Called from a thread of the manager (a fault in it), that thread is not waited
+     * for.
+     * @param timeout maximum time to wait for tasks
      * @return whether every task finished
      */
     bool stop(std::chrono::milliseconds timeout);
@@ -203,10 +238,38 @@ class ThreadManager {
     [[nodiscard]] bool stopped() const;
 
     /// @brief The threads running now, oldest first
+    /// @return immutable snapshots of all registry entries
     [[nodiscard]] std::vector<Running> running() const;
+
+    /// @brief An immutable snapshot of the registry, oldest first
+    /// @return immutable snapshots of all registry entries
+    [[nodiscard]] std::vector<Running> waiterSnapshot() const;
+
+    /**
+     * @brief Complete an active waiter without running its answer
+     * @param id the number of the waiter
+     * @return true if this call won the transition to Completed
+     */
+    [[nodiscard]] bool completeWaiter(std::uint64_t id);
+
+    /**
+     * @brief Cancel an active waiter without terminating its thread
+     * @param id the number of the waiter
+     * @return true if this call won the transition to Cancelled
+     *
+     * The owner of the wait must wake it; cancellation changes only the registry state.
+     */
+    [[nodiscard]] bool cancelWaiter(std::uint64_t id);
 
     /**
      * @brief Answer the client of a waiter now. The thread still waits, and then ends.
+     * @param id the number of the waiter, from running()
+     * @throws std::runtime_error If it cannot be released: the message tells why.
+     */
+    void releaseWaiter(std::uint64_t id);
+
+    /**
+     * @brief Compatibility name for releaseWaiter()
      * @param id the number of the waiter, from running()
      * @throws std::runtime_error If it cannot be released: the message tells why.
      */
@@ -216,8 +279,14 @@ class ThreadManager {
     mutable std::mutex _mutex;
     std::condition_variable _task_ended;
     /// @brief A thread running, and how to release it
-    struct Thread : Running {
-        std::function<void()> on_release; ///< empty if it cannot be released, or not any more
+    struct Thread {
+        Kind kind;                                   ///< whether this is a waiter or a task
+        std::string name;                            ///< see thread_name()
+        std::chrono::steady_clock::time_point since; ///< start time
+        std::uint64_t id;                            ///< registry identifier
+        pid_t client;                                ///< client answered by the thread
+        WaiterState state = WaiterState::Active;     ///< synchronized lifecycle
+        std::function<void()> on_release;            ///< empty after release or completion
     };
     std::map<std::uint64_t, Thread> _running;
     std::uint64_t _next_id = 1;
@@ -235,8 +304,12 @@ class ThreadManager {
     /// @brief Register a thread about to start. @return its id, or 0 if the manager is stopped
     std::uint64_t enter(Kind kind, ThreadLabel label, std::function<void()> on_release);
 
-    /// @brief Called by a waiter before it answers: from now on it cannot be released
-    /// @return false if it was released, and must not answer
+    /**
+     * @brief Claim the normal answer of the calling waiter
+     * @return true only when this call won Active -> Completed
+     *
+     * Released and Cancelled waiters do not run the normal answer.
+     */
     bool claimAnswer();
 
     /// @brief Forget the thread @p id: it ended, or it could not start

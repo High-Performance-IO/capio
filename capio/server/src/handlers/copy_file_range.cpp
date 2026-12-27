@@ -5,6 +5,7 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 
 #include "client-manager/manager.hpp"
 #include "remote/backend.hpp"
@@ -37,13 +38,26 @@ void handle_local_copy_file_range(const CSCopyFileRange_t &copy, const bool is_p
     }
     LOG("Waiting on a separate thread for the %s of the input",
         wait_for_commit ? "commit" : "data");
+    auto waiter = storage_manager->waiter(copy.path_in);
+    if (!waiter) {
+        client_manager->replyToClient(copy.tid, 0);
+        return;
+    }
     thread_manager().startWaiter(thread_name("copy_file_range", copy.path_in, copy.tid,
                                              (wait_for_commit ? "its commit" : "its data")),
-                                 [&c_file_in, copy, wait_for_commit] {
+                                 [waiter = std::move(*waiter), copy, wait_for_commit]() mutable {
                                      if (wait_for_commit) {
-                                         c_file_in.waitForCommit();
+                                         waiter.waitForCommit();
                                      } else {
-                                         c_file_in.waitForData(copy.offset_in + copy.count);
+                                         waiter.waitForData(copy.offset_in + copy.count);
+                                     }
+                                     waiter.reset();
+                                     if (thread_manager().stopped()) {
+                                         return;
+                                     }
+                                     if (!storage_manager->tryGet(copy.path_in)) {
+                                         client_manager->replyToClient(copy.tid, 0);
+                                         return;
                                      }
                                      copy_file_range_data(copy);
                                  });

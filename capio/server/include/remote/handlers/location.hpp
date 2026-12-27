@@ -249,6 +249,7 @@ inline void remote_rename_reply_handler(const RemoteRequest &request) {
 
 /// Commit a file held here when CAPIO-CL says it was committed elsewhere. CAPIO-CL has no
 /// notification, so a waiter polls it.
+/// @param path virtual path of the file to watch
 inline void watch_commit(const std::filesystem::path &path) {
     thread_manager().startWaiter(thread_name("commit", path, backend->get_node_name(), "CAPIO-CL"),
                                  [path] {
@@ -257,18 +258,21 @@ inline void watch_commit(const std::filesystem::path &path) {
                                      // stops
                                      auto backoff = thread_manager().pollBackoff();
                                      while (!thread_manager().stopped()) {
-                                         const auto c_file = storage_manager->tryGet(path);
-                                         if (!c_file) {
+                                         auto waiter = storage_manager->waiter(path);
+                                         if (!waiter) {
                                              return;
                                          }
-                                         if (c_file->get().isCommitted()) {
+                                         if (waiter->file().isCommitted()) {
+                                             waiter->reset();
                                              return; // by its close
                                          }
                                          if (CapioCLEngine::get().isCommitted(path)) {
-                                             c_file->get().setCommitted();
-                                             c_file->get().dump();
+                                             waiter->file().setCommitted();
+                                             waiter->file().dump();
+                                             waiter->reset();
                                              return;
                                          }
+                                         waiter->reset();
                                          backoff.wait();
                                      }
                                  });

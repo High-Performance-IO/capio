@@ -137,18 +137,56 @@ class CapioFile {
      * so that it is not removed, but one that was released (ThreadManager::release()) may close it.
      */
     class Waiter {
-        const CapioFile &_file;
+        const CapioFile *_file; ///< file whose synchronization state is kept alive
+        bool _active = true;    ///< whether this guard owns the file wait count
 
       public:
-        /// @param file the file: it is not destroyed before this object
+        /**
+         * @param file the file: it is not destroyed before this object
+         */
         explicit Waiter(const CapioFile &file);
+
+        /**
+         * @brief Transfer the wait count to another thread
+         * @param other guard whose ownership is transferred
+         */
+        Waiter(Waiter &&other) noexcept;
         ~Waiter();
         Waiter(const Waiter &)            = delete;
         Waiter &operator=(const Waiter &) = delete;
+        Waiter &operator=(Waiter &&)      = delete;
 
-        /// @brief Wait until the file is committed, or removed
+        /**
+         * @brief Release the file wait count before another operation
+         *
+         * A reset guard is inert and cannot be used for another wait.
+         */
+        void reset();
+
+        /**
+         * @brief Access the file kept alive by this guard for mutation
+         * @return the guarded file
+         * @throws std::logic_error If this is a moved-from or reset guard
+         */
+        CapioFile &file();
+
+        /**
+         * @brief Access the file kept alive by this guard
+         * @return the guarded file
+         * @throws std::logic_error If this is a moved-from or reset guard
+         */
+        const CapioFile &file() const;
+
+        /**
+         * @brief Wait until the file is committed, or removed
+         * @throws std::logic_error If this is a moved-from guard
+         */
         void waitForCommit() const;
-        /// @brief Wait until the file has data up to @p offset, or is committed, or removed
+        /**
+         * @brief Wait until the file has data up to @p offset, or is committed, or removed
+         * @param offset first byte that must be available
+         * @throws std::logic_error If this is a moved-from guard
+         */
         void waitForData(off64_t offset) const;
     };
 
@@ -253,11 +291,11 @@ class CapioFile {
     /** @return isCommitted(), without waiting for a thread that receives data of the file. */
     [[nodiscard]] bool isCommittedNow() const { return _committed; }
 
-    /** @brief Blocks the calling thread until setCommitted() is called. */
+    /** @brief Blocks until setCommitted() is called or the file is removed. */
     void waitForCommit() const;
 
     /**
-     * @brief Blocks until the requested offset is within a valid sector.
+     * @brief Blocks until the requested offset is available, committed, or the file is removed.
      * @param offset The file offset to wait for.
      */
     void waitForData(long offset) const;
