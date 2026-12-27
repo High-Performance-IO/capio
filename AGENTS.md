@@ -176,6 +176,13 @@ also differ.
   classes use explicit dependencies and do not access server global pointers; `ClientManager` keeps
   the public API used by the request handlers. With control disabled, `ClientHistory` returns before
   taking its history lock, constructing or allocating a deque, or reading a timestamp.
+- `CapioFile` keeps the file buffer, path, waiter synchronization, and sector mutex. `SectorMap`
+  owns the sparse `[start, end)` ranges and their merge and seek algorithms, but the containing file
+  synchronizes access so compound buffer and directory critical sections keep their lock order.
+  `FileMetadata` owns and synchronizes the `struct stat`, including its default initialization and
+  attribute updates. `CommitTracker` owns the atomic open, close, and directory-entry counts and the
+  commit/removal threshold predicates. `CapioFile` retains its public API and delegates to these
+  classes; it does not own a waiter registry or a waiter state machine.
 - The server never reads the `CAPIO_DIR` environment variable, and file-operation requests always
   carry virtual paths (`/` is `CAPIO_DIR`), never client-side `CAPIO_DIR` prefixes. Only the posix
   component knows `CAPIO_DIR` (`PathResolver::capioDir`), and a path that a client sends is CAPIO's
