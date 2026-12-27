@@ -1,4 +1,4 @@
-#include "control/control_commands.hpp"
+#include "control/commands.hpp"
 
 #include <algorithm>
 #include <sstream>

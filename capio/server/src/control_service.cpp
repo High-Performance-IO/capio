@@ -1,4 +1,4 @@
-#include "control/control_service.hpp"
+#include "control/service.hpp"
 
 #include <arpa/inet.h>
 #include <array>
@@ -16,8 +16,8 @@
 #include "calf/StlLogger.h"
 
 #include "common/control.hpp"
-#include "control/control_dispatcher.hpp"
-#include "control/control_serializer.hpp"
+#include "control/dispatcher.hpp"
+#include "control/serializer.hpp"
 #include "remote/backend.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"

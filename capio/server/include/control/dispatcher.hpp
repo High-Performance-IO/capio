@@ -1,13 +1,13 @@
-#ifndef CAPIO_SERVER_CONTROL_CONTROL_DISPATCHER_HPP
-#define CAPIO_SERVER_CONTROL_CONTROL_DISPATCHER_HPP
+#ifndef CAPIO_SERVER_CONTROL_DISPATCHER_HPP
+#define CAPIO_SERVER_CONTROL_DISPATCHER_HPP
 
 #include <chrono>
 #include <string>
 
-#include "control/control_commands.hpp"
-#include "control/control_queries.hpp"
-#include "control/control_relay.hpp"
-#include "control/control_serializer.hpp"
+#include "control/commands.hpp"
+#include "control/queries.hpp"
+#include "control/relay.hpp"
+#include "control/serializer.hpp"
 
 namespace capiocl::engine {
 class Engine;
@@ -24,8 +24,14 @@ class ThreadManager;
 /**
  * @brief Parses control envelopes and routes them to queries, commands, or another server.
  *
+ * The envelope is "<code> <target> <arguments>". A target other than this server is relayed before
+ * local dispatch. Local requests are parsed once and then routed to ControlQueries or
+ * ControlCommands; exceptions become error replies with the same protocol and node fields.
+ *
  * The dispatcher owns the relay and the three request components. It is the only control component
- * that interprets a request code and target; ControlService only authenticates monitor frames.
+ * that interprets a request code and target; ControlService only authenticates monitor frames. The
+ * managers are borrowed for the dispatcher's lifetime and are initialized before it is attached.
+ * When the control service is disabled, no dispatcher is constructed.
  */
 class ControlDispatcher {
     ControlRelay _relay;           ///< requests and replies of other servers
@@ -56,6 +62,11 @@ class ControlDispatcher {
 
     /**
      * @brief Parse and run one control request
+     *
+     * A target other than this server is relayed before local dispatch. Local request codes are
+     * mapped to ControlQueries or ControlCommands, and exceptions are converted to error replies.
+     * payload_bytes is used by PROBE and by relay framing.
+     *
      * @param request "<code> <target> <arguments>"
      * @param payload_bytes bytes received with the request from another server
      * @return the JSON reply; invalid requests and exceptions become error replies
@@ -72,4 +83,4 @@ class ControlDispatcher {
     ControlCommands &commands() { return _commands; }
 };
 
-#endif // CAPIO_SERVER_CONTROL_CONTROL_DISPATCHER_HPP
+#endif // CAPIO_SERVER_CONTROL_DISPATCHER_HPP

@@ -1,4 +1,4 @@
-#include "control/control_relay.hpp"
+#include "control/relay.hpp"
 
 #include <stdexcept>
 #include <vector>
@@ -7,8 +7,8 @@
 
 #include "common/constants.hpp"
 #include "common/requests.hpp"
-#include "control/control_dispatcher.hpp"
-#include "control/control_serializer.hpp"
+#include "control/dispatcher.hpp"
+#include "control/serializer.hpp"
 #include "remote/backend.hpp"
 #include "remote/requests.hpp"
 #include "utils/thread_manager.hpp"
