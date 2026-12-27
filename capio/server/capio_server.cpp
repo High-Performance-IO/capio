@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <list>
+#include <memory>
 #include <semaphore.h>
 #include <sstream>
 #include <string>
@@ -26,11 +27,13 @@
 #include "client-manager/client_manager.hpp"
 #include "client-manager/request_manager.hpp"
 #include "common/requests.hpp"
-#include "control/control_service.hpp"
+#include "control/dispatcher.hpp"
+#include "control/service.hpp"
 #include "remote/backend.hpp"
 #include "remote/discovery.hpp"
 #include "storage/capio_file.hpp"
 #include "utils/common.hpp"
+#include "utils/fs_root.hpp"
 #include "utils/thread_manager.hpp"
 #include "utils/types.hpp"
 
@@ -107,6 +110,15 @@ int main(int argc, char **argv) {
     StorageManager::make();
     FsStorageManager::make();
     ClientManager::make();
+
+    // The request components need the managers, so they are made only after those managers exist.
+    // ControlService was made above only to validate the optional control configuration early.
+    if (control_service != nullptr) {
+        control_service->setDispatcher(std::make_unique<ControlDispatcher>(
+            *backend, *client_manager, *storage_manager, *home_node_service, thread_manager(),
+            RuntimeConfiguration::get(), *capio_cl_engine, fs_root(),
+            RuntimeConfiguration::get().getControlRelayTimeout(), control_service->startTime()));
+    }
 
     setup_signal_handlers();
 

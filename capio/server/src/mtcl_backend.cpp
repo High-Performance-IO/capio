@@ -1,5 +1,5 @@
 #include "common/control.hpp"
-#include "control/control_service.hpp"
+#include "control/service.hpp"
 #include "remote/backend/mtcl.hpp"
 #include "remote/discovery.hpp"
 #include "remote/remote_replies.hpp"

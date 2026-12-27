@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <netinet/in.h>
 #include <stdexcept>
 #include <sys/socket.h>
@@ -11,15 +12,23 @@
 #include <unistd.h>
 
 #include "child.hpp"
+#include "client-manager/client_manager.hpp"
 #include "common/control.hpp"
 #include "common/platform.hpp"
 #include "common/requests.hpp"
-#include "control/control_service.hpp"
+#include "control/dispatcher.hpp"
+#include "control/service.hpp"
 #include "remote/backend/mtcl.hpp"
+#include "remote/home_node_service.hpp"
 #include "remote/remote_replies.hpp"
+#include "storage/manager.hpp"
 #include "test_backend.hpp"
+#include "utils/fs_root.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
+#include "utils/thread_manager.hpp"
+
+extern capiocl::engine::Engine *capio_cl_engine;
 
 /*
  * Peers connect to the address in the token a server advertises. When CAPIO_MTCL_ADVERTISE_HOST
@@ -151,7 +160,11 @@ class MonitoredServer {
     explicit MonitoredServer(const std::string &port) : _backend("TCP", port, 1000000) {
         RuntimeConfiguration::set(
             RuntimeConfiguration(std::nullopt, {"capio.control.token=secret"}));
-        control_service = new ControlService();
+        control_service = new ControlService(_backend, RuntimeConfiguration::get());
+        control_service->setDispatcher(std::make_unique<ControlDispatcher>(
+            _backend, *client_manager, *storage_manager, *home_node_service, thread_manager(),
+            RuntimeConfiguration::get(), *capio_cl_engine, fs_root(),
+            RuntimeConfiguration::get().getControlRelayTimeout(), control_service->startTime()));
         control_service->start();
         _listener = std::thread([this] {
             // no message of a monitor is a request of a server

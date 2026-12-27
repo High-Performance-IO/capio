@@ -224,8 +224,12 @@ also differ.
 - Each tailnet server keeps its identity in its own directory under `state_dir`, which may be on a file
   system that the servers share: two servers never use the same identity.
 - The control service (`capio/server/include/control/`) is off by default (`capio.control.enabled`), and a
-  server that does not enable it does no extra work for it. Its requests stay in their own classes
-  (`ControlService`, `ControlRequests`, `ControlRelay`), and are not client requests.
+  server that does not enable it does no extra work for it. Connection lifecycle and authentication stay
+  in `ControlService`; dispatching, queries, commands, and serialization are separate classes
+  (`ControlDispatcher`, `ControlQueries`, `ControlCommands`, and `ControlSerializer`), with `ControlRelay`
+  for other servers. These are not client requests. Their headers use short names under
+  `capio/server/include/control/`: `commands.hpp`, `dispatcher.hpp`, `queries.hpp`, `serializer.hpp`,
+  `relay.hpp`, and `service.hpp`.
 - A server relays the control requests for another one over the backend (`ControlRelay`). Only the thread of
   the monitor waits for the reply: the remote listener never does. The server that gets the request does
   not ask for the token, as it trusts the other servers.

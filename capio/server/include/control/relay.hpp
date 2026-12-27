@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_CONTROL_CONTROL_RELAY_HPP
-#define CAPIO_SERVER_CONTROL_CONTROL_RELAY_HPP
+#ifndef CAPIO_SERVER_CONTROL_RELAY_HPP
+#define CAPIO_SERVER_CONTROL_RELAY_HPP
 
 #include <chrono>
 #include <condition_variable>
@@ -8,17 +8,22 @@
 #include <optional>
 #include <string>
 
+class Backend;
+class ControlDispatcher;
+class ThreadManager;
+
 /**
- * @brief Carries control requests to the other servers over the backend, and their replies back, so
- * that a monitor that reaches one server reaches them all.
+ * @brief Carries control requests to other servers over the backend, and their replies back.
  *
  * A request goes as CAPIO_SERVER_REQUEST_CONTROL "<id> <payload bytes> <request>", followed by the
- * payload if there is one (a probe of the link). The other server runs it, and answers with
- * CAPIO_SERVER_REQUEST_CONTROL_REPLY "<id> <bytes>", followed by the JSON of the reply. ask() waits
- * on the thread that calls it. The remote listener never waits: it only hands the replies over with
- * answer().
+ * payload if there is one. The other server runs it and answers with
+ * CAPIO_SERVER_REQUEST_CONTROL_REPLY "<id> <bytes>", followed by the JSON reply. Request ids are
+ * allocated under _mutex. ask() waits on _changed with the configured timeout; answer() completes
+ * exactly one waiter, and stop() wakes every waiter with an error. The backend is borrowed and must
+ * outlive the relay. The remote listener only calls answer(); it never waits for a reply itself.
  */
 class ControlRelay {
+    Backend &_backend;                        ///< backend used to send requests and payloads
     const std::chrono::milliseconds _timeout; ///< how long ask() waits for a reply
 
     std::mutex _mutex;                ///< protects what follows
@@ -29,8 +34,12 @@ class ControlRelay {
     std::map<long, std::optional<std::string>> _waiting;
 
   public:
-    /// @param timeout how long ask() waits for a reply
-    explicit ControlRelay(std::chrono::milliseconds timeout);
+    /**
+     * @brief Create a control relay
+     * @param backend backend used to contact other servers
+     * @param timeout how long ask() waits for a reply
+     */
+    ControlRelay(Backend &backend, std::chrono::milliseconds timeout);
 
     ControlRelay(const ControlRelay &)            = delete;
     ControlRelay &operator=(const ControlRelay &) = delete;
@@ -59,16 +68,22 @@ class ControlRelay {
     void stop();
 
     /**
-     * @brief Run a request that another server relayed here and send it the reply, on a task of the
-     * thread manager: the request may itself wait for other servers. A server whose control service
-     * is off answers that it is.
+     * @brief Run a request that another server relayed here and send it the reply
+     *
+     * The request runs on a task of @p threads because it may itself wait for other servers. A null
+     * @p dispatcher denotes a server whose control service is off; it answers that it is disabled.
+     *
+     * @param dispatcher dispatcher of this server, or null when the control service is disabled
+     * @param backend backend used to send the reply
+     * @param threads thread manager used to run the request
      * @param source the node name of the server that sent it
      * @param id the id of the request on @p source
      * @param request the request
      * @param payload_bytes how many bytes came with it
      */
-    static void serve(const std::string &source, long id, const std::string &request,
+    static void serve(ControlDispatcher *dispatcher, Backend &backend, ThreadManager &threads,
+                      const std::string &source, long id, const std::string &request,
                       long payload_bytes);
 };
 
-#endif // CAPIO_SERVER_CONTROL_CONTROL_RELAY_HPP
+#endif // CAPIO_SERVER_CONTROL_RELAY_HPP

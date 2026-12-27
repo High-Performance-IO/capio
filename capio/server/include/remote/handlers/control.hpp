@@ -6,11 +6,13 @@
 
 #include "calf/StlLogger.h"
 
-#include "control/control_relay.hpp"
-#include "control/control_service.hpp"
+#include "control/dispatcher.hpp"
+#include "control/relay.hpp"
+#include "control/service.hpp"
 #include "remote/backend.hpp"
 #include "remote/requests.hpp"
 #include "utils/server_state.hpp"
+#include "utils/thread_manager.hpp"
 
 /// @brief A control request that another server relays: "<id> <payload bytes> <request>", followed
 /// by the payload, which is only counted
@@ -24,7 +26,10 @@ inline void remote_control_handler(const RemoteRequest &request) {
         return;
     }
     discard_file(request.get_source(), payload_bytes);
-    ControlRelay::serve(request.get_source(), id, request.get_content() + start, payload_bytes);
+    ControlDispatcher *dispatcher =
+        control_service == nullptr ? nullptr : control_service->dispatcher();
+    ControlRelay::serve(dispatcher, *backend, thread_manager(), request.get_source(), id,
+                        request.get_content() + start, payload_bytes);
 }
 
 /// @brief The reply to a control request that this server relayed: "<id> <bytes>", followed by its
@@ -38,7 +43,9 @@ inline void remote_control_reply_handler(const RemoteRequest &request) {
     }
     std::string reply(static_cast<size_t>(size), '\0');
     backend->recv_file(reply.data(), size, request.get_source());
-    if (control_service == nullptr || !control_service->relay().answer(id, std::move(reply))) {
+    ControlDispatcher *dispatcher =
+        control_service == nullptr ? nullptr : control_service->dispatcher();
+    if (dispatcher == nullptr || !dispatcher->relay().answer(id, std::move(reply))) {
         LOG("nobody waits for the control reply %ld", id);
     }
 }
