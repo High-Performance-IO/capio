@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstring>
 #include <functional>
 #include <future>
@@ -293,7 +294,7 @@ TEST(ThreadManagerTest, RunningSnapshotsAreSafeWhileWaitersAreReleasedAndEnd) {
             ++failures;
         }
         wake.set_value();
-        if (!ends(manager) || answers != 1) {
+        if (!ends(manager) || answers.load() != 1) {
             ++failures;
         }
     }
