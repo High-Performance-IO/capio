@@ -13,7 +13,8 @@ concurrency:
 permissions:
   contents: read
 # The stages run one after the other, and a failure stops the ones that follow:
-#   1. unit-tests, macos-unit-tests, docker-check, multinode-tests, tailnet-tests
+#   1. unit-tests, docker-check, multinode-tests, tailnet-tests
+#      (macos-unit-tests is temporarily disabled while macOS runners are scarce)
 #   2. coverage
 #   3. format-check, codespell-check
 #   4. doxygen, sanitizers, memory-allocator-benchmark
@@ -250,11 +251,11 @@ jobs:
           if-no-files-found: error
 
   # Only the server, its unit tests and the allocator benchmark are built on macOS (no POSIX
-  # interception library). Runs on the latest available macOS runner only.
+  # interception library). Temporarily disabled while macOS runners are scarce.
   macos-unit-tests:
     name: "Build and test the server on macOS"
     needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ false }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -455,7 +456,7 @@ jobs:
   # ----------------------------------------------------------------------------
   coverage:
     name: "Upload coverage to Codecov"
-    needs: [ unit-tests, macos-unit-tests, docker-check, multinode-tests, tailnet-tests ]
+    needs: [ unit-tests, docker-check, multinode-tests, tailnet-tests ]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

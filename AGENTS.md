@@ -16,7 +16,8 @@ when it writes or changes code. The file is a work in progress: it grows as more
   system calls (`SYS_open`, `SYS_fork`, `SYS_unlink`, ...) or newer kernel headers without guards
   (`CAPIO_HAS_IO_URING`, `CLOSE_RANGE_CLOEXEC`).
 - `capio_server`, `capio_server_unit_tests` and `capio_memory_allocator_benchmark` also build and
-  run on macOS, where `CAPIO_BUILD_POSIX` defaults to `OFF`; CI runs `macos-unit-tests` there.
+  run on macOS, where `CAPIO_BUILD_POSIX` defaults to `OFF`. CI currently skips `macos-unit-tests`
+  while macOS runners are scarce; the job remains in the workflow but is excluded from `coverage.needs`.
   The code is written with the calls and the names of Linux. `capio/common/platform.hpp` translates to
   macOS those that it lacks, or that behave in another way there (`shm_open`, `sem_wait`, `mremap`,
   `eventfd`, `gettid`, `off64_t`, ...), and adds nothing on Linux. A file that uses one of them includes
