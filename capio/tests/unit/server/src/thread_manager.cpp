@@ -241,3 +241,65 @@ TEST(ThreadManagerTest, AReleaseThatRacesWithTheAnswerAnswersOnce) {
     }
     RecordProperty("released", released);
 }
+
+TEST(ThreadManagerTest, RunningSnapshotsAreSafeWhileWaitersAreReleasedAndEnd) {
+    ThreadManager manager;
+    std::atomic<bool> done{false};
+    std::atomic<int> snapshots{0};
+    std::atomic<int> failures{0};
+    std::promise<void> snapshot_started;
+    auto snapshot_started_future = snapshot_started.get_future();
+    std::thread snapshotter([&] {
+        const auto initial = manager.running();
+        if (!initial.empty()) {
+            ++failures;
+        }
+        ++snapshots;
+        snapshot_started.set_value();
+        while (!done.load()) {
+            const auto threads = manager.running();
+            for (std::size_t i = 0; i < threads.size(); ++i) {
+                const auto &thread = threads[i];
+                if (thread.id == 0 || (thread.released && thread.releasable) ||
+                    (i > 0 && threads[i - 1].id >= thread.id)) {
+                    ++failures;
+                }
+            }
+            ++snapshots;
+        }
+    });
+    snapshot_started_future.wait();
+
+    for (int i = 0; i < 100; ++i) {
+        std::promise<void> wake;
+        auto wake_future = wake.get_future().share();
+        std::atomic<int> answers{0};
+        if (!manager.startReleasable(
+                "snapshot", [&answers] { ++answers; }, [wake_future] { wake_future.wait(); },
+                [&answers] { ++answers; })) {
+            ++failures;
+            break;
+        }
+        const auto threads = manager.running();
+        if (threads.size() != 1) {
+            ++failures;
+            wake.set_value();
+            ends(manager);
+            break;
+        }
+        try {
+            manager.release(threads.front().id);
+        } catch (const std::runtime_error &) {
+            ++failures;
+        }
+        wake.set_value();
+        if (!ends(manager) || answers != 1) {
+            ++failures;
+        }
+    }
+
+    done = true;
+    snapshotter.join();
+    EXPECT_EQ(failures.load(), 0);
+    EXPECT_GT(snapshots.load(), 0);
+}

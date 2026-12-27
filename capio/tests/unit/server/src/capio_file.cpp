@@ -9,6 +9,8 @@ extern StorageManager *storage_manager;
 extern Backend *backend;
 
 #include <algorithm>
+#include <atomic>
+#include <future>
 #include <gtest/gtest.h>
 #include <thread>
 #include <vector>
@@ -581,4 +583,42 @@ TEST(CapioFileTest, anEmptyReadFromANodeRecordsAnEmptyRange) {
 
     EXPECT_EQ(file.getSectorEnd(8), 8);
     file.useData(8, 0, [](const char *data) { EXPECT_EQ(data, nullptr); });
+}
+
+TEST(CapioFileTest, DestructionEndsAWaiterWaitingForCommit) {
+    auto *file = new CapioFile;
+    std::promise<void> waiting;
+    auto waiting_future = waiting.get_future();
+    std::atomic<bool> returned{false};
+    std::thread waiter([&] {
+        CapioFile::Waiter wait(*file);
+        waiting.set_value();
+        wait.waitForCommit();
+        returned = true;
+    });
+    waiting_future.wait();
+
+    delete file;
+    waiter.join();
+
+    EXPECT_TRUE(returned.load());
+}
+
+TEST(CapioFileTest, DestructionEndsAWaiterWaitingForData) {
+    auto *file = new CapioFile;
+    std::promise<void> waiting;
+    auto waiting_future = waiting.get_future();
+    std::atomic<bool> returned{false};
+    std::thread waiter([&] {
+        CapioFile::Waiter wait(*file);
+        waiting.set_value();
+        wait.waitForData(1);
+        returned = true;
+    });
+    waiting_future.wait();
+
+    delete file;
+    waiter.join();
+
+    EXPECT_TRUE(returned.load());
 }
