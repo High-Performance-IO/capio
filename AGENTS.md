@@ -170,6 +170,12 @@ also differ.
   `src/handlers/`). Existing client request handlers in `handlers.hpp` are free functions
   (`*_handler`) from before the class rule: new subsystems follow the class rules above, while edits
   to existing handler files match their surroundings unless refactoring them.
+- The client manager keeps live-client and producer tracking in `ClientManager`. `ClientHistory`
+  owns the optional bounded history, `CloneGate` owns clone continuation synchronization, and
+  `ClientChannels` owns the shared request queue and per-client data and reply queues. The extracted
+  classes use explicit dependencies and do not access server global pointers; `ClientManager` keeps
+  the public API used by the request handlers. With control disabled, `ClientHistory` returns before
+  taking its history lock, constructing or allocating a deque, or reading a timestamp.
 - The server never reads the `CAPIO_DIR` environment variable, and file-operation requests always
   carry virtual paths (`/` is `CAPIO_DIR`), never client-side `CAPIO_DIR` prefixes. Only the posix
   component knows `CAPIO_DIR` (`PathResolver::capioDir`), and a path that a client sends is CAPIO's

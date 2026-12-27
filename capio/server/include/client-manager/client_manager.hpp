@@ -1,10 +1,7 @@
 #ifndef CLIENT_MANAGER_HPP
 #define CLIENT_MANAGER_HPP
 
-#include <chrono>
-#include <condition_variable>
-#include <deque>
-#include <optional>
+#include <filesystem>
 #include <shared_mutex>
 #include <string>
 #include <sys/stat.h>
@@ -14,83 +11,37 @@
 
 #include "calf/StlLogger.h"
 
-#include "common/queue.hpp"
-
-/// @brief What a client is
-struct ClientInfo {
-    pid_t tid;            ///< the thread
-    pid_t pid;            ///< its process
-    std::string app_name; ///< the name of its app
-    char variant = 0;     ///< CAPIO_VARIANT_MEMORY or CAPIO_VARIANT_FS, 0 if not known
-};
+#include "client-manager/client_channels.hpp"
+#include "client-manager/client_history.hpp"
+#include "client-manager/clone_gate.hpp"
 
 /// @brief A client that is connected
 struct ConnectedClient : ClientInfo {
     std::vector<std::string> produced; ///< the files that it produces
 };
 
-/// @brief A client that connected, and may have left
-struct PastClient : ClientInfo {
-    std::chrono::system_clock::time_point connected;                   ///< its handshake
-    std::optional<std::chrono::system_clock::time_point> disconnected; ///< when it left
-};
-
 /**
  * @brief Class to handle libcapio_posix clients applications
  */
 class ClientManager {
-
-    /**
-     * Request and Response buffer variables
-     */
-    CircularBuffer<char> requests;
-    std::unordered_map<int, CircularBuffer<off64_t>> responses;
-    /// @brief Replies (shared) also come from threads other than the request thread, which adds
-    /// and removes clients (unique): a client is removed only once its replies are written.
-    mutable std::shared_mutex responses_mutex;
+    ClientChannels _channels; ///< shared request queues and per-client data and reply queues
 
     /// @brief default app name
     const std::string default_app_name = CAPIO_DEFAULT_APP_NAME;
 
-    /**
-     * Data buffers variables
-     */
-    struct ClientDataBuffers {
-        SPSCQueue ClientToServer;
-        SPSCQueue ServerToClient;
-
-        /// @brief Constructor for struct so that try_emplace can be called with no explicit call to
-        /// new()
-        ClientDataBuffers(const std::string &clientToServerName,
-                          const std::string &serverToClientName, const std::string &workflow_name);
-    };
-
-    std::unordered_map<long, ClientDataBuffers> data_buffers;
-    std::unordered_map<int, const std::string> app_names;
-
-    std::unordered_map<pid_t, ClientInfo> _clients; ///< tid -> the client
+    std::unordered_map<int, const std::string> app_names; ///< application names by thread
+    std::unordered_map<pid_t, ClientInfo> _clients;       ///< tid -> the client
 
     /// @brief The clients that connected, oldest first. Only the control service reads it: without
     /// it, it stays empty
-    std::deque<PastClient> _history;
-    const bool _keep_history; ///< whether the control service is on
-    /// @brief The most clients that _history remembers: it forgets the oldest
-    static constexpr size_t _HISTORY_SIZE = 4096;
+    ClientHistory _history;
 
-    /// @brief Protects _clients, _history and files_created_by_producer from the threads of the
-    /// control service, which read them (shared) while the request thread changes them (unique).
+    /// @brief Protects _clients and files_created_by_producer from the threads of the control
+    /// service, which read them (shared) while the request thread changes them (unique).
     /// The request thread reads them without it
     mutable std::shared_mutex _clients_mutex;
 
-    /// @brief Write in the history that client @p tid left; _clients_mutex is held
-    void _closeHistory(pid_t tid);
-
-    /**
-     * Variables to handle the init process after a SYS_clone occurs
-     */
-    std::mutex mutex_thread_allowed_to_continue;
-    std::vector<int> thread_allowed_to_continue;
-    std::condition_variable cv_thread_allowed_to_continue;
+    CloneGate _clone_gate; ///< continuation synchronization after SYS_clone
 
     /**
      * Files that are produced by a given pid. Used for Commit On Termination fallback rule
@@ -105,16 +56,14 @@ class ClientManager {
     mutable std::unordered_map<std::string, std::unordered_set<std::string>>
         files_created_by_app_name;
 
-    /// @brief Write the @p size bytes of @p reply to the reply queue of @p tid
-    /// @return false if the client is gone: the reply is dropped
-    bool _reply(pid_t tid, const void *reply, size_t size);
-
   public:
     /// @brief Create the server client manager.
     static void make();
 
+    /// @brief Construct the manager with the current workflow and control configuration
     ClientManager();
 
+    /// @brief Destroy the manager and release its owned shared-memory queues
     ~ClientManager();
 
     /**
@@ -148,13 +97,15 @@ class ClientManager {
      * @param offset
      * @return false if the client is gone: the reply is dropped
      */
-    bool replyToClient(pid_t tid, off64_t offset) { return _reply(tid, &offset, sizeof(offset)); }
+    bool replyToClient(pid_t tid, off64_t offset) {
+        return _channels.replyToClient(tid, &offset, sizeof(offset));
+    }
 
     /// @brief Answer a stat of client @p tid. Only st_size, st_mode, st_uid, st_gid and the times
     /// are set: a st_size of -1 (no such file) or CAPIO_REPLY_EXCLUDED means the others are not.
     /// @return false if the client is gone
     bool replyToClient(pid_t tid, const struct stat &statbuf) {
-        return _reply(tid, &statbuf, sizeof(statbuf));
+        return _channels.replyToClient(tid, &statbuf, sizeof(statbuf));
     }
 
     /**
