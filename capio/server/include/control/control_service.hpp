@@ -5,38 +5,37 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
 #include <thread>
 
-#include "control/control_relay.hpp"
-#include "control/control_requests.hpp"
+class Backend;
+class ControlDispatcher;
+class RuntimeConfiguration;
 
 /**
- * @brief The control service of a server: where a monitor (capio-tools) connects to watch it. It is
- * optional (capio.control.enabled): when it is off the server never makes one, so it opens no
- * socket, starts no thread, and adds nothing to the path of a request.
+ * @brief Owns monitor connections and their authentication for the optional control service.
  *
- * A monitor reaches it over the backend. With the tailnet backend the service listens inside the
- * tailnet (capio.control.tailnet_port), where a monitor is one more node. The MTCL backend accepts
- * the monitors itself, and hands each one over with connect(). With the other backends no monitor
- * can connect. A connection sends frames of requests, and gets a frame with the reply of each (see
- * common/control.hpp). The first request is HELLO with the token (capio.control.token); a
- * connection that does not send it is closed.
+ * The service is off by default (capio.control.enabled): when it is off no service, dispatcher, or
+ * control thread is made. A monitor reaches it over the backend. With the tailnet backend the
+ * service listens inside the tailnet (capio.control.tailnet_port); with MTCL the backend hands each
+ * monitor over with connect(). The first request must be HELLO with the token
+ * (capio.control.token). Authenticated requests are parsed and routed by ControlDispatcher, not by
+ * this class.
  *
  * One thread accepts the connections, and each connection has a thread of its own, so that a slow
- * monitor delays no other. The requests are run by ControlRequests,
- * and carried to the other servers by ControlRelay.
+ * monitor delays no other.
  */
 class ControlService {
     const std::string _token;         ///< what HELLO must carry
     const unsigned int _tailnet_port; ///< the port in the tailnet
     const bool _over_backend;         ///< whether the backend accepts the monitors itself
     const bool _in_network;           ///< whether it listens in the network of the backend
-
-    ControlRelay _relay;       ///< carries the requests for the other servers
-    ControlRequests _requests; ///< runs the requests
+    Backend &_backend;                ///< backend used for listeners and node names
+    const std::chrono::steady_clock::time_point _start_time; ///< start of control uptime
+    std::unique_ptr<ControlDispatcher> _dispatcher; ///< request dispatcher, when initialized
 
     int _tailnet_fd = -1;       ///< the listener in the tailnet, -1 if none
     int _wake[2]    = {-1, -1}; ///< a pipe that wakes the thread that accepts
@@ -68,6 +67,14 @@ class ControlService {
      */
     void _serve(int fd);
 
+    /**
+     * @brief Compare two tokens without revealing how much of the given token is right
+     * @param given token supplied by the monitor
+     * @param token expected server token
+     * @return whether the tokens are equal
+     */
+    static bool _sameToken(const std::string &given, const std::string &token);
+
   protected:
     /**
      * @brief Read a frame
@@ -87,20 +94,34 @@ class ControlService {
     static bool writeFrame(int fd, const std::string &frame);
 
   public:
-    /// @brief Create the control service of the server; start() opens it
+    /// @brief Create the control service when enabled; start() opens it, otherwise do nothing
     static void make();
 
     /**
-     * @brief A service with the settings of the configuration (capio.control.*); start() opens it
+     * @brief A service with explicit backend and configuration dependencies
+     * @param backend backend used for monitor connections
+     * @param configuration resolved control settings
      * @throws std::runtime_error If monitors can reach the server and there is no token.
      */
-    ControlService();
+    ControlService(Backend &backend, const RuntimeConfiguration &configuration);
 
     /// @brief stop()
     ~ControlService();
 
     ControlService(const ControlService &)            = delete;
     ControlService &operator=(const ControlService &) = delete;
+
+    /**
+     * @brief Attach the request dispatcher before start()
+     * @param dispatcher dispatcher owned by this service
+     */
+    void setDispatcher(std::unique_ptr<ControlDispatcher> dispatcher);
+
+    /// @return the request dispatcher, or null before it is attached
+    ControlDispatcher *dispatcher() { return _dispatcher.get(); }
+
+    /// @return the time from which control uptime is measured
+    std::chrono::steady_clock::time_point startTime() const { return _start_time; }
 
     /// @brief Let the monitors in: listen in the tailnet, and make connect() work
     void start();
@@ -111,12 +132,6 @@ class ControlService {
      * side closes when the service ends the connection.
      */
     int connect();
-
-    /// @return the requests of the service, which also the other servers relay here
-    ControlRequests &requests() { return _requests; }
-
-    /// @return the relay of the service, which takes the replies of the other servers
-    ControlRelay &relay() { return _relay; }
 
     /// @brief Close the listener and the connections; it can be called from any thread, and more
     /// than once

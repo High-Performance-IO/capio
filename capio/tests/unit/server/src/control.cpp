@@ -10,6 +10,8 @@
 #include <future>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <optional>
 #include <string>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -23,8 +25,9 @@
 #include "client-manager/client_manager.hpp"
 #include "common/control.hpp"
 #include "common/requests.hpp"
+#include "control/control_dispatcher.hpp"
 #include "control/control_relay.hpp"
-#include "control/control_requests.hpp"
+#include "control/control_serializer.hpp"
 #include "control/control_service.hpp"
 #include "handlers.hpp"
 #include "remote/handlers/control.hpp"
@@ -36,6 +39,7 @@
 #include "utils/fs_root.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
+#include "utils/thread_manager.hpp"
 
 extern capiocl::engine::Engine *capio_cl_engine;
 
@@ -43,6 +47,25 @@ namespace {
 
 using jsoncons::json;
 using namespace std::chrono_literals;
+
+/// @brief Make a dispatcher with the managers of the unit-test server
+/// @param started time used for the uptime of INFO
+/// @param timeout relay timeout, or the configured timeout when empty
+/// @return the dispatcher with explicit dependencies
+std::unique_ptr<ControlDispatcher> makeDispatcher(
+    const std::chrono::steady_clock::time_point started    = std::chrono::steady_clock::now(),
+    const std::optional<std::chrono::milliseconds> timeout = std::nullopt) {
+    return std::make_unique<ControlDispatcher>(
+        *backend, *client_manager, *storage_manager, *home_node_service, thread_manager(),
+        RuntimeConfiguration::get(), *capio_cl_engine, fs_root(),
+        timeout.value_or(RuntimeConfiguration::get().getControlRelayTimeout()), started);
+}
+
+/// @brief Attach a dispatcher to @p service
+/// @param service service that will serve the requests
+void attachDispatcher(ControlService &service) {
+    service.setDispatcher(makeDispatcher(service.startTime()));
+}
 
 /// @brief The reads and writes of frames of the service, for the side of a monitor
 struct Frames : ControlService {
@@ -129,14 +152,46 @@ struct MonitoredBackend : RecordingBackend {
 
 } // namespace
 
-class ControlRequestsTest : public testing::Test {
+TEST(ControlSerializerTest, FormatsSnapshotsWithoutServerState) {
+    ControlSerializer serializer("node-a");
+    ControlSerializer::Client client;
+    client.tid      = 42;
+    client.pid      = 40;
+    client.app      = "app\xE9";
+    client.variant  = CAPIO_VARIANT_FS;
+    client.produced = {"/a", "/b"};
+
+    const auto clients = json::parse(serializer.clients({client}));
+    ASSERT_EQ(clients["node"].as<std::string>(), "node-a");
+    ASSERT_EQ(clients["data"].size(), 1U);
+    EXPECT_EQ(clients["data"][0]["app"].as<std::string>(), "app?");
+    EXPECT_EQ(clients["data"][0]["variant"].as<std::string>(), "fs");
+    EXPECT_EQ(clients["data"][0]["produced"].size(), 2U);
+
+    ControlSerializer::Waiter waiter;
+    waiter.id          = 7;
+    waiter.waiter      = true;
+    waiter.name        = "open";
+    waiter.client      = 42;
+    waiter.releasable  = true;
+    const auto waiters = json::parse(serializer.waiters({waiter}));
+    EXPECT_EQ(waiters["data"][0]["id"].as<std::string>(), "7");
+    EXPECT_EQ(waiters["data"][0]["kind"].as<std::string>(), "waiter");
+    EXPECT_TRUE(waiters["data"][0]["app"].is_null());
+}
+
+class ControlDispatcherTest : public testing::Test {
   protected:
     NetworkBackend network;
     ScopedTestBackend scoped{&network};
-    ControlRelay relay{300ms};
-    ControlRequests requests{relay};
+    std::unique_ptr<ControlDispatcher> dispatcher;
+    ControlRelay &relay;
 
-    json run(const std::string &request) const { return json::parse(requests.execute(request)); }
+    ControlDispatcherTest()
+        : dispatcher(makeDispatcher(std::chrono::steady_clock::now(), 300ms)),
+          relay(dispatcher->relay()) {}
+
+    json run(const std::string &request) const { return json::parse(dispatcher->execute(request)); }
 
     /// @brief The other servers answer @p replies, one after the other, to what is sent from now on
     std::thread others(const std::vector<std::string> &replies) {
@@ -151,7 +206,7 @@ class ControlRequestsTest : public testing::Test {
     const std::string pong = R"({"ok":true,"node":"other","data":{"pong":true}})";
 };
 
-TEST_F(ControlRequestsTest, AnInvalidRequestIsAnError) {
+TEST_F(ControlDispatcherTest, AnInvalidRequestIsAnError) {
     for (const std::string request :
          {"", " ", "99 .", "x .", "-1 .", "1x .", "13 .", "-3 .", "3x ."}) {
         const auto reply = run(request);
@@ -160,23 +215,23 @@ TEST_F(ControlRequestsTest, AnInvalidRequestIsAnError) {
     }
 }
 
-TEST_F(ControlRequestsTest, ARequestForThisServerIsNotRelayed) {
+TEST_F(ControlDispatcherTest, ARequestForThisServerIsNotRelayed) {
     EXPECT_TRUE(run("1 " + std::string(backend->get_node_name().c_str()))["ok"].as<bool>());
     EXPECT_TRUE(run("1")["ok"].as<bool>()); // the target defaults to here
     EXPECT_EQ(network.count(), 0U);
 }
 
-TEST_F(ControlRequestsTest, ARequestForAnotherServerIsRelayed) {
+TEST_F(ControlDispatcherTest, ARequestForAnotherServerIsRelayed) {
     const std::string reply = R"({"ok":true,"node":"other","data":1})";
     auto other              = others({reply});
-    EXPECT_EQ(requests.execute("4 other /a  b c"), reply); // as it is
+    EXPECT_EQ(dispatcher->execute("4 other /a  b c"), reply); // as it is
     other.join();
     const auto message = network.message(0);
     EXPECT_EQ(message->second, "other");
     EXPECT_EQ(message->first, "0020 1 0 4 . /a  b c");
 }
 
-TEST_F(ControlRequestsTest, AServerThatCannotAnswerIsAnError) {
+TEST_F(ControlDispatcherTest, AServerThatCannotAnswerIsAnError) {
     const auto why = [this](const std::string &request) {
         return run(request)["error"].as<std::string>();
     };
@@ -189,8 +244,8 @@ TEST_F(ControlRequestsTest, AServerThatCannotAnswerIsAnError) {
     EXPECT_EQ(network.count(), 1U);
 }
 
-TEST_F(ControlRequestsTest, StoppingEndsTheRequestsThatWait) {
-    ControlRelay slow{1min};
+TEST_F(ControlDispatcherTest, StoppingEndsTheRequestsThatWait) {
+    ControlRelay slow{*backend, 1min};
     std::thread stopper([&] {
         EXPECT_TRUE(network.message(0).has_value());
         slow.stop();
@@ -200,7 +255,7 @@ TEST_F(ControlRequestsTest, StoppingEndsTheRequestsThatWait) {
     EXPECT_THROW(slow.ask("other", "1 ."), std::runtime_error); // and the ones that come later
 }
 
-TEST_F(ControlRequestsTest, PingTimesTheRequestsToAnotherServer) {
+TEST_F(ControlDispatcherTest, PingTimesTheRequestsToAnotherServer) {
     EXPECT_TRUE(run("6 .")["data"]["pong"].as<bool>());
     auto other      = others({pong, pong});
     const auto ping = run("6 . other 2")["data"];
@@ -216,7 +271,7 @@ TEST_F(ControlRequestsTest, PingTimesTheRequestsToAnotherServer) {
     other.join();
 }
 
-TEST_F(ControlRequestsTest, ProbeTimesBytesToAnotherServer) {
+TEST_F(ControlDispatcherTest, ProbeTimesBytesToAnotherServer) {
     auto other       = others({pong, pong, pong, R"({"ok":true,"data":{"received":1000}})"});
     const auto probe = run("7 . other 1000")["data"];
     other.join();
@@ -230,10 +285,10 @@ TEST_F(ControlRequestsTest, ProbeTimesBytesToAnotherServer) {
     other.join();
     const std::string here = backend->get_node_name().c_str();
     EXPECT_FALSE(run("7 . " + here)["ok"].as<bool>());
-    EXPECT_EQ(json::parse(requests.execute("7 .", 5))["data"]["received"].as<int>(), 5);
+    EXPECT_EQ(json::parse(dispatcher->execute("7 .", 5))["data"]["received"].as<int>(), 5);
 }
 
-TEST_F(ControlRequestsTest, HelloAndInfoTellWhatTheServerIs) {
+TEST_F(ControlDispatcherTest, HelloAndInfoTellWhatTheServerIs) {
     EXPECT_EQ(run("0 .")["data"]["protocol"].as<int>(), CAPIO_CONTROL_PROTOCOL_VERSION);
     const auto info = run("1 .");
     EXPECT_EQ(info["node"].as<std::string>(), backend->get_node_name().c_str());
@@ -243,7 +298,7 @@ TEST_F(ControlRequestsTest, HelloAndInfoTellWhatTheServerIs) {
     EXPECT_GE(info["data"]["uptime_s"].as<double>(), 0);
 }
 
-TEST_F(ControlRequestsTest, PeersListTheNodesAndTheStatusOfTheNetwork) {
+TEST_F(ControlDispatcherTest, PeersListTheNodesAndTheStatusOfTheNetwork) {
     auto peers = run("2 .")["data"];
     ASSERT_EQ(peers["nodes"].size(), 1U);
     EXPECT_EQ(peers["nodes"][0].as<std::string>(), backend->get_node_name().c_str());
@@ -260,7 +315,7 @@ TEST_F(ControlRequestsTest, PeersListTheNodesAndTheStatusOfTheNetwork) {
     EXPECT_FALSE(peers.contains("status_error"));
 }
 
-TEST_F(ControlRequestsTest, ClientsListTheirAppAndTheirFiles) {
+TEST_F(ControlDispatcherTest, ClientsListTheirAppAndTheirFiles) {
     // the clients that other tests leave are listed too
     const auto client = [this](const int tid) {
         const auto clients = run("3 .")["data"];
@@ -286,12 +341,12 @@ TEST_F(ControlRequestsTest, ClientsListTheirAppAndTheirFiles) {
     EXPECT_EQ(run("10 .")["data"].size(), 0U); // the service is off: there is no history
 }
 
-TEST_F(ControlRequestsTest, ANameThatIsNotUtf8DoesNotBreakTheReply) {
+TEST_F(ControlDispatcherTest, ANameThatIsNotUtf8DoesNotBreakTheReply) {
     client_manager->registerClient(6163, "app\xE9");
     for (const std::string file : {"/\xC3\xA8 \"q\"", "/\xFF\xFE", "/\xE8"}) {
         client_manager->registerProducedFile(6163, file);
     }
-    const auto text = requests.execute("3 .");
+    const auto text = dispatcher->execute("3 .");
     client_manager->removeClient(6163);
     EXPECT_NE(text.find("\"app\":\"app?\""), std::string::npos) << text;
     EXPECT_NE(text.find(R"(["/è \"q\"","/?","/??"])"), std::string::npos) << text;
@@ -313,7 +368,7 @@ class ScopedFile {
     ScopedFile &operator=(const ScopedFile &) = delete;
 };
 
-TEST_F(ControlRequestsTest, FilesTellWhatIsHeldOfThem) {
+TEST_F(ControlDispatcherTest, FilesTellWhatIsHeldOfThem) {
     const ScopedFile a("/some files/a"), b("/some files/b"), other("/other");
     a.file.read(std::string_view("abcd"), 0);
     a.file.read(std::string_view("xy"), 10); // [4, 10) is a hole
@@ -333,7 +388,7 @@ TEST_F(ControlRequestsTest, FilesTellWhatIsHeldOfThem) {
     a.file.removeFd(6171, 5);
 }
 
-TEST_F(ControlRequestsTest, AListThatIsTooLongIsCutByPath) {
+TEST_F(ControlDispatcherTest, AListThatIsTooLongIsCutByPath) {
     const ScopedFile c("/cut/c"), a("/cut/a"), b("/cut/b");
     const auto [all, more] = storage_manager->files("/cut/", 3);
     EXPECT_EQ(all.size(), 3U);
@@ -345,7 +400,7 @@ TEST_F(ControlRequestsTest, AListThatIsTooLongIsCutByPath) {
     EXPECT_TRUE(cut);
 }
 
-TEST_F(ControlRequestsTest, ReadReturnsTheBytesThatAreHere) {
+TEST_F(ControlDispatcherTest, ReadReturnsTheBytesThatAreHere) {
     const ScopedFile some("/some bytes");
     EXPECT_EQ(run("12 . 0 16 /some bytes")["data"]["pieces"].size(), 0U);
     some.file.read(std::string_view("ab\n\xff"), 0);
@@ -360,7 +415,7 @@ TEST_F(ControlRequestsTest, ReadReturnsTheBytesThatAreHere) {
               CAPIO_CONTROL_MAX_READ_SIZE);
 }
 
-TEST_F(ControlRequestsTest, ReadRefusesWhatIsNotAFileHere) {
+TEST_F(ControlDispatcherTest, ReadRefusesWhatIsNotAFileHere) {
     for (const std::string args : {"", "0", "0 16", "-1 16 /a", "0 0 /a", "0 16 relative", "x 1 /a",
                                    "9223372036854775807 1 /a"}) {
         EXPECT_EQ(run("12 . " + args)["error"].as<std::string>().rfind("expected", 0), 0U) << args;
@@ -374,7 +429,7 @@ TEST_F(ControlRequestsTest, ReadRefusesWhatIsNotAFileHere) {
 }
 
 /// @brief A read and a list do not wait for a transfer to the file, which may take long
-TEST_F(ControlRequestsTest, AFileThatIsReceivingDataIsNotWaitedFor) {
+TEST_F(ControlDispatcherTest, AFileThatIsReceivingDataIsNotWaitedFor) {
     const ScopedFile slow("/slow");
     slow.file.read(std::string_view("ab"), 0);
     std::promise<void> begun, end;
@@ -398,7 +453,7 @@ TEST_F(ControlRequestsTest, AFileThatIsReceivingDataIsNotWaitedFor) {
     EXPECT_EQ(run("12 . 0 9 /slow")["data"]["pieces"][0]["hex"].as<std::string>(), "61626364");
 }
 
-TEST_F(ControlRequestsTest, CommitWakesTheClientsThatWait) {
+TEST_F(ControlDispatcherTest, CommitWakesTheClientsThatWait) {
     const ScopedFile open("/never closed");
     auto waiter = std::async(std::launch::async, [&open] { open.file.waitForCommit(); });
     EXPECT_EQ(waiter.wait_for(50ms), std::future_status::timeout);
@@ -419,7 +474,7 @@ json waiter_of(const json &waiters, const int client) {
     return json::null();
 }
 
-TEST_F(ControlRequestsTest, AnOpenThatWaitsIsReleasedAsAMissingFile) {
+TEST_F(ControlDispatcherTest, AnOpenThatWaitsIsReleasedAsAMissingFile) {
     TestClient client(6181);
     handle_open(client.tid, 5, "/nobody creates it");
     const auto waiter = waiter_of(run("5 ."), client.tid);
@@ -444,7 +499,7 @@ TEST_F(ControlRequestsTest, AnOpenThatWaitsIsReleasedAsAMissingFile) {
     EXPECT_TRUE(storage_manager->getFileDescriptors(client.tid).empty());
 }
 
-TEST_F(ControlRequestsTest, AReadThatWaitsIsReleasedAsTheEndOfTheFile) {
+TEST_F(ControlDispatcherTest, AReadThatWaitsIsReleasedAsTheEndOfTheFile) {
     const std::string path = "/never complete";
     TestClient client(6182);
     {
@@ -479,11 +534,12 @@ TEST(ControlDiskTest, TheWaitsOfTheFsVariantAreReleased) {
                   capio_cl_engine->setCommitRule("/partial", capiocl::commitRules::ON_CLOSE);
                   FsStorageManager files;
                   fs_storage_manager = &files;
+                  RecordingBackend backend;
+                  ScopedTestBackend scoped(&backend);
 
-                  ControlRelay relay{100ms};
-                  const ControlRequests requests(relay);
-                  const auto run = [&requests](const std::string &request) {
-                      return json::parse(requests.execute(request));
+                  auto dispatcher = makeDispatcher();
+                  const auto run  = [&dispatcher](const std::string &request) {
+                      return json::parse(dispatcher->execute(request));
                   };
                   TestClient client(6191);
                   const int tid      = client.tid;
@@ -519,7 +575,7 @@ TEST(ControlDiskTest, TheWaitsOfTheFsVariantAreReleased) {
 
 /// @brief A released client may close the file and remove it: the thread that still waits for it
 /// ends
-TEST_F(ControlRequestsTest, AFileIsRemovedWhileAReleasedReadWaitsForIt) {
+TEST_F(ControlDispatcherTest, AFileIsRemovedWhileAReleasedReadWaitsForIt) {
     const std::string path = "/removed after the release";
     for (const std::string fire : {capiocl::fireRules::UPDATE, capiocl::fireRules::NO_UPDATE}) {
         capio_cl_engine->setFireRule(path, fire);
@@ -545,7 +601,7 @@ TEST_F(ControlRequestsTest, AFileIsRemovedWhileAReleasedReadWaitsForIt) {
     }
 }
 
-TEST_F(ControlRequestsTest, ReleaseNeedsAWaiter) {
+TEST_F(ControlDispatcherTest, ReleaseNeedsAWaiter) {
     EXPECT_EQ(run("9 .")["error"].as<std::string>(), "expected the number of a waiter");
     EXPECT_EQ(run("9 . x")["error"].as<std::string>(), "expected the number of a waiter");
     EXPECT_FALSE(run("9 . 999999999")["ok"].as<bool>());
@@ -568,11 +624,12 @@ TEST(ControlDiskTest, TheFilesUnderTheRootAreListedReadAndCommitted) {
                   ASSERT_EQ(mkfifo((root / "fifo").c_str(), 0600), 0);
                   ASSERT_TRUE(fs_root().set(root));
                   capio_cl_engine->startFileSystemMonitor(root, root);
+                  RecordingBackend backend;
+                  ScopedTestBackend scoped(&backend);
 
-                  ControlRelay relay{100ms};
-                  const ControlRequests requests(relay);
-                  const auto run = [&requests](const std::string &request) {
-                      return json::parse(requests.execute(request));
+                  auto dispatcher = makeDispatcher();
+                  const auto run  = [&dispatcher](const std::string &request) {
+                      return json::parse(dispatcher->execute(request));
                   };
                   const auto listed = run("4 . /in/")["data"]["fs"];
                   ASSERT_EQ(listed.size(), 1U);
@@ -600,11 +657,11 @@ TEST(ControlDiskTest, TheFilesUnderTheRootAreListedReadAndCommitted) {
               0);
 }
 
-TEST_F(ControlRequestsTest, ConfigHidesTheSecrets) {
+TEST_F(ControlDispatcherTest, ConfigHidesTheSecrets) {
     const ScopedConfiguration config({"capio.control.token=se\"cret", "capio.cache.lines=12",
                                       "capio.backend.config.tailnet.auth_key=secret",
                                       "capiocl.new.api_key=secret"});
-    const auto text   = requests.execute("11 .");
+    const auto text   = dispatcher->execute("11 .");
     const auto values = json::parse(text)["data"];
     EXPECT_EQ(text.find("cret"), std::string::npos) << text;
     EXPECT_EQ(values["capio.control.token"].as<std::string>(), "<hidden>");
@@ -614,7 +671,7 @@ TEST_F(ControlRequestsTest, ConfigHidesTheSecrets) {
     EXPECT_TRUE(values["capio.discovery.config.fs.token_directory"].is_string());
 }
 
-TEST_F(ControlRequestsTest, ConfigTellsThatASecretIsNotSet) {
+TEST_F(ControlDispatcherTest, ConfigTellsThatASecretIsNotSet) {
     EXPECT_EQ(run("11 .")["data"]["capio.control.token"].as<std::string>(), "");
 }
 
@@ -649,9 +706,11 @@ TEST(ControlHistoryTest, TheHistoryKeepsTheClientsThatLeft) {
                   client_manager->removeClient(7201);
                   client_manager->registerClient(7202, "exec"); // the same thread, after an exec
                   EXPECT_EQ(client_manager->clients().at(0).app_name, "exec");
+                  RecordingBackend backend;
+                  ScopedTestBackend scoped(&backend);
 
-                  ControlRelay relay{100ms};
-                  const auto history = json::parse(ControlRequests(relay).execute("10 ."))["data"];
+                  auto dispatcher    = makeDispatcher();
+                  const auto history = json::parse(dispatcher->execute("10 ."))["data"];
                   ASSERT_EQ(history.size(), 3U);
                   EXPECT_EQ(history[0]["app"].as<std::string>(), "first");
                   EXPECT_EQ(history[0]["pid"].as<int>(), 7200);
@@ -721,7 +780,8 @@ TEST(ControlRelayTest, ARequestOfAnotherServerIsAnswered) {
     EXPECT_EQ(network.received, 1); // the payload is read anyway: the next request is after it
 
     const ScopedConfiguration config({"capio.control.token=secret"});
-    ControlService service;
+    ControlService service{*backend, RuntimeConfiguration::get()};
+    attachDispatcher(service);
     const ScopedControlService running(&service);
     remote_control_handler(RemoteRequest(std::string("0020 10 5 7 ."), "peer"));
     ASSERT_TRUE(network.message(1).has_value());
@@ -736,7 +796,8 @@ TEST(ControlRelayTest, TheReplyOfAnotherServerReachesTheRequest) {
     MonitoredBackend network;
     const ScopedTestBackend scoped(&network);
     const ScopedConfiguration config({"capio.control.token=secret"});
-    ControlService service;
+    ControlService service{*backend, RuntimeConfiguration::get()};
+    attachDispatcher(service);
     const ScopedControlService running(&service);
     network.incoming_file = R"({"ok":true})";
     const auto size       = " " + std::to_string(network.incoming_file.size());
@@ -746,7 +807,7 @@ TEST(ControlRelayTest, TheReplyOfAnotherServerReachesTheRequest) {
         const auto id = request_number(message->first);
         remote_control_reply_handler(RemoteRequest("0021 " + id + size, "other"));
     });
-    EXPECT_EQ(service.requests().execute("1 other"), network.incoming_file);
+    EXPECT_EQ(service.dispatcher()->execute("1 other"), network.incoming_file);
     listener.join();
     remote_control_reply_handler(RemoteRequest("0021 99" + size, "other")); // nobody waits
     EXPECT_EQ(network.received, 2);
@@ -759,7 +820,9 @@ class ControlServiceTest : public testing::Test {
     const ScopedConfiguration config{{"capio.control.token=a secret"}};
     MonitoredBackend monitored;
     ScopedTestBackend scoped{&monitored};
-    ControlService service;
+    ControlService service{*backend, RuntimeConfiguration::get()};
+
+    ControlServiceTest() { attachDispatcher(service); }
 };
 
 TEST_F(ControlServiceTest, ServesTheRequestsOfAConnection) {
@@ -835,18 +898,29 @@ TEST_F(ControlServiceTest, TheConnectionsServedAtOnceAreLimited) {
     }
 }
 
+TEST(ControlServiceStartTest, DisabledFactoryDoesNotCreateTheService) {
+    const ScopedConfiguration config(std::vector<std::string>{});
+    const ScopedControlService scoped(nullptr);
+
+    ControlService::make();
+
+    EXPECT_EQ(control_service, nullptr);
+}
+
 TEST(ControlServiceStartTest, MonitorsNeedAToken) {
     MonitoredBackend monitored;
     const ScopedTestBackend scoped(&monitored);
-    EXPECT_THROW(ControlService(), std::runtime_error);
+    EXPECT_THROW(ControlService(*backend, RuntimeConfiguration::get()), std::runtime_error);
 }
 
 TEST(ControlServiceStartTest, ItListensInTheNetworkOfTheBackend) {
     NetworkBackend network;
     const ScopedTestBackend scoped(&network);
-    EXPECT_THROW(ControlService(), std::runtime_error);               // no token
+    EXPECT_THROW(ControlService(*backend, RuntimeConfiguration::get()),
+                 std::runtime_error);                                 // no token
     const ScopedConfiguration config({"capio.control.token=secret"}); // the port has a default
-    ControlService service;
+    ControlService service{*backend, RuntimeConfiguration::get()};
+    attachDispatcher(service);
     service.start();
     EXPECT_EQ(network.asked_port, static_cast<unsigned int>(CAPIO_CONTROL_TAILNET_DEFAULT_PORT));
     const int fd    = network.dial();
@@ -866,7 +940,7 @@ TEST(ControlServiceStartTest, ItListensInTheNetworkOfTheBackend) {
 TEST(ControlServiceStartTest, ABackendWithoutMonitorsOnlyWarns) {
     RecordingBackend recording;
     const ScopedTestBackend scoped(&recording);
-    ControlService service;
+    ControlService service{*backend, RuntimeConfiguration::get()};
     service.start(); // it needs no token
     EXPECT_LT(service.connect(), 0);
 }
@@ -877,7 +951,7 @@ TEST(ControlServiceStartTest, APortThatIsTakenStopsOnlyTheService) {
     } network;
     const ScopedTestBackend scoped(&network);
     const ScopedConfiguration config({"capio.control.token=secret"});
-    ControlService service;
+    ControlService service{*backend, RuntimeConfiguration::get()};
     service.start();
     EXPECT_LT(service.connect(), 0);
 }

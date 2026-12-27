@@ -10,35 +10,37 @@
 #include <sys/socket.h>
 #include <system_error>
 #include <unistd.h>
+#include <utility>
 
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
 #include "common/control.hpp"
+#include "control/control_dispatcher.hpp"
+#include "control/control_serializer.hpp"
 #include "remote/backend.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 
-namespace {
-/// @brief Compare two tokens in a time that does not tell how much of @p given is right
-/// @param given what a monitor sent @param token the token of the server @return if they are equal
-bool same_token(const std::string &given, const std::string &token) {
+bool ControlService::_sameToken(const std::string &given, const std::string &token) {
     unsigned char difference = given.size() == token.size() ? 0 : 1;
     for (size_t i = 0; i < given.size(); ++i) {
         difference |= static_cast<unsigned char>(given[i] ^ token[i % token.size()]);
     }
     return difference == 0;
 }
-} // namespace
 
-void ControlService::make() { control_service = new ControlService(); }
+void ControlService::make() {
+    if (!RuntimeConfiguration::get().getControlEnabled()) {
+        return;
+    }
+    control_service = new ControlService(*backend, RuntimeConfiguration::get());
+}
 
-ControlService::ControlService()
-    : _token(RuntimeConfiguration::get().getControlToken()),
-      _tailnet_port(RuntimeConfiguration::get().getControlTailnetPort()),
-      _over_backend(backend != nullptr && backend->acceptsMonitors()),
-      _in_network(backend != nullptr && backend->hasNetwork()),
-      _relay(RuntimeConfiguration::get().getControlRelayTimeout()), _requests(_relay) {
+ControlService::ControlService(Backend &backend, const RuntimeConfiguration &configuration)
+    : _token(configuration.getControlToken()), _tailnet_port(configuration.getControlTailnetPort()),
+      _over_backend(backend.acceptsMonitors()), _in_network(backend.hasNetwork()),
+      _backend(backend), _start_time(std::chrono::steady_clock::now()) {
     if ((_over_backend || _in_network) && _token.empty()) {
         throw std::runtime_error("the control service lets monitors in only with a token "
                                  "(capio.control.token or CAPIO_CONTROL_TOKEN)");
@@ -46,6 +48,10 @@ ControlService::ControlService()
 }
 
 ControlService::~ControlService() { stop(); }
+
+void ControlService::setDispatcher(std::unique_ptr<ControlDispatcher> dispatcher) {
+    _dispatcher = std::move(dispatcher);
+}
 
 void ControlService::start() {
     START_LOG(gettid(), "call()");
@@ -59,7 +65,7 @@ void ControlService::start() {
         return;
     }
     if (_in_network) {
-        _tailnet_fd = backend->listenService(_tailnet_port);
+        _tailnet_fd = _backend.listenService(_tailnet_port);
         if (_tailnet_fd < 0) {
             CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR,
                              "control: cannot listen on port %u of the tailnet "
@@ -87,7 +93,9 @@ void ControlService::start() {
 }
 
 void ControlService::stop() {
-    _relay.stop(); // no request waits for another server any more
+    if (_dispatcher != nullptr) {
+        _dispatcher->relay().stop(); // no request waits for another server any more
+    }
     if (!_started || _stopping.exchange(true)) {
         return;
     }
@@ -130,7 +138,7 @@ void ControlService::_acceptLoop() {
         if ((fds[1].revents & POLLIN) == 0) {
             continue;
         }
-        if (const int fd = backend->acceptService(_tailnet_fd); fd >= 0) {
+        if (const int fd = _backend.acceptService(_tailnet_fd); fd >= 0) {
             _adopt(fd);
         } else {
             LOG("accept failed: %s", strerror(errno));
@@ -172,7 +180,8 @@ bool ControlService::_adopt(const int fd) {
 
 void ControlService::_serve(const int fd) {
     START_LOG(gettid(), "call(fd=%d)", fd);
-    bool authenticated = false;
+    const std::string node = _backend.get_node_name().c_str();
+    bool authenticated     = false;
     std::string request;
     while (!_stopping && readFrame(fd, request, CAPIO_CONTROL_MAX_REQUEST_SIZE)) {
         const auto space = request.find(' ');
@@ -184,19 +193,23 @@ void ControlService::_serve(const int fd) {
             const auto second = space == std::string::npos ? space : request.find(' ', space + 1);
             const auto token =
                 second == std::string::npos ? std::string{} : request.substr(second + 1);
-            const bool accepted = same_token(token, _token);
+            const bool accepted = _sameToken(token, _token);
             authenticated |= accepted;
             if (accepted) {
-                reply = ControlRequests::hello();
+                reply = ControlSerializer::hello(node);
             }
         }
         if (reply.empty()) {
             if (!authenticated) {
-                writeFrame(fd,
-                           ControlRequests::error("send HELLO with the token of the server first"));
+                writeFrame(fd, ControlSerializer::error(
+                                   node, "send HELLO with the token of the server first"));
                 break;
             }
-            reply = _requests.execute(request);
+            reply = _dispatcher == nullptr
+                        ? ControlSerializer::error(
+                              node, "the control service is not enabled on this server "
+                                    "(capio.control.enabled)")
+                        : _dispatcher->execute(request);
         }
         if (!writeFrame(fd, reply)) {
             break;

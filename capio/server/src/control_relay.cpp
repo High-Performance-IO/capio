@@ -7,19 +7,19 @@
 
 #include "common/constants.hpp"
 #include "common/requests.hpp"
-#include "control/control_requests.hpp"
-#include "control/control_service.hpp"
+#include "control/control_dispatcher.hpp"
+#include "control/control_serializer.hpp"
 #include "remote/backend.hpp"
 #include "remote/requests.hpp"
-#include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 
-ControlRelay::ControlRelay(const std::chrono::milliseconds timeout) : _timeout(timeout) {}
+ControlRelay::ControlRelay(Backend &backend, const std::chrono::milliseconds timeout)
+    : _backend(backend), _timeout(timeout) {}
 
 std::string ControlRelay::ask(const std::string &node, const std::string &request,
                               const long payload_bytes) {
     START_LOG(gettid(), "call(node=%s, payload_bytes=%ld)", node.c_str(), payload_bytes);
-    if (backend == nullptr || !backend->isConnected(node)) {
+    if (!_backend.isConnected(node)) {
         throw std::runtime_error("this server is not connected to '" + node + "'");
     }
     long id;
@@ -38,10 +38,10 @@ std::string ControlRelay::ask(const std::string &node, const std::string &reques
     }
     if (payload_bytes > 0) {
         std::vector<char> payload(static_cast<size_t>(payload_bytes));
-        backend->send_file(message.c_str(), static_cast<int>(message.size()), payload.data(),
+        _backend.send_file(message.c_str(), static_cast<int>(message.size()), payload.data(),
                            payload_bytes, node);
     } else {
-        backend->send_request(message.c_str(), static_cast<int>(message.size()), node);
+        _backend.send_request(message.c_str(), static_cast<int>(message.size()), node);
     }
 
     const auto timeout = _timeout + std::chrono::milliseconds(payload_bytes / 1024);
@@ -74,22 +74,25 @@ void ControlRelay::stop() {
     _changed.notify_all();
 }
 
-void ControlRelay::serve(const std::string &source, const long id, const std::string &request,
+void ControlRelay::serve(ControlDispatcher *dispatcher, Backend &backend, ThreadManager &threads,
+                         const std::string &source, const long id, const std::string &request,
                          const long payload_bytes) {
     START_LOG(gettid(), "call(source=%s, id=%ld)", source.c_str(), id);
-    thread_manager().startTask(
-        "control request of " + source, [source, id, request, payload_bytes] {
-            std::string reply =
-                control_service == nullptr
-                    ? ControlRequests::error("the control service is not enabled on this server "
-                                             "(capio.control.enabled)")
-                    : control_service->requests().execute(request, payload_bytes);
-            if (static_cast<long>(reply.size()) > backend->max_file_transfer_size()) {
-                reply = ControlRequests::error("the reply is too large to be relayed");
-            }
-            const std::string message =
-                server_request(CAPIO_SERVER_REQUEST_CONTROL_REPLY, "", id, reply.size());
-            backend->send_file(message.c_str(), static_cast<int>(message.size()), reply.data(),
+    Backend *const backend_ptr = &backend;
+    threads.startTask("control request of " + source, [dispatcher, backend_ptr, source, id, request,
+                                                       payload_bytes] {
+        const std::string node = backend_ptr->get_node_name().c_str();
+        std::string reply      = dispatcher == nullptr
+                                     ? ControlSerializer::error(
+                                           node, "the control service is not enabled on this server "
+                                                 "(capio.control.enabled)")
+                                     : dispatcher->execute(request, payload_bytes);
+        if (static_cast<long>(reply.size()) > backend_ptr->max_file_transfer_size()) {
+            reply = ControlSerializer::error(node, "the reply is too large to be relayed");
+        }
+        const std::string message =
+            server_request(CAPIO_SERVER_REQUEST_CONTROL_REPLY, "", id, reply.size());
+        backend_ptr->send_file(message.c_str(), static_cast<int>(message.size()), reply.data(),
                                static_cast<long>(reply.size()), source);
-        });
+    });
 }
