@@ -175,10 +175,14 @@ also differ.
   `ClientChannels` owns the shared request queue and per-client data and reply queues. The extracted
   classes use explicit dependencies and do not access server global pointers; `ClientManager` keeps
   the public API used by the request handlers. With control disabled, `ClientHistory` returns before
-  taking its history lock, constructing or allocating a deque, or reading a timestamp.
-- `CapioFile` keeps the file buffer, path, waiter synchronization, and sector mutex. `SectorMap`
-  owns the sparse `[start, end)` ranges and their merge and seek algorithms, but the containing file
-  synchronizes access so compound buffer and directory critical sections keep their lock order.
+  taking its history lock, constructing or allocating a deque, or reading a timestamp. Their headers
+  use short names under `capio/server/include/client-manager/`: `channel.hpp`, `history.hpp`,
+  `manager.hpp`, `clone.hpp`, and `request.hpp`.
+- `CapioFile` keeps the file buffer, path, and waiter synchronization. `SectorMap` owns the sparse
+  `[start, end)` ranges, their merge and seek algorithms, and `_mutex`; its public operations lock
+  internally. `CapioFile` delegates compound buffer and directory critical sections to SectorMap's
+  callback-based shared or exclusive locking, so those sections keep their lock order without a
+  CapioFile-owned `_mutex_sectors` or sector lock guards.
   `FileMetadata` owns and synchronizes the `struct stat`, including its default initialization and
   attribute updates. `CommitTracker` owns the atomic open, close, and directory-entry counts and the
   commit/removal threshold predicates. `CapioFile` retains its public API and delegates to these
@@ -266,7 +270,9 @@ also differ.
   server that does not enable it does no extra work for it. Connection lifecycle and authentication stay
   in `ControlService`; dispatching, queries, commands, and serialization are separate classes
   (`ControlDispatcher`, `ControlQueries`, `ControlCommands`, and `ControlSerializer`), with `ControlRelay`
-  for other servers. These are not client requests.
+  for other servers. These are not client requests. Their headers use short names under
+  `capio/server/include/control/`: `commands.hpp`, `dispatcher.hpp`, `queries.hpp`, `serializer.hpp`,
+  `relay.hpp`, and `service.hpp`.
 - A server relays the control requests for another one over the backend (`ControlRelay`). Only the thread of
   the monitor waits for the reply: the remote listener never does. The server that gets the request does
   not ask for the token, as it trusts the other servers.

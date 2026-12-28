@@ -6,7 +6,7 @@
 #include <string>
 #include <unistd.h>
 
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "remote/home_node_service.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"

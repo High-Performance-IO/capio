@@ -1,10 +1,10 @@
-#ifndef CAPIO_SERVER_CONTROL_CONTROL_COMMANDS_HPP
-#define CAPIO_SERVER_CONTROL_CONTROL_COMMANDS_HPP
+#ifndef CAPIO_SERVER_CONTROL_COMMANDS_HPP
+#define CAPIO_SERVER_CONTROL_COMMANDS_HPP
 
 #include <filesystem>
 #include <string>
 
-#include "control/control_serializer.hpp"
+#include "control/serializer.hpp"
 
 namespace capiocl::engine {
 class Engine;
@@ -17,8 +17,14 @@ class ThreadManager;
 /**
  * @brief Serves the mutating control requests COMMIT and RELEASE.
  *
- * Commands receive the managers and engine they mutate explicitly. All other control requests are
- * read-only queries or protocol routing.
+ * COMMIT resolves an in-memory file or a path beneath capio.root, then commits it through the
+ * appropriate storage manager or CAPIO-CL engine. RELEASE parses the waiter id and delegates to
+ * ThreadManager. These are the only control operations that mutate server state; all other request
+ * handling is read-only or protocol routing. Errors are returned as JSON error replies by the
+ * dispatcher.
+ *
+ * The storage manager, thread manager, file-system root, engine, and serializer are borrowed for
+ * the command object's lifetime and must outlive it.
  */
 class ControlCommands {
     StorageManager &_storage;               ///< files that COMMIT can commit
@@ -62,4 +68,4 @@ class ControlCommands {
     [[nodiscard]] std::string release(const std::string &args);
 };
 
-#endif // CAPIO_SERVER_CONTROL_CONTROL_COMMANDS_HPP
+#endif // CAPIO_SERVER_CONTROL_COMMANDS_HPP

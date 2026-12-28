@@ -6,13 +6,14 @@
 #include <chrono>
 #include <cstring>
 #include <fcntl.h>
+#include <future>
 #include <optional>
 #include <semaphore.h>
 #include <thread>
 
 #include "capiocl.hpp"
 #include "capiocl/engine.h"
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/requests.hpp"
 #include "remote/backend/none.hpp"
 #include "remote/home_node_service.hpp"
@@ -76,7 +77,9 @@ class StreamingReadTest : public testing::Test {
 
     void TearDown() override {
         // Release any read still waiting on the file before its client goes away.
-        storage_manager->get(path).setCommitted();
+        if (const auto c_file = storage_manager->tryGet(path)) {
+            c_file->get().setCommitted();
+        }
         while (pending_responses() > 0) {
             off_t ignored;
             responses->read(&ignored);
@@ -86,7 +89,9 @@ class StreamingReadTest : public testing::Test {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         sem_close(responses_available);
         // Leave the shared storage as it was: other suites count the files it holds.
-        storage_manager->remove(path);
+        if (storage_manager->tryGet(path)) {
+            storage_manager->remove(path);
+        }
         client_manager->removeClient(PRODUCER_TID);
         client_manager->removeClient(CONSUMER_TID);
         backend = nullptr;
@@ -123,6 +128,19 @@ class StreamingReadTest : public testing::Test {
         off_t offset;
         responses->read(&offset);
         return offset;
+    }
+
+    bool wait_for_waiter(const std::string &name) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            for (const auto &waiter : thread_manager().running()) {
+                if (waiter.name == name) {
+                    return true;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
     }
 
     void expectSparseReadData() {
@@ -348,6 +366,26 @@ TEST(RemoteReadReplyTest, offsetIsStoredBeforeTheClientIsAnswered) {
     storage_manager->remove(path);
     client_manager->removeClient(CONSUMER_TID);
     backend = nullptr;
+}
+
+TEST_F(StreamingReadTest, readWhoseFileDisappearsWhileWaitingGetsBadDescriptor) {
+    handle_local_read(CONSUMER_TID, FD, 8, false);
+    ASSERT_TRUE(wait_for_waiter(thread_name("read", path, CONSUMER_TID, "its data").name));
+
+    auto removal = std::async(std::launch::async, [this] { storage_manager->remove(path); });
+    ASSERT_EQ(removal.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+
+    EXPECT_EQ(next_response(std::chrono::seconds(2)), CAPIO_REPLY_BAD_DESCRIPTOR);
+}
+
+TEST_F(StreamingReadTest, readOfAnUpdateFileWaitsForCommit) {
+    capio_cl_engine->setFireRule(path, capiocl::fireRules::UPDATE);
+
+    handle_local_read(CONSUMER_TID, FD, 8, false);
+    EXPECT_EQ(next_response(std::chrono::milliseconds(200)), std::nullopt);
+
+    storage_manager->get(path).setCommitted();
+    EXPECT_EQ(next_response(std::chrono::seconds(2)), 0);
 }
 
 #endif // CAPIO_SERVER_READ_TEST_HPP

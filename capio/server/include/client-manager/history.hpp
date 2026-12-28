@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_CLIENT_MANAGER_CLIENT_HISTORY_HPP
-#define CAPIO_SERVER_CLIENT_MANAGER_CLIENT_HISTORY_HPP
+#ifndef CAPIO_SERVER_CLIENT_MANAGER_HISTORY_HPP
+#define CAPIO_SERVER_CLIENT_MANAGER_HISTORY_HPP
 
 #include <chrono>
 #include <cstddef>
@@ -74,4 +74,4 @@ class ClientHistory {
     [[nodiscard]] std::vector<PastClient> snapshot() const;
 };
 
-#endif // CAPIO_SERVER_CLIENT_MANAGER_CLIENT_HISTORY_HPP
+#endif // CAPIO_SERVER_CLIENT_MANAGER_HISTORY_HPP

@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_CONTROL_CONTROL_SERVICE_HPP
-#define CAPIO_SERVER_CONTROL_CONTROL_SERVICE_HPP
+#ifndef CAPIO_SERVER_CONTROL_SERVICE_HPP
+#define CAPIO_SERVER_CONTROL_SERVICE_HPP
 
 #include <atomic>
 #include <chrono>
@@ -18,15 +18,16 @@ class RuntimeConfiguration;
 /**
  * @brief Owns monitor connections and their authentication for the optional control service.
  *
- * The service is off by default (capio.control.enabled): when it is off no service, dispatcher, or
- * control thread is made. A monitor reaches it over the backend. With the tailnet backend the
- * service listens inside the tailnet (capio.control.tailnet_port); with MTCL the backend hands each
- * monitor over with connect(). The first request must be HELLO with the token
- * (capio.control.token). Authenticated requests are parsed and routed by ControlDispatcher, not by
- * this class.
+ * make() returns without allocating when capio.control.enabled is false. When enabled, the backend
+ * and configuration are borrowed, and the dispatcher is attached after the server managers exist.
+ * start() then begins accepting monitors. A monitor reaches the service over MTCL or the tailnet;
+ * the first request must be HELLO with capio.control.token. The token comparison does not reveal
+ * how much of the supplied token matches. Authenticated requests are parsed and routed by
+ * ControlDispatcher, not by this class.
  *
- * One thread accepts the connections, and each connection has a thread of its own, so that a slow
- * monitor delays no other.
+ * One thread accepts connections, and each connection has its own thread so a slow monitor delays
+ * no other. stop() is idempotent: it stops the relay, listener, and connections, and the destructor
+ * calls it. No control service, dispatcher, or control thread is created while the service is off.
  */
 class ControlService {
     const std::string _token;         ///< what HELLO must carry
@@ -113,6 +114,10 @@ class ControlService {
 
     /**
      * @brief Attach the request dispatcher before start()
+     *
+     * The dispatcher is owned by this service and must remain attached until stop() has finished
+     * with it. Attaching it after the server managers exist keeps their lifetimes valid.
+     *
      * @param dispatcher dispatcher owned by this service
      */
     void setDispatcher(std::unique_ptr<ControlDispatcher> dispatcher);
@@ -123,7 +128,12 @@ class ControlService {
     /// @return the time from which control uptime is measured
     std::chrono::steady_clock::time_point startTime() const { return _start_time; }
 
-    /// @brief Let the monitors in: listen in the tailnet, and make connect() work
+    /**
+     * @brief Let the monitors in: listen in the tailnet, and make connect() work
+     *
+     * Startup is idempotent. The dispatcher must already be attached, and no control thread is
+     * started while capio.control.enabled is false.
+     */
     void start();
 
     /**
@@ -133,9 +143,14 @@ class ControlService {
      */
     int connect();
 
-    /// @brief Close the listener and the connections; it can be called from any thread, and more
-    /// than once
+    /**
+     * @brief Close the listener and the connections; it can be called from any thread, and more
+     * than once
+     *
+     * The relay is stopped first so no request waits for another server. Subsequent calls are
+     * no-ops, and the destructor calls this method during teardown.
+     */
     void stop();
 };
 
-#endif // CAPIO_SERVER_CONTROL_CONTROL_SERVICE_HPP
+#endif // CAPIO_SERVER_CONTROL_SERVICE_HPP

@@ -1,4 +1,4 @@
-#include "control/control_dispatcher.hpp"
+#include "control/dispatcher.hpp"
 
 #include <exception>
 #include <sstream>
