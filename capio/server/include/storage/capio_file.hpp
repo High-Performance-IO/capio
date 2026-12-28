@@ -6,7 +6,6 @@
 #include <functional>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
@@ -17,27 +16,21 @@
 
 #include "calf/StlLogger.h"
 
+#include "commit_tracker.hpp"
 #include "common/constants.hpp"
 #include "common/dirent.hpp"
 #include "common/queue.hpp"
 #include "common/requests.hpp"
 #include "file_buffer.hpp"
+#include "file_metadata.hpp"
+#include "sector_map.hpp"
 #include "utils/types.hpp"
 
 /**
  * @class CapioFile
- * @brief Manages file data, sparse sectors, and synchronization for the CAPIO server.
+ * @brief Manages file data, buffer access, and synchronization for the CAPIO server.
  */
 class CapioFile {
-    /**
-     * @struct compareSectors
-     * @brief Comparator for the sectors set, ordering by offset.
-     */
-    struct compareSectors {
-        bool operator()(const std::pair<off64_t, off64_t> &lhs,
-                        const std::pair<off64_t, off64_t> &rhs) const;
-    };
-
     using HeapBuffer   = FileBuffer<HeapStorageInterface>;
     using MappedBuffer = FileBuffer<MappedStorageInterface>;
 
@@ -45,11 +38,7 @@ class CapioFile {
     std::variant<HeapBuffer, MappedBuffer> _buffer;
     off64_t _requested_size = 0; ///< Init size to allocate on createBuffer()
 
-    std::atomic<unsigned int> _n_close   = 0; ///< Current count of close() operations
-    std::atomic<unsigned int> _n_opens   = 0; ///< Current count of open() operations
-    std::atomic<unsigned int> _n_files   = 0; ///< Count of dirent64 stored (if directory)
-    const unsigned int _n_files_expected = 0; ///< Target dirent64 count (if directory)
-    const unsigned int _n_close_expected = 0; ///< Target close() operations for commitment
+    CommitTracker _commit_tracker; ///< Open, close and directory-entry counts
 
     bool _home_node              = false; ///< True if this is the home node
     std::atomic<bool> _committed = false; ///< True if file is finalized. Changed under _mutex
@@ -60,20 +49,11 @@ class CapioFile {
 
     std::filesystem::path _path; ///< Path of the file in CAPIO_DIR, empty if it is not stored
 
-    /// @brief Set of [start, end] pairs representing valid data regions
-    std::set<std::pair<off64_t, off64_t>, compareSectors> _sectors;
-    mutable std::shared_mutex _mutex_sectors; ///< Shared lock to get concurrent access to _sectors
+    SectorMap _sectors; ///< Sparse data ranges and their synchronization
 
     std::atomic<off64_t> _real_file_size = 0; ///< Total logical size of the file
 
-    /// Kind, permissions, owner and times. getStat() fills in the size. The access time is never
-    /// updated, so it is also when the file was created.
-    struct stat _stat = _newStat(_directory);
-    mutable std::mutex _mutex_stat; ///< Mutex to access _stat
-
-    /// @brief The _stat of a file nobody has changed: rw-r--r--, or rwxr-xr-x for a directory,
-    /// owned by the user of the server, created now
-    static struct stat _newStat(bool directory);
+    FileMetadata _metadata; ///< POSIX kind, permissions, owner and times
 
     /// @brief List of {Thread ID, FD} pairs associated with this file
     std::vector<std::pair<int, int>> _threads_fd;
@@ -91,7 +71,7 @@ class CapioFile {
     bool _removed        = false;                   ///< The file is being destroyed
 
     /**
-     * @brief Internal helper to calculate stored size without locking.
+     * @brief Internal helper to calculate stored size without locking _mutex.
      * @return Logical size based on the furthest sector end.
      */
     off64_t _getStoredSize() const;
@@ -106,7 +86,7 @@ class CapioFile {
     void _grow(off64_t data_size);
 
     /**
-     * @brief insertSector() without waking the waiting threads.
+     * @brief Insert a sector through SectorMap, without waking the waiting threads.
      * @param new_start Starting offset of the data.
      * @param new_end Ending offset of the data.
      */
@@ -306,8 +286,8 @@ class CapioFile {
     void open();
 
     /**
-     * @brief Increments the _n_close counter, while decrementing the _n_open counter. The open
-     * counter stops at 0: a descriptor inherited by a clone is closed without having been opened.
+     * @brief Increments the close count, while decrementing the open count. The open counter stops
+     * at 0: a descriptor inherited by a clone is closed without having been opened.
      */
     void close();
 

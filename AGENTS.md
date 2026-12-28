@@ -178,6 +178,15 @@ also differ.
   taking its history lock, constructing or allocating a deque, or reading a timestamp. Their headers
   use short names under `capio/server/include/client-manager/`: `channel.hpp`, `history.hpp`,
   `manager.hpp`, `clone.hpp`, and `request.hpp`.
+- `CapioFile` keeps the file buffer, path, and waiter synchronization. `SectorMap` owns the sparse
+  `[start, end)` ranges, their merge and seek algorithms, and `_mutex`; its public operations lock
+  internally. `CapioFile` delegates compound buffer and directory critical sections to SectorMap's
+  callback-based shared or exclusive locking, so those sections keep their lock order without a
+  CapioFile-owned `_mutex_sectors` or sector lock guards.
+  `FileMetadata` owns and synchronizes the `struct stat`, including its default initialization and
+  attribute updates. `CommitTracker` owns the atomic open, close, and directory-entry counts and the
+  commit/removal threshold predicates. `CapioFile` retains its public API and delegates to these
+  classes; it does not own a waiter registry or a waiter state machine.
 - The server never reads the `CAPIO_DIR` environment variable, and file-operation requests always
   carry virtual paths (`/` is `CAPIO_DIR`), never client-side `CAPIO_DIR` prefixes. Only the posix
   component knows `CAPIO_DIR` (`PathResolver::capioDir`), and a path that a client sends is CAPIO's
