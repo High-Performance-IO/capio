@@ -11,7 +11,7 @@
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
-#include "client-manager/request_manager.hpp"
+#include "client-manager/request.hpp"
 #include "control/service.hpp"
 #include "remote/backend.hpp"
 #include "remote/discovery.hpp"

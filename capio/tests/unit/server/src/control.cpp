@@ -22,7 +22,7 @@
 #include <jsoncons/json.hpp>
 
 #include "child.hpp"
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/control.hpp"
 #include "common/requests.hpp"
 #include "control/dispatcher.hpp"

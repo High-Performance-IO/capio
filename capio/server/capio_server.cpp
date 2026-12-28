@@ -24,8 +24,8 @@
 #include "capiocl/parser.h"
 #include "utils/capiocl_adapter.hpp"
 
-#include "client-manager/client_manager.hpp"
-#include "client-manager/request_manager.hpp"
+#include "client-manager/manager.hpp"
+#include "client-manager/request.hpp"
 #include "common/requests.hpp"
 #include "control/dispatcher.hpp"
 #include "control/service.hpp"

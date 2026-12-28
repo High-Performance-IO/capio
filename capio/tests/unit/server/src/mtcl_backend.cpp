@@ -12,7 +12,7 @@
 #include <unistd.h>
 
 #include "child.hpp"
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/control.hpp"
 #include "common/platform.hpp"
 #include "common/requests.hpp"

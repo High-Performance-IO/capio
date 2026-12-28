@@ -8,7 +8,8 @@
 #include <string>
 #include <thread>
 
-#include <client-manager/client_manager.hpp>
+#include <client-manager/history.hpp>
+#include <client-manager/manager.hpp>
 #include <utils/capiocl_adapter.hpp>
 
 extern ClientManager *client_manager;
@@ -128,6 +129,34 @@ TEST(ClientManagerTestEnvironment, aCloneRequestIsNotKeptForALaterClientWithTheS
 
     sem_close(available);
     client_manager->removeClient(TID);
+}
+
+TEST(ClientHistoryTest, DisabledHistoryDoesNotKeepClients) {
+    ClientHistory history(false);
+    const ClientInfo client{7401, 7400, "disabled", 0};
+
+    history.recordConnected(client);
+    history.recordDisconnected(client.tid);
+
+    EXPECT_TRUE(history.snapshot().empty());
+}
+
+TEST(ClientHistoryTest, ReconnectionClosesThePreviousEntry) {
+    ClientHistory history(true);
+    const ClientInfo first{7402, 7400, "first", 0};
+    const ClientInfo second{7402, 7400, "second", 0};
+
+    history.recordConnected(first);
+    history.recordConnected(second);
+
+    auto clients = history.snapshot();
+    ASSERT_EQ(clients.size(), 2U);
+    EXPECT_TRUE(clients[0].disconnected.has_value());
+    EXPECT_FALSE(clients[1].disconnected.has_value());
+
+    history.recordDisconnected(second.tid);
+    clients = history.snapshot();
+    EXPECT_TRUE(clients[1].disconnected.has_value());
 }
 
 #endif // CAPIO_CLIENT_MANAGER_HPP

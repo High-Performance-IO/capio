@@ -1,7 +1,6 @@
 #include <algorithm>
-#include <thread>
 
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
@@ -15,20 +14,10 @@
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 
-ClientManager::ClientDataBuffers::ClientDataBuffers(const std::string &clientToServerName,
-                                                    const std::string &serverToClientName,
-                                                    const std::string &wf_name)
-    : ClientToServer(clientToServerName, RuntimeConfiguration::get().getCacheLines(),
-                     RuntimeConfiguration::get().getCacheLineSize(), wf_name),
-      ServerToClient(serverToClientName, RuntimeConfiguration::get().getCacheLines(),
-                     RuntimeConfiguration::get().getCacheLineSize(), wf_name) {}
-
 void ClientManager::make() { client_manager = new ClientManager(); }
 
 ClientManager::ClientManager()
-    : requests{SHM_COMM_CHAN_NAME, CAPIO_REQ_BUFF_CNT, CAPIO_REQ_MAX_SIZE,
-               CapioCLEngine::get().getWorkflowName()},
-      _keep_history(RuntimeConfiguration::get().getControlEnabled()) {
+    : _channels(CapioCLEngine::get()), _history(RuntimeConfiguration::get().getControlEnabled()) {
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_STATUS, "initialization completed.");
 }
 
@@ -37,31 +26,18 @@ ClientManager::~ClientManager() { CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "tear
 void ClientManager::registerClient(pid_t tid, const std::string &app_name, const bool wait,
                                    const pid_t pid, const char variant) {
     START_LOG(gettid(), "call(tid=%ld, app_name=%s, pid=%ld)", tid, app_name.c_str(), pid);
-    data_buffers.try_emplace(tid, SHM_SPSC_PREFIX_WRITE + std::to_string(tid),
-                             SHM_SPSC_PREFIX_READ + std::to_string(tid),
-                             CapioCLEngine::get().getWorkflowName());
+    _channels.openDataBuffers(tid, RuntimeConfiguration::get(), CapioCLEngine::get());
     app_names.emplace(tid, app_name);
+    const ClientInfo client{tid, pid < 0 ? tid : pid, app_name, variant};
     {
-        const ClientInfo client{tid, pid < 0 ? tid : pid, app_name, variant};
         const std::unique_lock lock(_clients_mutex);
         _clients.insert_or_assign(tid, client); // an exec registers the thread again
         files_created_by_producer.emplace(tid, std::initializer_list<std::string>{});
-        if (_keep_history) {
-            _closeHistory(tid); // the program before the exec
-            _history.push_back({client, std::chrono::system_clock::now(), std::nullopt});
-            if (_history.size() > _HISTORY_SIZE) {
-                _history.pop_front();
-            }
-        }
+        _history.recordConnected(client);
     }
     files_created_by_app_name.emplace(app_name, std::initializer_list<std::string>{});
 
-    {
-        const std::unique_lock lock(responses_mutex);
-        responses.try_emplace(tid, SHM_COMM_CHAN_NAME_RESP + std::to_string(tid),
-                              CAPIO_REQ_BUFF_CNT, sizeof(off_t),
-                              CapioCLEngine::get().getWorkflowName());
-    }
+    _channels.openReplies(tid, CapioCLEngine::get());
 
     DBG(tid, [](const int tid_app, const std::string &app_name_) {
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "Registered PID %d with app name %s", tid_app,
@@ -72,57 +48,25 @@ void ClientManager::registerClient(pid_t tid, const std::string &app_name, const
         const auto answer = [this, tid] { replyToClient(tid, 1); };
         thread_manager().startReleasable(
             {"clone of " + std::to_string(tid) + ": its parent lets it continue", tid}, answer,
-            [this, target_tid = tid] {
-                std::unique_lock<std::mutex> lock(mutex_thread_allowed_to_continue);
-                cv_thread_allowed_to_continue.wait(lock, [&, target_tid]() {
-                    return std::find(thread_allowed_to_continue.begin(),
-                                     thread_allowed_to_continue.end(),
-                                     target_tid) != thread_allowed_to_continue.end();
-                });
-                const auto it = std::find(thread_allowed_to_continue.begin(),
-                                          thread_allowed_to_continue.end(), target_tid);
-                thread_allowed_to_continue.erase(it);
-            },
-            answer);
+            [this, target_tid = tid] { _clone_gate.wait(target_tid); }, answer);
     }
 }
 
-void ClientManager::_closeHistory(const pid_t tid) {
-    const auto client = std::find_if(_history.rbegin(), _history.rend(),
-                                     [tid](const PastClient &past) { return past.tid == tid; });
-    if (client != _history.rend() && !client->disconnected) {
-        client->disconnected = std::chrono::system_clock::now();
-    }
-}
-
-void ClientManager::unlockClonedChild(const pid_t tid) {
-    {
-        std::lock_guard lock(mutex_thread_allowed_to_continue);
-        thread_allowed_to_continue.push_back(tid);
-        cv_thread_allowed_to_continue.notify_all();
-    }
-}
+void ClientManager::unlockClonedChild(const pid_t tid) { _clone_gate.allow(tid); }
 
 void ClientManager::removeClient(const pid_t tid) {
     START_LOG(gettid(), "call(tid=%ld)", tid);
-    if (const auto it_resp = data_buffers.find(tid); it_resp != data_buffers.end()) {
-        data_buffers.erase(it_resp);
-    }
-    {
-        // Its parent also announces a child that execed and did not wait: the next client with this
-        // id must not find that
-        const std::lock_guard lock(mutex_thread_allowed_to_continue);
-        thread_allowed_to_continue.erase(
-            std::remove(thread_allowed_to_continue.begin(), thread_allowed_to_continue.end(), tid),
-            thread_allowed_to_continue.end());
-    }
+    _channels.closeDataBuffers(tid);
+    // Its parent also announces a child that execed and did not wait: the next client with this
+    // id must not find that
+    _clone_gate.forget(tid);
     const std::string &app_name = this->getAppName(tid);
     remote_replies->forgetClient(tid);
     {
         const std::unique_lock lock(_clients_mutex);
         _clients.erase(tid);
         files_created_by_producer.erase(tid);
-        _closeHistory(tid);
+        _history.recordDisconnected(tid);
     }
     // The app keeps producing while one of its clients is alive
     if (std::none_of(files_created_by_producer.begin(), files_created_by_producer.end(),
@@ -130,41 +74,16 @@ void ClientManager::removeClient(const pid_t tid) {
         files_created_by_app_name.erase(app_name);
     }
 
-    {
-        const std::unique_lock lock(responses_mutex);
-        if (const auto response_buffer = responses.find(tid); response_buffer != responses.end()) {
-            responses.erase(response_buffer);
-        }
-    }
+    _channels.closeReplies(tid);
     DBG(tid, [&](const int tid_app, const std::string &app_name) {
         CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Removed PID %d with app name %s", tid_app,
                          app_name.c_str());
     }(tid, app_name));
 }
 
-bool ClientManager::_reply(const pid_t tid, const void *reply, const size_t size) {
-    START_LOG(gettid(), "call(tid=%d, size=%zu)", tid, size);
-    const std::shared_lock lock(responses_mutex);
-    const auto response = responses.find(tid);
-    if (response == responses.end()) {
-        LOG("Client %d is gone: reply dropped", tid);
-        return false;
-    }
-    response->second.write(static_cast<const off64_t *>(reply), size);
-    return true;
-}
-
 void ClientManager::replyToClientWithData(const pid_t tid, const off64_t end_offset,
                                           const char *data, const off64_t size) {
-    START_LOG(gettid(), "call(tid=%d, end_offset=%ld, size=%ld)", tid, end_offset, size);
-    const auto out = data_buffers.find(tid);
-    if (out == data_buffers.end() || !replyToClient(tid, end_offset)) {
-        LOG("Client %d is gone: reply dropped", tid);
-        return;
-    }
-    if (size > 0) {
-        out->second.ServerToClient.write(data, size);
-    }
+    _channels.replyToClientWithData(tid, end_offset, data, size);
 }
 
 // NOTE: do not use const reference for path here as the emplace method leaves the original in an
@@ -284,7 +203,7 @@ pid_t ClientManager::getPid(const pid_t tid) const {
 }
 
 SPSCQueue &ClientManager::getClientToServerDataBuffers(const pid_t tid) {
-    return data_buffers.at(tid).ClientToServer;
+    return _channels.clientToServerDataBuffers(tid);
 }
 
 size_t ClientManager::getConnectedPosixClients() const {
@@ -313,24 +232,7 @@ std::vector<ConnectedClient> ClientManager::clients() const {
 
 std::vector<PastClient> ClientManager::history() const {
     const std::shared_lock lock(_clients_mutex);
-    return {_history.begin(), _history.end()};
+    return _history.snapshot();
 }
 
-int ClientManager::readNextRequest(char *str) {
-    char req[CAPIO_REQ_MAX_SIZE];
-    requests.read(req);
-    START_LOG(gettid(), "call(req=%s)", req);
-    int code       = -1;
-    auto [ptr, ec] = std::from_chars(req, req + 4, code);
-    if (ec == std::errc()) {
-        strcpy(str, ptr + 1);
-    } else {
-
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Received invalid request: %s", req);
-        CALF_PRINT_COLOR(CALF_CLI_LEVEL_ERROR, "Code: %d is not mapped to a valid request handler",
-                         code);
-
-        return -1;
-    }
-    return code;
-}
+int ClientManager::readNextRequest(char *str) { return _channels.readNextRequest(str); }
