@@ -49,9 +49,7 @@ class CapioFile {
 
     std::filesystem::path _path; ///< Path of the file in CAPIO_DIR, empty if it is not stored
 
-    SectorMap _sectors; ///< Sparse data ranges
-    mutable std::shared_mutex
-        _mutex_sectors; ///< Shared lock for sector access and compound sector critical sections
+    SectorMap _sectors; ///< Sparse data ranges and their synchronization
 
     std::atomic<off64_t> _real_file_size = 0; ///< Total logical size of the file
 
@@ -88,7 +86,7 @@ class CapioFile {
     void _grow(off64_t data_size);
 
     /**
-     * @brief Insert a sector under _mutex_sectors, without waking the waiting threads.
+     * @brief Insert a sector through SectorMap, without waking the waiting threads.
      * @param new_start Starting offset of the data.
      * @param new_end Ending offset of the data.
      */
