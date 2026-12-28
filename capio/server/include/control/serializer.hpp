@@ -6,7 +6,6 @@
 #include <map>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <sys/types.h>
 #include <utility>
 #include <vector>
@@ -298,13 +297,6 @@ class ControlSerializer {
      * @return milliseconds since the epoch
      */
     [[nodiscard]] static std::int64_t _milliseconds(std::chrono::system_clock::time_point time);
-
-    /**
-     * @brief Whether a configuration key names a secret
-     * @param key full configuration key
-     * @return whether the value must be hidden
-     */
-    [[nodiscard]] static bool _isSecret(std::string_view key);
 };
 
 #endif // CAPIO_SERVER_CONTROL_SERIALIZER_HPP

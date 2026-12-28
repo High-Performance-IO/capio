@@ -253,13 +253,21 @@ also differ.
 - Remote requests are textual, NUL-terminated and path-last. `send_file`/`recv_file` require
   non-interleavable request/payload framing and payload association with the current request; file
   transfers respect `max_file_transfer_size()`.
-- Server configuration options live in `RuntimeConfiguration`
-  (`capio/server/src/runtime_configuration.cpp`), with their help strings in
-  `capio/common/constants.hpp` so `capio_server --genconf` stays in sync. The option table is the
-  single source for defaults, validation and generated help/docs. Unknown `capio.*` keys are
-  rejected, while unknown `capiocl.*` keys are forwarded. `CAPIO_MTCL_ADVERTISE_HOST` is a direct
-  environment-variable exception. Precedence from weakest to strongest: built-in default, `CAPIO_*`
-  environment variable, YAML file, `-o key=value`.
+- Server configuration options are declared by `RuntimeConfigurationSchema`
+  (`capio/server/include/utils/runtime_configuration_schema.hpp` and
+  `capio/server/src/runtime_configuration_schema.cpp`), with their help strings in
+  `capio/common/constants.hpp` so `capio_server --genconf` stays in sync. The schema is the single
+  source for defaults, option metadata and generated help/docs. `RuntimeConfigurationLoader` owns
+  value loading from built-in defaults, the environment, YAML and CLI overrides, in that precedence
+  order. `RuntimeConfigurationValidator` owns assignment validation, root validation and secret
+  masking; `RuntimeConfigurationRenderer` owns YAML templates and resolved-value output.
+  `RuntimeConfiguration` keeps the resolved values, typed getters, CAPIO-CL engine creation and
+  command-line startup. Unknown `capio.*` keys are rejected, while unknown `capiocl.*` keys are
+  forwarded. `CAPIO_MTCL_ADVERTISE_HOST` is a direct environment-variable exception.
+- `ControlSerializer` formats control-protocol JSON, but obtains masked configuration values from
+  `RuntimeConfigurationValidator`; it does not own the secret policy. The extracted configuration
+  classes receive their schema and validator as explicit dependencies and do not access server
+  global pointers.
 - MPI is optional (`CAPIO_HAS_MPI`): server changes must still compile when MPI is not installed.
 - The tailnet backend is optional too: `CAPIO_ENABLE_TAILNET` (off by default) builds the backend and
   the `headscale` discovery, and `CAPIO_TAILNET_LIBTAILSCALE` the transport, which needs libtailscale
@@ -286,7 +294,7 @@ also differ.
 - A monitor reaches the control service only over the backend: in the tailnet
   (`capio.control.tailnet_port`), or over MTCL, where `MTCLBackend` keeps the monitors apart from the
   servers and hands them to `ControlService::connect()`. There is no other socket. `CONFIG` hides the
-  options whose name is that of a secret (`is_secret`).
+  options whose name is that of a secret (`RuntimeConfigurationValidator::isSecret`).
 - The threads of the control service read the state of the server while the request thread changes it: a getter
   that they call copies under a lock (`ClientManager::clients()`, `StorageManager::files()`), and never waits
   for a transfer.
@@ -339,8 +347,8 @@ also differ.
   that updates the manual. The description of the CAPIO pull request links it
   (`High-Performance-IO/capio-tools#N`), and it is merged after the CAPIO one. CI gives a
   notice, never a failure, when the code changes without the link; the label `no-docs` removes it.
-- The page of the server options is generated from `RuntimeConfiguration`: a new option needs no page,
-  but its help string is what users read.
+- The page of the server options is generated from `RuntimeConfigurationSchema` through
+  `RuntimeConfigurationRenderer`: a new option needs no page, but its help string is what users read.
 - After a release, a pull request to capio-tools sets the new version in `manual/components.toml`.
 
 ## Pull request descriptions

@@ -14,23 +14,27 @@
 #include <vector>
 
 #include "common/platform.hpp"
+#include "utils/runtime_configuration_schema.hpp"
 
 /**
  * @brief Runtime configuration of the CAPIO server.
  *
- * This class is the only component that knows how the server settings are provided. Values are
- * resolved, from lowest to highest priority, from: built-in defaults, the CAPIO_* environment
- * variables, the YAML configuration file and the `-o key=value` command line overrides. Every
- * option is described by a single table in runtime_configuration.cpp, which is also used to
- * validate the input and to generate the documented template printed by `capio_server --genconf`.
+ * This class exposes the resolved server settings. RuntimeConfigurationLoader resolves values,
+ * from lowest to highest priority, from built-in defaults, the CAPIO_* environment variables, the
+ * YAML configuration file and the `-o key=value` command line overrides. The option table in
+ * RuntimeConfigurationSchema is the single source for defaults, validation metadata and the
+ * documented template printed by `capio_server --genconf`.
  *
  * The rest of the server only queries the global instance through RuntimeConfiguration::get(), so
  * changes to the way the settings are provided do not affect it. The server never knows CAPIO_DIR.
  */
 class RuntimeConfiguration final {
   public:
-    /// @brief The value of an option
-    using Value = std::variant<bool, long long, std::string>;
+    /// @brief The value of an option.
+    using Value = RuntimeConfigurationSchema::Value;
+
+    /// @brief Configuration values indexed by their full option key.
+    using Values = RuntimeConfigurationSchema::Values;
 
     /**
      * @brief Resolve a configuration.
@@ -102,8 +106,8 @@ class RuntimeConfiguration final {
     /// @brief How long the control service waits for the reply of another server
     [[nodiscard]] std::chrono::milliseconds getControlRelayTimeout() const;
 
-    /// @brief Every value by key, secrets included, as write() writes them
-    [[nodiscard]] const std::map<std::string, Value> &getValues() const { return values; }
+    /// @brief Every value by key, secrets included, as write() writes them.
+    [[nodiscard]] const Values &getValues() const { return _values; }
 
     /// @brief Whether there are CAPIO-CL rules: a config file, or the dynamic API
     [[nodiscard]] bool hasConfig() const;
@@ -118,12 +122,23 @@ class RuntimeConfiguration final {
     [[nodiscard]] std::filesystem::path getMetadataDir(const std::filesystem::path &root) const;
 
   private:
-    /// @brief Every `capio.*` option, plus the `capiocl.*` ones set by the user
-    std::map<std::string, Value> values;
-    std::filesystem::path root;
+    /// @brief Every `capio.*` option, plus the `capiocl.*` ones set by the user.
+    Values _values;
+    /// @brief Canonical real directory of the virtual root, or empty when not configured.
+    std::filesystem::path _root;
 
+    /**
+     * @brief Get a typed value from the resolved map.
+     * @param key Full dotted option key.
+     * @return The value converted to the requested scalar type.
+     */
     template <typename T> [[nodiscard]] const T &value(const std::string &key) const;
-    /// @brief The value of a `capiocl.*` option set by the user, if any
+
+    /**
+     * @brief Get a CAPIO-CL value set by the user, if present.
+     * @param key Full dotted CAPIO-CL option key.
+     * @return The value, or nothing when the key was not set.
+     */
     [[nodiscard]] std::optional<Value> capioClValue(const std::string &key) const;
 };
 
