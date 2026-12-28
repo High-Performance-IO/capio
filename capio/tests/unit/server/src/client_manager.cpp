@@ -8,8 +8,8 @@
 #include <string>
 #include <thread>
 
-#include <client-manager/client_history.hpp>
-#include <client-manager/client_manager.hpp>
+#include <client-manager/history.hpp>
+#include <client-manager/manager.hpp>
 #include <utils/capiocl_adapter.hpp>
 
 extern ClientManager *client_manager;

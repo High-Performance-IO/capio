@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/requests.hpp"

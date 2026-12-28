@@ -11,7 +11,7 @@ bool SectorMap::CompareSectors::operator()(const std::pair<off64_t, off64_t> &lh
     return lhs.first < rhs.first;
 }
 
-std::pair<off64_t, off64_t> SectorMap::insert(off64_t new_start, off64_t new_end) {
+std::pair<off64_t, off64_t> SectorMap::_insert(off64_t new_start, off64_t new_end) {
     // First sector whose start >= new_start
     auto it_start = _sectors.lower_bound({new_start, LLONG_MIN});
 
@@ -40,22 +40,42 @@ std::pair<off64_t, off64_t> SectorMap::insert(off64_t new_start, off64_t new_end
     return {new_start, new_end};
 }
 
-void SectorMap::clear() { _sectors.clear(); }
+void SectorMap::_clear() { _sectors.clear(); }
 
-bool SectorMap::empty() const { return _sectors.empty(); }
-
-off64_t SectorMap::fileSize() const {
+off64_t SectorMap::_fileSize() const {
     if (_sectors.empty()) {
         return 0;
     }
     return _sectors.rbegin()->second;
 }
 
+std::pair<off64_t, off64_t> SectorMap::insert(off64_t new_start, off64_t new_end) {
+    const std::lock_guard lock(_mutex);
+    return _insert(new_start, new_end);
+}
+
+void SectorMap::clear() {
+    const std::lock_guard lock(_mutex);
+    _clear();
+}
+
+bool SectorMap::empty() const {
+    const std::shared_lock lock(_mutex);
+    return _sectors.empty();
+}
+
+off64_t SectorMap::fileSize() const {
+    const std::shared_lock lock(_mutex);
+    return _fileSize();
+}
+
 std::vector<std::pair<off64_t, off64_t>> SectorMap::sectors() const {
+    const std::shared_lock lock(_mutex);
     return {_sectors.begin(), _sectors.end()};
 }
 
 off64_t SectorMap::sectorEnd(const off64_t offset) const {
+    const std::shared_lock lock(_mutex);
     if (_sectors.empty()) {
         return CAPIO_SECTOR_NOT_FOUND;
     }
@@ -71,6 +91,7 @@ off64_t SectorMap::sectorEnd(const off64_t offset) const {
 }
 
 off64_t SectorMap::seekData(const off64_t offset) const {
+    const std::shared_lock lock(_mutex);
     // As Linux: the first data at or after offset, or -1 (ENXIO) when there is none
     if (offset < 0) {
         return -1;
@@ -84,6 +105,7 @@ off64_t SectorMap::seekData(const off64_t offset) const {
 }
 
 off64_t SectorMap::seekHole(const off64_t offset) const {
+    const std::shared_lock lock(_mutex);
     // As Linux: the first hole at or after offset, the end of the file being one, or -1 (ENXIO)
     // at or past the end
     if (offset < 0 || _sectors.empty() || offset >= _sectors.rbegin()->second) {

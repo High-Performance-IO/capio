@@ -6,9 +6,9 @@
 
 #include "calf/StlLogger.h"
 
-#include "control/control_dispatcher.hpp"
-#include "control/control_relay.hpp"
-#include "control/control_service.hpp"
+#include "control/dispatcher.hpp"
+#include "control/relay.hpp"
+#include "control/service.hpp"
 #include "remote/backend.hpp"
 #include "remote/requests.hpp"
 #include "utils/server_state.hpp"

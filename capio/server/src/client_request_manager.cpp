@@ -1,4 +1,4 @@
-#include "client-manager/request_manager.hpp"
+#include "client-manager/request.hpp"
 
 #include <array>
 #include <atomic>
@@ -10,7 +10,7 @@
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/constants.hpp"
 #include "common/requests.hpp"
 #include "handlers.hpp"

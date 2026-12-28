@@ -1,4 +1,4 @@
-#include "client-manager/client_channels.hpp"
+#include "client-manager/channel.hpp"
 
 #include <charconv>
 #include <cstring>

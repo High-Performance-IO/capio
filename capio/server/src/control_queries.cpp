@@ -1,4 +1,4 @@
-#include "control/control_queries.hpp"
+#include "control/queries.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -16,11 +16,11 @@
 
 #include "calf/StlLogger.h"
 
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/control.hpp"
 #include "common/path.hpp"
 #include "common/requests.hpp"
-#include "control/control_relay.hpp"
+#include "control/relay.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
 #include "utils/fs_root.hpp"

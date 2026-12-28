@@ -9,7 +9,7 @@
 #include "calf/StlLogger.h"
 
 #include "../include/storage/file_buffer.hpp"
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "handlers.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
@@ -254,19 +254,14 @@ std::vector<std::pair<int, int>> CapioFile::getFds() const {
     return _threads_fd;
 }
 
-off64_t CapioFile::getFileSize() const {
-    const shared_lock_guard slg(_mutex_sectors);
-    return _sectors.fileSize();
-}
+off64_t CapioFile::getFileSize() const { return _sectors.fileSize(); }
 
 off64_t CapioFile::getSectorEnd(off64_t offset) const {
     START_LOG(gettid(), "call(offset=%ld)", offset);
 
-    const shared_lock_guard slg(_mutex_sectors);
     return _sectors.sectorEnd(offset);
 }
 std::vector<std::pair<off64_t, off64_t>> CapioFile::getSectors() const {
-    const shared_lock_guard slg(_mutex_sectors);
     return _sectors.sectors();
 }
 
@@ -277,7 +272,6 @@ off64_t CapioFile::getStoredSize() const {
 
 void CapioFile::_insertSector(off64_t new_start, off64_t new_end) {
     START_LOG(gettid(), "call(new_start=%ld, new_end=%ld)", new_start, new_end);
-    std::lock_guard lock(_mutex_sectors);
     [[maybe_unused]] const auto sector = _sectors.insert(new_start, new_end);
     LOG("Insert sector <%ld, %ld>", sector.first, sector.second);
 }
@@ -300,13 +294,11 @@ void CapioFile::open() { _commit_tracker.open(); }
 
 off64_t CapioFile::seekData(off64_t offset) const {
     START_LOG(gettid(), "call(offset=%ld)", offset);
-    const shared_lock_guard slg(_mutex_sectors);
     return _sectors.seekData(offset);
 }
 
 off64_t CapioFile::seekHole(off64_t offset) const {
     START_LOG(gettid(), "call(offset=%ld)", offset);
-    const shared_lock_guard slg(_mutex_sectors);
     return _sectors.seekHole(offset);
 }
 
@@ -414,10 +406,7 @@ void CapioFile::useData(const off64_t offset, const off64_t count,
     use(count == 0 ? nullptr : _data() + offset);
 }
 
-off64_t CapioFile::_getStoredSize() const {
-    const shared_lock_guard slg(_mutex_sectors);
-    return _sectors.fileSize();
-}
+off64_t CapioFile::_getStoredSize() const { return _sectors.fileSize(); }
 
 bool CapioFile::bufferToAllocate() const {
     std::lock_guard lg(_mutex);
@@ -427,7 +416,6 @@ bool CapioFile::bufferToAllocate() const {
 void CapioFile::truncate() {
     {
         const std::lock_guard lock(_mutex);
-        const std::lock_guard sectors_lock(_mutex_sectors);
         _sectors.clear();
     }
     _real_file_size = 0;
@@ -447,19 +435,21 @@ bool CapioFile::claimFirstWrite() { return this->_first_write.exchange(false); }
 bool CapioFile::hasDirectoryEntry(const std::string &name) const {
     START_LOG(gettid(), "call(name=%s)", name.c_str());
     std::lock_guard lock(_mutex);
-    const shared_lock_guard sectors_lock(_mutex_sectors);
-    const auto end  = _sectors.fileSize();
-    char *const buf = _data();
-    if (buf == nullptr) {
-        return false;
-    }
-    constexpr off64_t record = sizeof(linux_dirent64);
-    for (off64_t offset = 0; offset + record <= end; offset += record) {
-        if (name == reinterpret_cast<const linux_dirent64 *>(buf + offset)->d_name) {
-            return true;
+    // Keep the sector snapshot and directory buffer consistent during the scan.
+    return _sectors.withSharedLock([&] {
+        const auto end  = _sectors._fileSize();
+        char *const buf = _data();
+        if (buf == nullptr) {
+            return false;
         }
-    }
-    return false;
+        constexpr off64_t record = sizeof(linux_dirent64);
+        for (off64_t offset = 0; offset + record <= end; offset += record) {
+            if (name == reinterpret_cast<const linux_dirent64 *>(buf + offset)->d_name) {
+                return true;
+            }
+        }
+        return false;
+    });
 }
 
 void CapioFile::incrementDirectoryFileCount(const unsigned int count) {
@@ -470,29 +460,31 @@ void CapioFile::incrementDirectoryFileCount(const unsigned int count) {
 bool CapioFile::removeDirectoryEntry(const std::string &name) {
     START_LOG(gettid(), "call(name=%s)", name.c_str());
     std::lock_guard lock(_mutex);
-    std::lock_guard sectors_lock(_mutex_sectors);
-    const auto end  = _sectors.fileSize();
-    char *const buf = _data();
-    if (buf == nullptr || end <= 0) {
+    // Keep the sector reset atomic with the directory buffer rewrite.
+    return _sectors.withExclusiveLock([&] {
+        const auto end  = _sectors._fileSize();
+        char *const buf = _data();
+        if (buf == nullptr || end <= 0) {
+            return false;
+        }
+        // The listing is an array of fixed-size records, which getdents hands out by index.
+        constexpr off64_t record = sizeof(linux_dirent64);
+        for (off64_t offset = 0; offset + record <= end; offset += record) {
+            auto *entry = reinterpret_cast<linux_dirent64 *>(buf + offset);
+            if (name != entry->d_name) {
+                continue;
+            }
+            std::memmove(buf + offset, buf + offset + record, end - offset - record);
+            _sectors._clear();
+            if (end - record > 0) {
+                _sectors._insert(0, end - record);
+            }
+            _commit_tracker.decrementDirectoryFileCount();
+            LOG("removed entry %s", name.c_str());
+            return true;
+        }
         return false;
-    }
-    // The listing is an array of fixed-size records, which getdents hands out by index.
-    constexpr off64_t record = sizeof(linux_dirent64);
-    for (off64_t offset = 0; offset + record <= end; offset += record) {
-        auto *entry = reinterpret_cast<linux_dirent64 *>(buf + offset);
-        if (name != entry->d_name) {
-            continue;
-        }
-        std::memmove(buf + offset, buf + offset + record, end - offset - record);
-        _sectors.clear();
-        if (end - record > 0) {
-            _sectors.insert(0, end - record);
-        }
-        _commit_tracker.decrementDirectoryFileCount();
-        LOG("removed entry %s", name.c_str());
-        return true;
-    }
-    return false;
+    });
 }
 
 unsigned int CapioFile::getCurrentDirectoryFileCount() const {

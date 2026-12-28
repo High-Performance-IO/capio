@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_CONTROL_CONTROL_SERIALIZER_HPP
-#define CAPIO_SERVER_CONTROL_CONTROL_SERIALIZER_HPP
+#ifndef CAPIO_SERVER_CONTROL_SERIALIZER_HPP
+#define CAPIO_SERVER_CONTROL_SERIALIZER_HPP
 
 #include <chrono>
 #include <cstdint>
@@ -18,8 +18,11 @@
 /**
  * @brief Formats the JSON envelopes and payloads of the control protocol.
  *
- * The serializer receives snapshots of the data to report. It does not read a manager or another
- * piece of server state, so formatting can be tested without a running server.
+ * The serializer receives immutable snapshots supplied by ControlQueries or ControlCommands. It
+ * does not read a manager or perform I/O, so formatting can be tested without a running server. It
+ * builds the protocol envelopes, replaces invalid UTF-8 bytes with '?', and hides configuration
+ * values whose names identify secrets. DTO ownership stays with the caller; the serializer only
+ * reads the snapshots passed to it.
  */
 class ControlSerializer {
   public:
@@ -304,4 +307,4 @@ class ControlSerializer {
     [[nodiscard]] static bool _isSecret(std::string_view key);
 };
 
-#endif // CAPIO_SERVER_CONTROL_CONTROL_SERIALIZER_HPP
+#endif // CAPIO_SERVER_CONTROL_SERIALIZER_HPP

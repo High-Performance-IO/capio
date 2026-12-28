@@ -11,7 +11,7 @@
 
 #include "calf/StlLogger.h"
 #include "capiocl_adapter.hpp"
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/dirent.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/requests.hpp"

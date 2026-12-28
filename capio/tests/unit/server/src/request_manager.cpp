@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "child.hpp"
-#include "client-manager/request_manager.hpp"
+#include "client-manager/request.hpp"
 #include "common/requests.hpp"
 #include "handlers.hpp"
 #include "remote/backend/none.hpp"

@@ -12,7 +12,7 @@
 
 #include "capiocl.hpp"
 #include "capiocl/engine.h"
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/requests.hpp"
 #include "remote/backend/none.hpp"
 #include "remote/home_node_service.hpp"
