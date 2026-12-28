@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/remote_replies.hpp"

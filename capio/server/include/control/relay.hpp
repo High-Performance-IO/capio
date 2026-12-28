@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_CONTROL_CONTROL_RELAY_HPP
-#define CAPIO_SERVER_CONTROL_CONTROL_RELAY_HPP
+#ifndef CAPIO_SERVER_CONTROL_RELAY_HPP
+#define CAPIO_SERVER_CONTROL_RELAY_HPP
 
 #include <chrono>
 #include <condition_variable>
@@ -13,14 +13,14 @@ class ControlDispatcher;
 class ThreadManager;
 
 /**
- * @brief Carries control requests to the other servers over the backend, and their replies back, so
- * that a monitor that reaches one server reaches them all.
+ * @brief Carries control requests to other servers over the backend, and their replies back.
  *
  * A request goes as CAPIO_SERVER_REQUEST_CONTROL "<id> <payload bytes> <request>", followed by the
- * payload if there is one (a probe of the link). The other server runs it, and answers with
- * CAPIO_SERVER_REQUEST_CONTROL_REPLY "<id> <bytes>", followed by the JSON of the reply. ask() waits
- * on the thread that calls it. The remote listener never waits: it only hands the replies over with
- * answer().
+ * payload if there is one. The other server runs it and answers with
+ * CAPIO_SERVER_REQUEST_CONTROL_REPLY "<id> <bytes>", followed by the JSON reply. Request ids are
+ * allocated under _mutex. ask() waits on _changed with the configured timeout; answer() completes
+ * exactly one waiter, and stop() wakes every waiter with an error. The backend is borrowed and must
+ * outlive the relay. The remote listener only calls answer(); it never waits for a reply itself.
  */
 class ControlRelay {
     Backend &_backend;                        ///< backend used to send requests and payloads
@@ -86,4 +86,4 @@ class ControlRelay {
                       long payload_bytes);
 };
 
-#endif // CAPIO_SERVER_CONTROL_CONTROL_RELAY_HPP
+#endif // CAPIO_SERVER_CONTROL_RELAY_HPP

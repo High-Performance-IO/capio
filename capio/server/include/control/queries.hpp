@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_CONTROL_CONTROL_QUERIES_HPP
-#define CAPIO_SERVER_CONTROL_CONTROL_QUERIES_HPP
+#ifndef CAPIO_SERVER_CONTROL_QUERIES_HPP
+#define CAPIO_SERVER_CONTROL_QUERIES_HPP
 
 #include <chrono>
 #include <filesystem>
@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-#include "control/control_serializer.hpp"
+#include "control/serializer.hpp"
 #include "storage/manager.hpp"
 
 namespace capiocl::engine {
@@ -25,8 +25,12 @@ class ThreadManager;
 /**
  * @brief Serves the read-only control requests from explicit server dependencies.
  *
- * Queries copy manager snapshots before formatting them. They never mutate client, storage, thread,
- * or backend state, and they do not access the server global pointers.
+ * Each query copies manager snapshots under the managers' locks before formatting them. Disk access
+ * is confined to capio.root, and READ never waits for a producer. PING and PROBE use ControlRelay
+ * for remote measurements. No query changes client, storage, thread, or backend state.
+ *
+ * The managers and relay are borrowed for the query object's lifetime. They must outlive it, and
+ * they are initialized before ControlDispatcher is attached to ControlService.
  */
 class ControlQueries {
     Backend &_backend;                              ///< backend used for node and network queries
@@ -181,4 +185,4 @@ class ControlQueries {
     [[nodiscard]] std::string config() const;
 };
 
-#endif // CAPIO_SERVER_CONTROL_CONTROL_QUERIES_HPP
+#endif // CAPIO_SERVER_CONTROL_QUERIES_HPP

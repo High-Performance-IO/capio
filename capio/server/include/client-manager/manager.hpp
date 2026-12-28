@@ -1,5 +1,5 @@
-#ifndef CLIENT_MANAGER_HPP
-#define CLIENT_MANAGER_HPP
+#ifndef CAPIO_SERVER_CLIENT_MANAGER_MANAGER_HPP
+#define CAPIO_SERVER_CLIENT_MANAGER_MANAGER_HPP
 
 #include <filesystem>
 #include <shared_mutex>
@@ -11,9 +11,9 @@
 
 #include "calf/StlLogger.h"
 
-#include "client-manager/client_channels.hpp"
-#include "client-manager/client_history.hpp"
-#include "client-manager/clone_gate.hpp"
+#include "client-manager/channel.hpp"
+#include "client-manager/clone.hpp"
+#include "client-manager/history.hpp"
 
 /// @brief A client that is connected
 struct ConnectedClient : ClientInfo {
@@ -185,4 +185,4 @@ class ClientManager {
     int readNextRequest(char *str);
 };
 
-#endif // CLIENT_MANAGER_HPP
+#endif // CAPIO_SERVER_CLIENT_MANAGER_MANAGER_HPP

@@ -8,7 +8,7 @@
 #include "calf/StlLogger.h"
 
 #include "../include/storage/file_buffer.hpp"
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "handlers.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"

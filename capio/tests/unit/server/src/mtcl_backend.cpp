@@ -12,12 +12,12 @@
 #include <unistd.h>
 
 #include "child.hpp"
-#include "client-manager/client_manager.hpp"
+#include "client-manager/manager.hpp"
 #include "common/control.hpp"
 #include "common/platform.hpp"
 #include "common/requests.hpp"
-#include "control/control_dispatcher.hpp"
-#include "control/control_service.hpp"
+#include "control/dispatcher.hpp"
+#include "control/service.hpp"
 #include "remote/backend/mtcl.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/remote_replies.hpp"
