@@ -12,7 +12,9 @@ extern Backend *backend;
 #include <atomic>
 #include <future>
 #include <gtest/gtest.h>
+#include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 TEST(ServerTest, TestInsertSingleSector) {
@@ -621,4 +623,33 @@ TEST(CapioFileTest, DestructionEndsAWaiterWaitingForData) {
     waiter.join();
 
     EXPECT_TRUE(returned.load());
+}
+
+TEST(CapioFileTest, AWaiterCanBeMovedResetAndInspected) {
+    CapioFile file;
+    file.createBuffer("waiter_move.dat", false);
+    file.read("abc", 0);
+
+    CapioFile::Waiter original(file);
+    CapioFile::Waiter waiter(std::move(original));
+    const CapioFile::Waiter &const_original = original;
+    const CapioFile::Waiter &const_waiter   = waiter;
+
+    EXPECT_THROW(original.file(), std::logic_error);
+    EXPECT_THROW(const_original.file(), std::logic_error);
+    EXPECT_THROW(original.waitForCommit(), std::logic_error);
+    EXPECT_THROW(original.waitForData(0), std::logic_error);
+    EXPECT_EQ(&waiter.file(), &file);
+    EXPECT_EQ(&const_waiter.file(), &file);
+
+    waiter.waitForData(3);
+    file.setCommitted();
+    waiter.waitForCommit();
+    waiter.file().setPath("waiter_moved.dat");
+    EXPECT_EQ(file.path(), "waiter_moved.dat");
+
+    waiter.reset();
+    waiter.reset();
+    EXPECT_THROW(waiter.file(), std::logic_error);
+    EXPECT_THROW(const_waiter.file(), std::logic_error);
 }

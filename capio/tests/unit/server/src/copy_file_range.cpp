@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <future>
 #include <optional>
 #include <semaphore.h>
 #include <string>
@@ -137,7 +138,9 @@ class CopyFileRangeTest : public testing::Test {
 
     void TearDown() override {
         // Release any copy still waiting on the input before its client goes away.
-        storage_manager->get(path_in).setCommitted();
+        if (const auto c_file = storage_manager->tryGet(path_in)) {
+            c_file->get().setCommitted();
+        }
         while (pending_responses() > 0) {
             off_t ignored;
             responses->read(&ignored);
@@ -146,7 +149,9 @@ class CopyFileRangeTest : public testing::Test {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         sem_close(responses_available);
         home_node_service->remove(path_in);
-        storage_manager->remove(path_in);
+        if (storage_manager->tryGet(path_in)) {
+            storage_manager->remove(path_in);
+        }
         storage_manager->remove(path_out);
         client_manager->removeClient(PRODUCER_TID);
         client_manager->removeClient(COPIER_TID);
@@ -177,6 +182,19 @@ class CopyFileRangeTest : public testing::Test {
         off_t value;
         responses->read(&value);
         return value;
+    }
+
+    bool wait_for_waiter(const std::string &name) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            for (const auto &waiter : thread_manager().running()) {
+                if (waiter.name == name) {
+                    return true;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
     }
 
     // What a producer's write() of `data` does on the server side.
@@ -335,4 +353,30 @@ TEST_F(CopyFileRangeTest, copyOfARemoteInputAlreadyOnThisNodeSendsNoRequest) {
     EXPECT_EQ(next_response(std::chrono::seconds(2)), 4);
     EXPECT_EQ(output(4), "efgh");
     EXPECT_TRUE(test_backend.requests.empty());
+}
+
+TEST_F(CopyFileRangeTest, copyWhoseInputDisappearsWhileWaitingReturnsEndOfInput) {
+    input_is_local();
+    produce("abcd");
+    copy(0, 0, 8);
+    ASSERT_TRUE(
+        wait_for_waiter(thread_name("copy_file_range", path_in, COPIER_TID, "its data").name));
+
+    auto removal = std::async(std::launch::async, [this] { storage_manager->remove(path_in); });
+    ASSERT_EQ(removal.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+
+    EXPECT_EQ(next_response(std::chrono::seconds(2)), 0);
+}
+
+TEST_F(CopyFileRangeTest, copyWaitsForTheCommitOfAnUpdateInput) {
+    input_is_local();
+    capio_cl_engine->setFireRule(path_in, capiocl::fireRules::UPDATE);
+    produce("abcd");
+
+    copy(0, 0, 8);
+    EXPECT_EQ(next_response(std::chrono::milliseconds(200)), std::nullopt);
+
+    storage_manager->get(path_in).setCommitted();
+    EXPECT_EQ(next_response(std::chrono::seconds(2)), 4);
+    EXPECT_EQ(output(4), "abcd");
 }

@@ -1,13 +1,18 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstring>
+#include <future>
 #include <string>
+#include <thread>
 
 #include "capiocl.hpp"
 #include "capiocl/engine.h"
 #include "storage/manager.hpp"
 #include "test_backend.hpp"
 
+#include "remote/handlers/copy_file_range.hpp"
+#include "remote/handlers/location.hpp"
 #include "remote/handlers/read.hpp"
 #include "remote/handlers/stat.hpp"
 #include "remote/remote_replies.hpp"
@@ -37,7 +42,9 @@ class RemoteHandlersTest : public testing::Test {
     void TearDown() override {
         if (const auto c_file = storage_manager->tryGet(path)) {
             c_file->get().setCommitted(); // releases the threads still waiting on the file
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (storage_manager->tryGet(path)) {
             storage_manager->remove(path);
         }
     }
@@ -71,6 +78,42 @@ class RemoteHandlersTest : public testing::Test {
         char prefix[6];
         snprintf(prefix, sizeof(prefix), "%04d ", code);
         return {std::string(prefix) + content, std::string("peer")};
+    }
+
+    bool wait_for_waiter(const std::string &name) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            for (const auto &waiter : thread_manager().running()) {
+                if (waiter.name == name) {
+                    return true;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+    }
+
+    bool wait_for_waiter_to_end(const std::string &name) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            bool found = false;
+            for (const auto &waiter : thread_manager().running()) {
+                if (waiter.name == name) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+    }
+
+    static std::string without_terminator(std::string message) {
+        message.pop_back(); // server_request() includes the wire NUL
+        return message;
     }
 };
 
@@ -240,4 +283,127 @@ TEST_F(RemoteHandlersTest, AReadReplyWithFewerBytesThanAskedAnswersWithWhatItHas
                 std::to_string(id.value()) + " " + std::to_string(FD) + " 10 2 2 1 0"));
     EXPECT_EQ(client.reply(), 2);
     storage_manager->removeFromTid(TID, FD);
+}
+
+TEST_F(RemoteHandlersTest, MissingFilesUseTheExistingReadAndStatReplies) {
+    struct stat missing{};
+    missing.st_size          = -1;
+    const auto expected_stat = without_terminator(
+        server_request(CAPIO_SERVER_REQUEST_STAT_REPLY, path, TID, missing.st_size, missing.st_mode,
+                       missing.st_uid, missing.st_gid, to_nanoseconds(missing.st_atim),
+                       to_nanoseconds(missing.st_mtim), to_nanoseconds(missing.st_ctim)));
+
+    wait_for_data(path, "peer", TID, FD, 4, 0, 4, false, true);
+    start_wait_for_completion(path, TID, "peer");
+    wait_for_completion(path, TID, "peer");
+
+    ASSERT_EQ(recording.count(), 3U);
+    const auto read = recording.message(0);
+    ASSERT_TRUE(read.has_value());
+    EXPECT_EQ(read->first, "0001 5151 7 4 0 0 1 0");
+    EXPECT_EQ(read->second, "peer");
+    EXPECT_EQ(recording.file(0), "");
+    for (std::size_t i = 1; i < 3; ++i) {
+        const auto stat = recording.message(i);
+        ASSERT_TRUE(stat.has_value());
+        EXPECT_EQ(stat->first, expected_stat);
+        EXPECT_EQ(stat->second, "peer");
+    }
+}
+
+TEST_F(RemoteHandlersTest, AStatWhoseFileDisappearsWhileWaitingReportsMissingFile) {
+    file_with("12", false);
+    remote_stat_handler(request(CAPIO_SERVER_REQUEST_STAT, "33 " + path));
+    ASSERT_TRUE(wait_for_waiter(thread_name("stat", path, "peer", "its commit")));
+
+    auto removal = std::async(std::launch::async, [this] { storage_manager->remove(path); });
+    ASSERT_EQ(removal.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    struct stat missing{};
+    missing.st_size = -1;
+    EXPECT_EQ(sent->first,
+              without_terminator(server_request(
+                  CAPIO_SERVER_REQUEST_STAT_REPLY, path, 33, missing.st_size, missing.st_mode,
+                  missing.st_uid, missing.st_gid, to_nanoseconds(missing.st_atim),
+                  to_nanoseconds(missing.st_mtim), to_nanoseconds(missing.st_ctim))));
+    EXPECT_EQ(sent->second, "peer");
+}
+
+TEST_F(RemoteHandlersTest, AReadWhoseFileDisappearsWhileWaitingSendsAnEmptyReply) {
+    capio_cl_engine->setFireRule(path, capiocl::fireRules::UPDATE);
+    file_with("12", false);
+    remote_read_handler(request(CAPIO_SERVER_REQUEST_READ, "33 7 4 0 0 " + path));
+    ASSERT_TRUE(wait_for_waiter(thread_name("read", path, "peer", "its data")));
+
+    auto removal = std::async(std::launch::async, [this] { storage_manager->remove(path); });
+    ASSERT_EQ(removal.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->first, "0001 33 7 4 0 0 1 0");
+    EXPECT_EQ(sent->second, "peer");
+    EXPECT_EQ(recording.file(0), "");
+}
+
+TEST_F(RemoteHandlersTest, ACopyWhoseInputDisappearsWhileWaitingSendsAnEmptyReply) {
+    file_with("abcd", false);
+    handle_remote_copy_file_range_data(path, "peer", TID, FD, FD + 1, 0, 0, 8);
+    ASSERT_TRUE(wait_for_waiter(thread_name("copy_file_range", path, "peer", "its data")));
+
+    auto removal = std::async(std::launch::async, [this] { storage_manager->remove(path); });
+    ASSERT_EQ(removal.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->first,
+              without_terminator(server_request(CAPIO_SERVER_REQUEST_COPY_FILE_RANGE_REPLY, "", TID,
+                                                FD, FD + 1, 0L, 0L, 8L, 0L, 0L, true)));
+    EXPECT_EQ(sent->second, "peer");
+    EXPECT_EQ(recording.file(0), "");
+}
+
+TEST_F(RemoteHandlersTest, MissingDirectoryWaitGetsBadDescriptor) {
+    TestClient client(TID);
+    CapioFile directory;
+    directory.setPath(path);
+
+    wait_for_dirent_data(sizeof(linux_dirent64), TID, FD, 1, directory);
+
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_BAD_DESCRIPTOR);
+}
+
+TEST_F(RemoteHandlersTest, CommitWatchHandlesMissingAndCommittedFiles) {
+    const auto name = thread_name("commit", path, backend->get_node_name(), "CAPIO-CL");
+
+    watch_commit(path);
+    EXPECT_TRUE(wait_for_waiter_to_end(name));
+
+    file_with("12", true);
+    watch_commit(path);
+    EXPECT_TRUE(wait_for_waiter_to_end(name));
+}
+
+TEST_F(RemoteHandlersTest, AReadWaitWrapperServesAnExistingFile) {
+    file_with("12", true);
+
+    wait_for_data(path, "peer", TID, FD, 4, 0, 4, false, true);
+
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->first, "0001 5151 7 4 2 2 1 0");
+    EXPECT_EQ(sent->second, "peer");
+    EXPECT_EQ(recording.file(0), "12");
+}
+
+TEST_F(RemoteHandlersTest, ABlockingStatWaitServesAnExistingFile) {
+    file_with("12", true);
+
+    wait_for_completion(path, 33, "peer");
+
+    const auto sent = recording.message(0);
+    ASSERT_TRUE(sent.has_value());
+    EXPECT_EQ(sent->first, "0003 33 2 33188 " + owner() + " " + times() + " " + path);
+    EXPECT_EQ(sent->second, "peer");
 }

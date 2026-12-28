@@ -362,3 +362,23 @@ TEST(ThreadManagerTest, FileTeardownFinishesAStoppedWaitWithoutAnAnswer) {
     EXPECT_EQ(answers.load(), 0);
     EXPECT_EQ(releases.load(), 0);
 }
+
+TEST(ThreadManagerTest, UnknownWaitersCannotChangeStateOrBeReleased) {
+    ThreadManager manager;
+
+    EXPECT_FALSE(manager.completeWaiter(999));
+    EXPECT_FALSE(manager.cancelWaiter(999));
+    EXPECT_THROW(manager.release(999), std::runtime_error);
+}
+
+TEST(ThreadManagerTest, ATaskCannotBeReleased) {
+    ThreadManager manager;
+    std::promise<void> wake;
+    const auto wake_future = wake.get_future().share();
+    ASSERT_TRUE(manager.startTask("task", [wake_future] { wake_future.wait(); }));
+    const auto task = manager.running().at(0);
+
+    EXPECT_THROW(manager.release(task.id), std::runtime_error);
+    wake.set_value();
+    EXPECT_TRUE(ends(manager));
+}
