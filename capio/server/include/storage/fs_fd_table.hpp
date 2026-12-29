@@ -4,10 +4,9 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <unordered_map>
 
 #include <sys/types.h>
-
-#include "storage/fd_table_base.hpp"
 
 /**
  * @brief Maps process IDs and file descriptors to paths in the file-system variant.
@@ -15,7 +14,13 @@
  * FsStorageManager serializes request-thread access, so this table adds no lock of its own. Its
  * operations only manipulate descriptor mappings; commit and listing state stay with the manager.
  */
-class FsFdTable : public FdTableBase {
+class FsFdTable {
+    /// @brief Descriptors of one process, indexed by file descriptor number.
+    using DescriptorMap = std::unordered_map<int, std::string>;
+
+    /// @brief Process ID to descriptor map.
+    std::unordered_map<pid_t, DescriptorMap> _opened_fd_map;
+
   public:
     /** @brief Create an empty file-system descriptor table. */
     FsFdTable() = default;

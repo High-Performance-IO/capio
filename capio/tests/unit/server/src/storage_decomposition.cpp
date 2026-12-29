@@ -9,11 +9,9 @@
 
 #include <dirent.h>
 
-#include "storage/DTO/file_bytes.hpp"
-#include "storage/DTO/file_info.hpp"
 #include "storage/directory_entry_formatter.hpp"
+#include "storage/dto.hpp"
 #include "storage/fd_table.hpp"
-#include "storage/fd_table_base.hpp"
 #include "storage/fs_fd_table.hpp"
 #include "storage/inspection.hpp"
 #include "storage/manager.hpp"
@@ -22,8 +20,6 @@ static_assert(std::is_same_v<StorageManager::FileInfo, DTO::FileInfo>);
 static_assert(std::is_same_v<StorageManager::FileBytes, DTO::FileBytes>);
 static_assert(std::is_same_v<inspection::FileInfo, DTO::FileInfo>);
 static_assert(std::is_same_v<inspection::FileBytes, DTO::FileBytes>);
-static_assert(std::is_base_of_v<FdTableBase, FdTable>);
-static_assert(std::is_base_of_v<FdTableBase, FsFdTable>);
 
 TEST(FdTableTest, DuplicatesShareTheFileOffsetAndCanBeRemoved) {
     CapioFile file(false, false, 0, 0);

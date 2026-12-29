@@ -1,8 +1,7 @@
 #ifndef CAPIO_SERVER_STORAGE_INSPECTION_HPP
 #define CAPIO_SERVER_STORAGE_INSPECTION_HPP
 
-#include "storage/DTO/file_bytes.hpp"
-#include "storage/DTO/file_info.hpp"
+#include "dto.hpp"
 
 namespace inspection {
 

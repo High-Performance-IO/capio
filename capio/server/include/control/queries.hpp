@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "control/serializer.hpp"
-#include "storage/DTO/file_bytes.hpp"
+#include "storage/dto.hpp"
 #include "storage/manager.hpp"
 
 namespace capiocl::engine {
