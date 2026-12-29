@@ -97,19 +97,20 @@ inline void handle_remote_copy_file_range_data(const std::filesystem::path &path
         return;
     }
     LOG("Waiting on a separate thread for the data of the input");
-    auto waiter = storage_manager->waiter(path_in);
-    if (!waiter) {
+    auto guarded_file = storage_manager->createFileGuard(path_in);
+    if (!guarded_file) {
         serve();
         return;
     }
-    thread_manager().startWaiter(thread_name("copy_file_range", path_in, dest, "its data"),
-                                 [waiter = std::move(*waiter), offset_in, count, serve]() mutable {
-                                     waiter.waitForData(offset_in + count);
-                                     waiter.reset();
-                                     if (!thread_manager().stopped()) {
-                                         serve();
-                                     }
-                                 });
+    thread_manager().startWaiter(
+        thread_name("copy_file_range", path_in, dest, "its data"),
+        [guarded_file = std::move(*guarded_file), offset_in, count, serve]() mutable {
+            guarded_file.waitForData(offset_in + count);
+            guarded_file.reset();
+            if (!thread_manager().stopped()) {
+                serve();
+            }
+        });
 }
 
 /**

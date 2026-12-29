@@ -186,7 +186,9 @@ also differ.
   `FileMetadata` owns and synchronizes the `struct stat`, including its default initialization and
   attribute updates. `CommitTracker` owns the atomic open, close, and directory-entry counts and the
   commit/removal threshold predicates. `CapioFile` retains its public API and delegates to these
-  classes; it does not own a waiter registry or a waiter state machine.
+  classes; it does not own a waiter registry or a waiter state machine. `CapioFileGuard` is a
+  separate class in `storage/capio_file_guard.hpp` and `capio_file_guard.cpp`; it accesses the
+  registration through `CapioFile`'s friend declaration.
 - `StorageManager` owns the in-memory path registry and delegates descriptor state to `FdTable`;
   `FsStorageManager` owns file-system commit/listing state and delegates its process/descriptor
   paths to `FsFdTable`. The tables do not access server globals. When a compound operation holds
@@ -201,13 +203,13 @@ also differ.
   therefore cannot both answer. `ThreadManager::stop()` marks active waiters `Cancelled`; their
   owners must wake them, and file teardown notifies and waits for its guards before destroying the
   condition variables.
-- Every asynchronous file wait owns a `CapioFile::Waiter` guard before its thread can start. Use
-  `StorageManager::waiter(path)` to construct the guard while holding `_mutex_storage` shared;
-  constructing a guard after `tryGet()` releases that lock races with file removal. The guard keeps
-  the `CapioFile` and its synchronization state alive during the wait. It is reset immediately
+- Every asynchronous file wait owns a `CapioFileGuard` before its thread can start. Use
+  `StorageManager::createFileGuard(path)` to construct the guard while holding `_mutex_storage`
+  shared; constructing a guard after `tryGet()` releases that lock races with file removal. The guard
+  keeps the `CapioFile` and its synchronization state alive during the wait. It is reset immediately
   after the wait, before a storage lookup or a client/server answer; subsequent file access
   re-resolves the path. A raw `CapioFile &` must not be used after its guard is reset.
-  `CapioFile::Waiter` is movable so a guard can be moved into a non-releasable waiter without a new
+  `CapioFileGuard` is movable so a guard can be moved into a non-releasable waiter without a new
   heap allocation. Releasable waits retain their answer arbitration and may use a shared guard.
 - Registry snapshots are immutable DTOs. The control JSON fields `releasable` and `released` are
   derived from the lifecycle state and keep their existing names and values. Control-only snapshot

@@ -440,12 +440,12 @@ TEST_F(RemoteHomeTest, ACommittedDirectoryWaitUsesTheCompatibilityWrapper) {
 
 TEST_F(RemoteHomeTest, ADirectoryWaitRejectsAClearedDescriptorPath) {
     open_file("", 0, true);
-    auto waiter = storage_manager->waiter(path);
-    ASSERT_TRUE(waiter.has_value());
+    auto guarded_file = storage_manager->createFileGuard(path);
+    ASSERT_TRUE(guarded_file.has_value());
 
     storage_manager->rename(path, "");
     storage_manager->get("").setCommitted();
-    wait_for_dirent_data(sizeof(linux_dirent64), TID, FD, 1, path, *waiter);
+    wait_for_dirent_data(sizeof(linux_dirent64), TID, FD, 1, path, *guarded_file);
 
     EXPECT_EQ(client.reply(), CAPIO_REPLY_BAD_DESCRIPTOR);
     storage_manager->rename("", path);
@@ -454,13 +454,13 @@ TEST_F(RemoteHomeTest, ADirectoryWaitRejectsAClearedDescriptorPath) {
 
 TEST_F(RemoteHomeTest, ADirectoryWaitRejectsAFileRenamedAway) {
     open_file("", 0, true);
-    auto waiter = storage_manager->waiter(path);
-    ASSERT_TRUE(waiter.has_value());
+    auto guarded_file = storage_manager->createFileGuard(path);
+    ASSERT_TRUE(guarded_file.has_value());
     const std::string renamed = path + " renamed";
 
     storage_manager->rename(path, renamed);
     storage_manager->get(renamed).setCommitted();
-    wait_for_dirent_data(sizeof(linux_dirent64), TID, FD, 1, path, *waiter);
+    wait_for_dirent_data(sizeof(linux_dirent64), TID, FD, 1, path, *guarded_file);
 
     EXPECT_EQ(client.reply(), CAPIO_REPLY_BAD_DESCRIPTOR);
     storage_manager->remove(renamed);

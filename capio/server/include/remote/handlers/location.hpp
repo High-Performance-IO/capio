@@ -258,21 +258,21 @@ inline void watch_commit(const std::filesystem::path &path) {
                                      // stops
                                      auto backoff = thread_manager().pollBackoff();
                                      while (!thread_manager().stopped()) {
-                                         auto waiter = storage_manager->waiter(path);
-                                         if (!waiter) {
+                                         auto guarded_file = storage_manager->createFileGuard(path);
+                                         if (!guarded_file) {
                                              return;
                                          }
-                                         if (waiter->file().isCommitted()) {
-                                             waiter->reset();
+                                         if (guarded_file->file().isCommitted()) {
+                                             guarded_file->reset();
                                              return; // by its close
                                          }
                                          if (CapioCLEngine::get().isCommitted(path)) {
-                                             waiter->file().setCommitted();
-                                             waiter->file().dump();
-                                             waiter->reset();
+                                             guarded_file->file().setCommitted();
+                                             guarded_file->file().dump();
+                                             guarded_file->reset();
                                              return;
                                          }
-                                         waiter->reset();
+                                         guarded_file->reset();
                                          backoff.wait();
                                      }
                                  });

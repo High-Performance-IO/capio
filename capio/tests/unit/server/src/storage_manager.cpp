@@ -119,13 +119,13 @@ TEST_F(StorageManagerTestEnvironment, removingAFileForgetsEveryDescriptorOfIt) {
     }
 }
 
-TEST_F(StorageManagerTestEnvironment, waiterGuardKeepsFileAliveDuringRemoval) {
+TEST_F(StorageManagerTestEnvironment, fileGuardKeepsFileAliveDuringRemoval) {
     const std::string path = "guarded-removal";
-    EXPECT_FALSE(storage_manager->waiter("missing-guarded-file").has_value());
+    EXPECT_FALSE(storage_manager->createFileGuard("missing-guarded-file").has_value());
     storage_manager->addFile(path, 0);
-    auto waiter = storage_manager->waiter(path);
-    ASSERT_TRUE(waiter.has_value());
-    EXPECT_EQ(&waiter->file(), &storage_manager->get(path));
+    auto guarded_file = storage_manager->createFileGuard(path);
+    ASSERT_TRUE(guarded_file.has_value());
+    EXPECT_EQ(&guarded_file->file(), &storage_manager->get(path));
 
     std::promise<void> started;
     auto started_future = started.get_future();
@@ -135,10 +135,10 @@ TEST_F(StorageManagerTestEnvironment, waiterGuardKeepsFileAliveDuringRemoval) {
     });
     started_future.wait();
     const auto status = removal.wait_for(std::chrono::milliseconds(50));
-    waiter->reset();
+    guarded_file->reset();
     ASSERT_EQ(status, std::future_status::timeout);
     ASSERT_EQ(removal.wait_for(std::chrono::seconds(5)), std::future_status::ready);
-    EXPECT_FALSE(storage_manager->waiter(path).has_value());
+    EXPECT_FALSE(storage_manager->createFileGuard(path).has_value());
 }
 
 TEST_F(StorageManagerTestEnvironment, testNumberOfOpensAndCloses) {

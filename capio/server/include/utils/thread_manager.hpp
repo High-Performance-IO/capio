@@ -99,8 +99,9 @@ struct ThreadLabel {
  *
  * A waiter started with startReleasable() can be released: its client gets an answer now, and what
  * the thread waits for does not matter any more. Every waiter has one synchronized lifecycle:
- * Active, Completed, Released, or Cancelled. stop() cancels active waiters without terminating
- * their threads. running() and waiterSnapshot() return immutable DTO snapshots.
+ * Active, Completed, Released, or Cancelled. A terminal transition wins exactly once, so completion
+ * and release cannot both answer. stop() cancels active waiters without terminating their threads.
+ * running() and waiterSnapshot() return immutable DTO snapshots.
  *
  * One thread per wait, not a pool: a waiter can wait forever, so a bounded pool would make the
  * other waits queue behind it, and hang clients that have nothing to do with it.
