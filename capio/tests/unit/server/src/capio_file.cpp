@@ -632,25 +632,25 @@ TEST(CapioFileTest, AFileGuardCanBeMovedResetAndInspected) {
     file.read("abc", 0);
 
     CapioFileGuard original(file);
-    CapioFileGuard waiter(std::move(original));
-    const CapioFileGuard &const_original = original;
-    const CapioFileGuard &const_waiter   = waiter;
+    CapioFileGuard guarded_file(std::move(original));
+    const CapioFileGuard &const_original     = original;
+    const CapioFileGuard &const_guarded_file = guarded_file;
 
     EXPECT_THROW(original.file(), std::logic_error);
     EXPECT_THROW(const_original.file(), std::logic_error);
     EXPECT_THROW(original.waitForCommit(), std::logic_error);
     EXPECT_THROW(original.waitForData(0), std::logic_error);
-    EXPECT_EQ(&waiter.file(), &file);
-    EXPECT_EQ(&const_waiter.file(), &file);
+    EXPECT_EQ(&guarded_file.file(), &file);
+    EXPECT_EQ(&const_guarded_file.file(), &file);
 
-    waiter.waitForData(3);
+    guarded_file.waitForData(3);
     file.setCommitted();
-    waiter.waitForCommit();
-    waiter.file().setPath("waiter_moved.dat");
+    guarded_file.waitForCommit();
+    guarded_file.file().setPath("waiter_moved.dat");
     EXPECT_EQ(file.path(), "waiter_moved.dat");
 
-    waiter.reset();
-    waiter.reset();
-    EXPECT_THROW(waiter.file(), std::logic_error);
-    EXPECT_THROW(const_waiter.file(), std::logic_error);
+    guarded_file.reset();
+    guarded_file.reset();
+    EXPECT_THROW(guarded_file.file(), std::logic_error);
+    EXPECT_THROW(const_guarded_file.file(), std::logic_error);
 }

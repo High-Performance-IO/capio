@@ -48,15 +48,15 @@ inline void wait_for_completion(const std::filesystem::path &path, int source_ti
     START_LOG(gettid(), "call(path=%s, source_tid=%d, dest=%s)", path.c_str(), source_tid,
               dest.c_str());
 
-    auto waiter = storage_manager->createFileGuard(path);
-    if (!waiter) {
+    auto guarded_file = storage_manager->createFileGuard(path);
+    if (!guarded_file) {
         struct stat missing{};
         missing.st_size = -1;
         serve_remote_stat_request(path, source_tid, missing, dest);
         return;
     }
-    waiter->waitForCommit();
-    waiter->reset();
+    guarded_file->waitForCommit();
+    guarded_file->reset();
     LOG("File %s has been completed. serving stats data", path.c_str());
     const auto file = storage_manager->tryGet(path);
     if (!file) {
@@ -76,29 +76,30 @@ inline void wait_for_completion(const std::filesystem::path &path, int source_ti
  */
 inline void start_wait_for_completion(const std::filesystem::path &path, int source_tid,
                                       const std::string &dest) {
-    auto waiter = storage_manager->createFileGuard(path);
-    if (!waiter) {
+    auto guarded_file = storage_manager->createFileGuard(path);
+    if (!guarded_file) {
         struct stat missing{};
         missing.st_size = -1;
         serve_remote_stat_request(path, source_tid, missing, dest);
         return;
     }
-    thread_manager().startWaiter(thread_name("stat", path, dest, "its commit"),
-                                 [path, waiter = std::move(*waiter), source_tid, dest]() mutable {
-                                     waiter.waitForCommit();
-                                     waiter.reset();
-                                     if (thread_manager().stopped()) {
-                                         return;
-                                     }
-                                     const auto file = storage_manager->tryGet(path);
-                                     if (!file) {
-                                         struct stat missing{};
-                                         missing.st_size = -1;
-                                         serve_remote_stat_request(path, source_tid, missing, dest);
-                                         return;
-                                     }
-                                     serve_remote_stat(file->get(), dest, source_tid);
-                                 });
+    thread_manager().startWaiter(
+        thread_name("stat", path, dest, "its commit"),
+        [path, guarded_file = std::move(*guarded_file), source_tid, dest]() mutable {
+            guarded_file.waitForCommit();
+            guarded_file.reset();
+            if (thread_manager().stopped()) {
+                return;
+            }
+            const auto file = storage_manager->tryGet(path);
+            if (!file) {
+                struct stat missing{};
+                missing.st_size = -1;
+                serve_remote_stat_request(path, source_tid, missing, dest);
+                return;
+            }
+            serve_remote_stat(file->get(), dest, source_tid);
+        });
 }
 
 /**

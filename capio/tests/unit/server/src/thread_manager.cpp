@@ -346,9 +346,9 @@ TEST(ThreadManagerTest, FileTeardownFinishesAStoppedWaitWithoutAnAnswer) {
     ASSERT_TRUE(manager.startReleasable(
         "file wait", [&releases] { ++releases; },
         [file, &waiting] {
-            CapioFileGuard waiter(*file);
+            CapioFileGuard guarded_file(*file);
             waiting.set_value();
-            waiter.waitForCommit();
+            guarded_file.waitForCommit();
         },
         [&answers] { ++answers; }));
     waiting_future.wait();

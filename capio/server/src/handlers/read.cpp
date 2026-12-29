@@ -137,17 +137,17 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
     if (!(file_complete || CapioCLEngine::get().isFirable(path))) {
         // wait for file to be completed and then do what is done inside handle pending read
         LOG("Data is not available yet. Starting async thread to wait for file availability");
-        auto waiter = storage_manager->createFileGuard(path);
-        if (!waiter) {
+        auto guarded_file = storage_manager->createFileGuard(path);
+        if (!guarded_file) {
             client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
             return;
         }
-        auto guard = std::make_shared<CapioFileGuard>(std::move(*waiter));
+        auto guard = std::make_shared<CapioFileGuard>(std::move(*guarded_file));
         thread_manager().startReleasable(
             thread_name("read", path, tid, "its commit"), end_of_file,
-            [waiter = std::move(guard)]() mutable {
-                waiter->waitForCommit();
-                waiter
+            [guarded_file = std::move(guard)]() mutable {
+                guarded_file->waitForCommit();
+                guarded_file
                     .reset(); // before the answer: a removal waits for it, with the storage locked
             },
             pending_read);
@@ -169,17 +169,17 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
             "it to client",
             sector_not_found ? "no sector holds data at this offset yet"
                              : "the read goes beyond the end of the available sector");
-        auto waiter = storage_manager->createFileGuard(path);
-        if (!waiter) {
+        auto guarded_file = storage_manager->createFileGuard(path);
+        if (!guarded_file) {
             client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
             return;
         }
-        auto guard = std::make_shared<CapioFileGuard>(std::move(*waiter));
+        auto guard = std::make_shared<CapioFileGuard>(std::move(*guarded_file));
         thread_manager().startReleasable(
             thread_name("read", path, tid, "its data"), end_of_file,
-            [waiter = std::move(guard), end = process_offset + count]() mutable {
-                waiter->waitForData(end);
-                waiter.reset(); // see above
+            [guarded_file = std::move(guard), end = process_offset + count]() mutable {
+                guarded_file->waitForData(end);
+                guarded_file.reset(); // see above
             },
             pending_read);
         return;
