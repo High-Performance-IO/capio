@@ -7,6 +7,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 #include "calf/StlLogger.h"
 #include "capiocl_adapter.hpp"
@@ -15,6 +16,7 @@
 #include "remote/home_node_service.hpp"
 #include "remote/requests.hpp"
 #include "storage/capio_file.hpp"
+#include "storage/capio_file_guard.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/server_state.hpp"
@@ -42,8 +44,28 @@ inline void serve_when_file_exists(const char *request, const std::filesystem::p
     operation(is_prod);
 }
 
+/**
+ * @brief Blocking compatibility wrapper for directory waits
+ * @param wait_size required directory size
+ * @param wait_tid client thread
+ * @param wait_fd client descriptor
+ * @param wait_count requested entry count
+ * @param wait_c_file directory to wait for
+ */
 inline void wait_for_dirent_data(off64_t wait_size, int wait_tid, int wait_fd, int wait_count,
                                  CapioFile &wait_c_file);
+/**
+ * @brief Wait for directory data with a guard, then serve by path
+ * @param wait_size required directory size
+ * @param wait_tid client thread
+ * @param wait_fd client descriptor
+ * @param wait_count requested entry count
+ * @param wait_path virtual path of the directory
+ * @param guarded_file guard that keeps the directory alive during the wait
+ */
+inline void wait_for_dirent_data(off64_t wait_size, int wait_tid, int wait_fd, int wait_count,
+                                 const std::filesystem::path &wait_path,
+                                 CapioFileGuard &guarded_file);
 
 inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t offset,
                                   off64_t count) {
@@ -88,9 +110,18 @@ inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t of
     if (!c_file.isCommitted() && CapioCLEngine::get().isFirable(path_to_check) &&
         !CapioCLEngine::get().isProducer(path_to_check, client_manager->getAppName(tid))) {
         LOG("File %s has mode no_update and not enough data is available", path_to_check.c_str());
-        thread_manager().startWaiter(
-            thread_name("getdents", path_to_check, tid, "its entries"), wait_for_dirent_data,
-            (last_entry + 1) * sizeof(linux_dirent64), tid, fd, count, std::ref(c_file));
+        auto guarded_file = storage_manager->createFileGuard(path_to_check);
+        if (!guarded_file) {
+            client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
+            return;
+        }
+        const off64_t wait_size = (last_entry + 1) * sizeof(linux_dirent64);
+        thread_manager().startWaiter(thread_name("getdents", path_to_check, tid, "its entries"),
+                                     [path = path_to_check, guarded_file = std::move(*guarded_file),
+                                      wait_size, tid, fd, count]() mutable {
+                                         wait_for_dirent_data(wait_size, tid, fd, count, path,
+                                                              guarded_file);
+                                     });
         return;
     }
 
@@ -98,13 +129,50 @@ inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t of
 }
 
 inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, const int wait_fd,
-                                 const int wait_count, CapioFile &wait_c_file) {
+                                 const int wait_count, const std::filesystem::path &wait_path,
+                                 CapioFileGuard &guarded_file) {
     const auto current_size = storage_manager->getFileOffset(wait_tid, wait_fd);
+    if (thread_manager().stopped()) {
+        guarded_file.reset();
+        return;
+    }
+    guarded_file.waitForData(wait_size);
+    guarded_file.reset();
+    if (thread_manager().stopped()) {
+        return;
+    }
+    if (storage_manager->getPath(wait_tid, wait_fd).empty()) {
+        client_manager->replyToClient(wait_tid, CAPIO_REPLY_BAD_DESCRIPTOR);
+        return;
+    }
+    const auto file = storage_manager->tryGet(wait_path);
+    if (!file) {
+        client_manager->replyToClient(wait_tid, CAPIO_REPLY_BAD_DESCRIPTOR);
+        return;
+    }
     START_LOG(gettid(), "call(wait_size=%d, current_size = %ld, wait_fd=%d, wait_count=%d)",
               wait_size, current_size, wait_fd, wait_count);
-    wait_c_file.waitForData(wait_size);
-    LOG("New capio file size = %ld", wait_c_file.getStoredSize());
-    send_dirent_to_client(wait_tid, wait_fd, wait_c_file, current_size, wait_count);
+    LOG("New capio file size = %ld", file->get().getStoredSize());
+    send_dirent_to_client(wait_tid, wait_fd, file->get(), current_size, wait_count);
+}
+
+/**
+ * @brief Blocking compatibility wrapper for wait_for_dirent_data()
+ * @param wait_size required directory size
+ * @param wait_tid client thread
+ * @param wait_fd client descriptor
+ * @param wait_count requested entry count
+ * @param wait_c_file directory to wait for
+ */
+inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, const int wait_fd,
+                                 const int wait_count, CapioFile &wait_c_file) {
+    const std::filesystem::path path = wait_c_file.path();
+    auto guarded_file                = storage_manager->createFileGuard(path);
+    if (!guarded_file) {
+        client_manager->replyToClient(wait_tid, CAPIO_REPLY_BAD_DESCRIPTOR);
+        return;
+    }
+    wait_for_dirent_data(wait_size, wait_tid, wait_fd, wait_count, path, *guarded_file);
 }
 
 inline bool is_int(const std::string &s) {
@@ -150,7 +218,7 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
  * client with the number of bytes copied, 0 at the end of the input. The caller has already waited
  * for the data, as a read would.
  *
- * @param copy
+ * @param copy copy request
  */
 inline void copy_file_range_data(const CSCopyFileRange_t &copy) {
     START_LOG(gettid(), "call(tid=%d, path_in=%s, path_out=%s, offset_in=%ld, count=%ld)", copy.tid,

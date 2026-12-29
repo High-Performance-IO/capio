@@ -414,3 +414,56 @@ TEST_F(RemoteHomeTest, TruncateOfAFileHeldByThePeerIsForwarded) {
     remote_truncate_reply_handler({message, std::string(PEER)});
     EXPECT_EQ(client.reply(), 0);
 }
+
+TEST_F(RemoteHomeTest, AListingOfAFirableDirectoryWaitsForMoreEntries) {
+    capio_cl_engine->setFireRule(path, capiocl::fireRules::NO_UPDATE);
+    open_file("", 0, true);
+    home_node_service->learn(path, backend->get_node_name());
+
+    handle_getdents(TID, FD, sizeof(linux_dirent64));
+    EXPECT_EQ(client.reply(std::chrono::milliseconds(100)), std::nullopt);
+
+    storage_manager->updateDirectory(TID, path + "/a");
+    EXPECT_EQ(client.reply(), static_cast<off64_t>(sizeof(linux_dirent64)));
+    EXPECT_EQ(storage_manager->getFileOffset(TID, FD),
+              static_cast<off64_t>(sizeof(linux_dirent64)));
+}
+
+TEST_F(RemoteHomeTest, ACommittedDirectoryWaitUsesTheCompatibilityWrapper) {
+    CapioFile &c_file = open_file("", 0, true);
+    c_file.setCommitted();
+
+    wait_for_dirent_data(sizeof(linux_dirent64), TID, FD, 1, c_file);
+
+    EXPECT_EQ(client.reply(), 0);
+}
+
+TEST_F(RemoteHomeTest, ADirectoryWaitRejectsAClearedDescriptorPath) {
+    open_file("", 0, true);
+    auto guarded_file = storage_manager->createFileGuard(path);
+    ASSERT_TRUE(guarded_file.has_value());
+
+    storage_manager->rename(path, "");
+    storage_manager->get("").setCommitted();
+    wait_for_dirent_data(sizeof(linux_dirent64), TID, FD, 1, path, *guarded_file);
+
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_BAD_DESCRIPTOR);
+    storage_manager->rename("", path);
+    storage_manager->remove(path);
+}
+
+TEST_F(RemoteHomeTest, ADirectoryWaitRejectsAFileRenamedAway) {
+    open_file("", 0, true);
+    auto guarded_file = storage_manager->createFileGuard(path);
+    ASSERT_TRUE(guarded_file.has_value());
+    const std::string renamed = path + " renamed";
+
+    storage_manager->rename(path, renamed);
+    storage_manager->get(renamed).setCommitted();
+    wait_for_dirent_data(sizeof(linux_dirent64), TID, FD, 1, path, *guarded_file);
+
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_BAD_DESCRIPTOR);
+    storage_manager->remove(renamed);
+    home_node_service->forget(renamed, PEER);
+    home_node_service->forget(renamed, backend->get_node_name());
+}

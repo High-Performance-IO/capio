@@ -2,27 +2,38 @@
 #define CAPIO_SERVER_REMOTE_HANDLERS_READ_HPP
 
 #include <algorithm>
+#include <utility>
 
 #include "calf/StlLogger.h"
 #include "remote/backend.hpp"
 #include "remote/remote_replies.hpp"
 #include "remote/requests.hpp"
+#include "storage/capio_file_guard.hpp"
 #include "storage/manager.hpp"
 #include "utils/common.hpp"
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 
-inline void serve_remote_read(const std::filesystem::path &path, const std::string &dest, int tid,
-                              int fd, off64_t count, off64_t offset, bool complete,
-                              bool is_getdents) {
+/**
+ * @brief Serve a read using a file kept alive by the caller
+ * @param c_file file to read
+ * @param dest destination server
+ * @param tid client thread
+ * @param fd client descriptor
+ * @param count requested byte count
+ * @param offset requested file offset
+ * @param complete whether the file is committed
+ * @param is_getdents whether this is a directory listing
+ */
+inline void serve_remote_read(const CapioFile &c_file, const std::string &dest, int tid, int fd,
+                              off64_t count, off64_t offset, bool complete, bool is_getdents) {
     START_LOG(gettid(),
               "call(path=%s, dest=%s, tid=%d, fd=%d, count=%ld, offset=%ld, complete=%s, "
               "is_getdents=%s)",
-              path.c_str(), dest.c_str(), tid, fd, count, offset, complete ? "true" : "false",
-              is_getdents ? "true" : "false");
+              c_file.path().c_str(), dest.c_str(), tid, fd, count, offset,
+              complete ? "true" : "false", is_getdents ? "true" : "false");
 
-    CapioFile &c_file = storage_manager->get(path);
     // The backend cannot send more in one message (MTCL: 4 GiB); without this cap a
     // larger reply threw in send_file and the server died, leaving the reader waiting.
     const long int nbytes =
@@ -33,6 +44,24 @@ inline void serve_remote_read(const std::filesystem::path &path, const std::stri
         serve_remote_read_request(tid, fd, count, nbytes, file_size, complete, is_getdents, dest,
                                   data);
     });
+}
+
+/**
+ * @brief Resolve a path and serve a remote read
+ * @param path virtual path of the file
+ * @param dest destination server
+ * @param tid client thread
+ * @param fd client descriptor
+ * @param count requested byte count
+ * @param offset requested file offset
+ * @param complete whether the file is committed
+ * @param is_getdents whether this is a directory listing
+ */
+inline void serve_remote_read(const std::filesystem::path &path, const std::string &dest, int tid,
+                              int fd, off64_t count, off64_t offset, bool complete,
+                              bool is_getdents) {
+    serve_remote_read(storage_manager->get(path), dest, tid, fd, count, offset, complete,
+                      is_getdents);
 }
 
 inline void handle_read_reply(int tid, int fd, long count, off64_t file_size, off64_t nbytes,
@@ -71,28 +100,80 @@ inline void handle_read_reply(int tid, int fd, long count, off64_t file_size, of
     }
 }
 
-/// @brief Serve a read of another server once @p wanted bytes from @p offset are stored if @p
-/// streams, or once the file is committed
+/// @brief Wait with a guard, then serve a read by path
+/// @param path virtual path of the file
+/// @param dest destination server
+/// @param tid client thread
+/// @param fd client descriptor
+/// @param count requested byte count
+/// @param offset requested file offset
+/// @param wanted bytes needed from a streaming read
+/// @param is_getdents whether this is a directory listing
+/// @param streams whether to wait for data instead of commit
+/// @param guarded_file guard that keeps the file alive during the wait
 inline void wait_for_data(const std::filesystem::path &path, const std::string &dest, int tid,
                           int fd, off64_t count, off64_t offset, off64_t wanted, bool is_getdents,
-                          bool streams) {
+                          bool streams, CapioFileGuard &guarded_file) {
     START_LOG(gettid(),
               "call(path=%s, dest=%s, tid=%d, fs=%d, count=%ld, offset=%ld, is_getdents=%s)",
               path.c_str(), dest.c_str(), tid, fd, count, offset, is_getdents ? "true" : "false");
 
-    const CapioFile &c_file = storage_manager->get(path);
     // wait that the wanted bytes are written, or the whole file if the reader must not see it
     // before
     if (streams) {
-        c_file.waitForData(offset + wanted);
+        guarded_file.waitForData(offset + wanted);
     } else {
-        c_file.waitForCommit();
+        guarded_file.waitForCommit();
     }
-    serve_remote_read(path, dest, tid, fd, count, offset, c_file.isCommitted(), is_getdents);
+    guarded_file.reset();
+    if (thread_manager().stopped()) {
+        return;
+    }
+    const auto file = storage_manager->tryGet(path);
+    if (!file) {
+        serve_remote_read_request(tid, fd, count, 0, 0, true, is_getdents, dest, nullptr);
+        return;
+    }
+    serve_remote_read(file->get(), dest, tid, fd, count, offset, file->get().isCommitted(),
+                      is_getdents);
 }
 
-/// @brief Serve a read of another server, at once or when the file allows it. A file that is not
-/// firable is held until its commit, except from its producers and from directory listings
+/**
+ * @brief Blocking compatibility wrapper for wait_for_data()
+ * @param path virtual path of the file
+ * @param dest destination server
+ * @param tid client thread
+ * @param fd client descriptor
+ * @param count requested byte count
+ * @param offset requested file offset
+ * @param wanted bytes needed from a streaming read
+ * @param is_getdents whether this is a directory listing
+ * @param streams whether to wait for data instead of commit
+ */
+inline void wait_for_data(const std::filesystem::path &path, const std::string &dest, int tid,
+                          int fd, off64_t count, off64_t offset, off64_t wanted, bool is_getdents,
+                          bool streams) {
+    auto guarded_file = storage_manager->createFileGuard(path);
+    if (!guarded_file) {
+        serve_remote_read_request(tid, fd, count, 0, 0, true, is_getdents, dest, nullptr);
+        return;
+    }
+    wait_for_data(path, dest, tid, fd, count, offset, wanted, is_getdents, streams, *guarded_file);
+}
+
+/**
+ * @brief Serve a read of another server, at once or when the file allows it
+ * @param path virtual path of the file
+ * @param source source server
+ * @param tid client thread
+ * @param fd client descriptor
+ * @param count requested byte count
+ * @param offset requested file offset
+ * @param flags remote read flags
+ *
+ * A file that is not firable is held until its commit, except from its producers and from
+ * directory listings.
+ */
 inline void handle_remote_read(const std::filesystem::path &path, const std::string &source,
                                int tid, int fd, off64_t count, off64_t offset, int flags) {
     const bool is_getdents = flags & REMOTE_READ_GETDENTS;
@@ -108,12 +189,21 @@ inline void handle_remote_read(const std::filesystem::path &path, const std::str
         is_getdents && firable ? static_cast<off64_t>(sizeof(linux_dirent64)) : count;
     const bool data_available = offset + wanted <= c_file.getStoredSize();
     if (c_file.isCommitted() || (firable && data_available)) {
-        serve_remote_read(path, source, tid, fd, count, offset, c_file.isCommitted(), is_getdents);
+        serve_remote_read(c_file, source, tid, fd, count, offset, c_file.isCommitted(),
+                          is_getdents);
     } else {
         const bool streams = firable || is_getdents || (flags & REMOTE_READ_BY_PRODUCER);
-        thread_manager().startWaiter(thread_name("read", path, source, "its data"), wait_for_data,
-                                     path, source, tid, fd, count, offset, wanted, is_getdents,
-                                     streams);
+        auto guarded_file  = storage_manager->createFileGuard(path);
+        if (!guarded_file) {
+            serve_remote_read_request(tid, fd, count, 0, 0, true, is_getdents, source, nullptr);
+            return;
+        }
+        thread_manager().startWaiter(thread_name("read", path, source, "its data"),
+                                     [path, guarded_file = std::move(*guarded_file), source, tid,
+                                      fd, count, offset, wanted, is_getdents, streams]() mutable {
+                                         wait_for_data(path, source, tid, fd, count, offset, wanted,
+                                                       is_getdents, streams, guarded_file);
+                                     });
     }
 }
 

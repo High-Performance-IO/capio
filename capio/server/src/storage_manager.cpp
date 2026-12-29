@@ -17,6 +17,7 @@
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
 #include "storage/capio_file.hpp"
+#include "storage/capio_file_guard.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
@@ -108,6 +109,18 @@ StorageManager::tryGet(const std::filesystem::path &path) const {
         return {const_cast<CapioFile &>(it->second)};
     }
 }
+
+std::optional<CapioFileGuard>
+StorageManager::createFileGuard(const std::filesystem::path &path) const {
+    START_LOG(gettid(), "call(path=%s)", path.c_str());
+    const shared_lock_guard slg(_mutex_storage);
+    const auto it = _storage.find(path);
+    if (it == _storage.end()) {
+        return {};
+    }
+    return std::optional<CapioFileGuard>(std::in_place, it->second);
+}
+
 CapioFile &StorageManager::get(const std::filesystem::path &path) const {
     START_LOG(gettid(), "call(path=%s)", path.c_str());
     const shared_lock_guard slg(_mutex_storage);

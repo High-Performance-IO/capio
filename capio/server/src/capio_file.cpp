@@ -13,6 +13,7 @@
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
 #include "server/include/utils/common.hpp"
+#include "storage/capio_file_guard.hpp"
 #include "storage/capio_remote_file.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -42,29 +43,6 @@ CapioFile::~CapioFile() {
     _committed_cv.notify_all();
     _data_avail_cv.notify_all();
     _no_waiters_cv.wait(lock, [this] { return _waiters == 0; });
-}
-
-CapioFile::Waiter::Waiter(const CapioFile &file) : _file(file) {
-    const std::lock_guard lock(_file._mutex);
-    ++_file._waiters;
-}
-
-CapioFile::Waiter::~Waiter() {
-    const std::lock_guard lock(_file._mutex); // held to notify: the file may be destroyed after it
-    --_file._waiters;
-    _file._no_waiters_cv.notify_all();
-}
-
-void CapioFile::Waiter::waitForCommit() const {
-    std::unique_lock lock(_file._mutex);
-    _file._committed_cv.wait(lock, [this] { return _file._committed || _file._removed; });
-}
-
-void CapioFile::Waiter::waitForData(const off64_t offset) const {
-    std::unique_lock lock(_file._mutex);
-    _file._data_avail_cv.wait(lock, [this, offset] {
-        return _file._getStoredSize() >= offset || _file._committed || _file._removed;
-    });
 }
 
 const std::filesystem::path &CapioFile::path() const { return _path; }
@@ -119,12 +97,11 @@ bool CapioFile::isCommitted() const {
     return this->_committed;
 }
 
-void CapioFile::waitForData(long offset) const {
+void CapioFile::waitForData(const long offset) const {
     START_LOG(gettid(), "call()");
     LOG("Thread waiting for data to be available");
-    std::unique_lock lock(_mutex);
-    _data_avail_cv.wait(lock,
-                        [offset, this] { return this->_getStoredSize() >= offset || _committed; });
+    CapioFileGuard guard(*this);
+    guard.waitForData(offset);
 }
 
 void CapioFile::setCommitted(const bool commit) {
@@ -148,8 +125,8 @@ void CapioFile::addFd(int tid, int fd) {
 void CapioFile::waitForCommit() const {
     START_LOG(gettid(), "call()");
     LOG("Thread waiting for file to be committed");
-    std::unique_lock lock(_mutex);
-    _committed_cv.wait(lock, [this] { return _committed.load(); });
+    CapioFileGuard guard(*this);
+    guard.waitForCommit();
 }
 
 void CapioFile::close() {

@@ -3,6 +3,7 @@
 #include "common/dirent.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
+#include "storage/capio_file_guard.hpp"
 #include "storage/manager.hpp"
 
 extern StorageManager *storage_manager;
@@ -12,7 +13,9 @@ extern Backend *backend;
 #include <atomic>
 #include <future>
 #include <gtest/gtest.h>
+#include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 TEST(ServerTest, TestInsertSingleSector) {
@@ -585,13 +588,13 @@ TEST(CapioFileTest, anEmptyReadFromANodeRecordsAnEmptyRange) {
     file.useData(8, 0, [](const char *data) { EXPECT_EQ(data, nullptr); });
 }
 
-TEST(CapioFileTest, DestructionEndsAWaiterWaitingForCommit) {
+TEST(CapioFileTest, DestructionEndsAFileGuardWaitingForCommit) {
     auto *file = new CapioFile;
     std::promise<void> waiting;
     auto waiting_future = waiting.get_future();
     std::atomic<bool> returned{false};
     std::thread waiter([&] {
-        CapioFile::Waiter wait(*file);
+        CapioFileGuard wait(*file);
         waiting.set_value();
         wait.waitForCommit();
         returned = true;
@@ -604,13 +607,13 @@ TEST(CapioFileTest, DestructionEndsAWaiterWaitingForCommit) {
     EXPECT_TRUE(returned.load());
 }
 
-TEST(CapioFileTest, DestructionEndsAWaiterWaitingForData) {
+TEST(CapioFileTest, DestructionEndsAFileGuardWaitingForData) {
     auto *file = new CapioFile;
     std::promise<void> waiting;
     auto waiting_future = waiting.get_future();
     std::atomic<bool> returned{false};
     std::thread waiter([&] {
-        CapioFile::Waiter wait(*file);
+        CapioFileGuard wait(*file);
         waiting.set_value();
         wait.waitForData(1);
         returned = true;
@@ -621,4 +624,33 @@ TEST(CapioFileTest, DestructionEndsAWaiterWaitingForData) {
     waiter.join();
 
     EXPECT_TRUE(returned.load());
+}
+
+TEST(CapioFileTest, AFileGuardCanBeMovedResetAndInspected) {
+    CapioFile file;
+    file.createBuffer("waiter_move.dat", false);
+    file.read("abc", 0);
+
+    CapioFileGuard original(file);
+    CapioFileGuard guarded_file(std::move(original));
+    const CapioFileGuard &const_original     = original;
+    const CapioFileGuard &const_guarded_file = guarded_file;
+
+    EXPECT_THROW(original.file(), std::logic_error);
+    EXPECT_THROW(const_original.file(), std::logic_error);
+    EXPECT_THROW(original.waitForCommit(), std::logic_error);
+    EXPECT_THROW(original.waitForData(0), std::logic_error);
+    EXPECT_EQ(&guarded_file.file(), &file);
+    EXPECT_EQ(&const_guarded_file.file(), &file);
+
+    guarded_file.waitForData(3);
+    file.setCommitted();
+    guarded_file.waitForCommit();
+    guarded_file.file().setPath("waiter_moved.dat");
+    EXPECT_EQ(file.path(), "waiter_moved.dat");
+
+    guarded_file.reset();
+    guarded_file.reset();
+    EXPECT_THROW(guarded_file.file(), std::logic_error);
+    EXPECT_THROW(const_guarded_file.file(), std::logic_error);
 }

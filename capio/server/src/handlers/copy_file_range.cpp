@@ -5,6 +5,7 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 
 #include "client-manager/manager.hpp"
 #include "remote/backend.hpp"
@@ -37,16 +38,30 @@ void handle_local_copy_file_range(const CSCopyFileRange_t &copy, const bool is_p
     }
     LOG("Waiting on a separate thread for the %s of the input",
         wait_for_commit ? "commit" : "data");
-    thread_manager().startWaiter(thread_name("copy_file_range", copy.path_in, copy.tid,
-                                             (wait_for_commit ? "its commit" : "its data")),
-                                 [&c_file_in, copy, wait_for_commit] {
-                                     if (wait_for_commit) {
-                                         c_file_in.waitForCommit();
-                                     } else {
-                                         c_file_in.waitForData(copy.offset_in + copy.count);
-                                     }
-                                     copy_file_range_data(copy);
-                                 });
+    auto guarded_file = storage_manager->createFileGuard(copy.path_in);
+    if (!guarded_file) {
+        client_manager->replyToClient(copy.tid, 0);
+        return;
+    }
+    thread_manager().startWaiter(
+        thread_name("copy_file_range", copy.path_in, copy.tid,
+                    (wait_for_commit ? "its commit" : "its data")),
+        [guarded_file = std::move(*guarded_file), copy, wait_for_commit]() mutable {
+            if (wait_for_commit) {
+                guarded_file.waitForCommit();
+            } else {
+                guarded_file.waitForData(copy.offset_in + copy.count);
+            }
+            guarded_file.reset();
+            if (thread_manager().stopped()) {
+                return;
+            }
+            if (!storage_manager->tryGet(copy.path_in)) {
+                client_manager->replyToClient(copy.tid, 0);
+                return;
+            }
+            copy_file_range_data(copy);
+        });
 }
 
 void copy_file_range_handler(const char *const str) {

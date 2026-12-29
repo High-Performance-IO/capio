@@ -249,6 +249,7 @@ inline void remote_rename_reply_handler(const RemoteRequest &request) {
 
 /// Commit a file held here when CAPIO-CL says it was committed elsewhere. CAPIO-CL has no
 /// notification, so a waiter polls it.
+/// @param path virtual path of the file to watch
 inline void watch_commit(const std::filesystem::path &path) {
     thread_manager().startWaiter(thread_name("commit", path, backend->get_node_name(), "CAPIO-CL"),
                                  [path] {
@@ -257,18 +258,21 @@ inline void watch_commit(const std::filesystem::path &path) {
                                      // stops
                                      auto backoff = thread_manager().pollBackoff();
                                      while (!thread_manager().stopped()) {
-                                         const auto c_file = storage_manager->tryGet(path);
-                                         if (!c_file) {
+                                         auto guarded_file = storage_manager->createFileGuard(path);
+                                         if (!guarded_file) {
                                              return;
                                          }
-                                         if (c_file->get().isCommitted()) {
+                                         if (guarded_file->file().isCommitted()) {
+                                             guarded_file->reset();
                                              return; // by its close
                                          }
                                          if (CapioCLEngine::get().isCommitted(path)) {
-                                             c_file->get().setCommitted();
-                                             c_file->get().dump();
+                                             guarded_file->file().setCommitted();
+                                             guarded_file->file().dump();
+                                             guarded_file->reset();
                                              return;
                                          }
+                                         guarded_file->reset();
                                          backoff.wait();
                                      }
                                  });
