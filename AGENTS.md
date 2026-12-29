@@ -191,10 +191,12 @@ also differ.
   registration through `CapioFile`'s friend declaration.
 - `StorageManager` owns the in-memory path registry and delegates descriptor state to `FdTable`;
   `FsStorageManager` owns file-system commit/listing state and delegates its process/descriptor
-  paths to `FsFdTable`. The tables do not access server globals. When a compound operation holds
-  both the descriptor and storage locks, it takes the descriptor lock first, as the original managers
-  did. `inspection::FileInfo` and `inspection::FileBytes` are immutable inspection DTOs;
-  `StorageManager` keeps aliases for compatibility. `DirectoryEntryFormatter` owns
+  paths to `FsFdTable`. `MemFdTable` (also available as `FdTable`) and `FsFdTable` derive from
+  `FdTableBase`, which owns their shared process/thread-to-path mappings; the memory table adds file
+  and offset state and its lock. The tables do not access server globals. When a compound operation
+  holds both the descriptor and storage locks, it takes the descriptor lock first, as the original
+  managers did. `DTO::FileInfo` and `DTO::FileBytes` are immutable inspection DTOs in `storage/DTO`;
+  `inspection` and `StorageManager` keep aliases for compatibility. `DirectoryEntryFormatter` owns
   `linux_dirent64` construction and slicing, including real-directory reads through an explicit real
   path; registry lookup and commit decisions stay in the managers.
 - `ThreadManager` owns the thread/waiter registry and the `Active -> Completed | Released |

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "control/serializer.hpp"
+#include "storage/DTO/file_bytes.hpp"
 #include "storage/manager.hpp"
 
 namespace capiocl::engine {
@@ -61,8 +62,8 @@ class ControlQueries {
      * @return file size and the bytes read
      * @throws std::runtime_error If the file cannot be read
      */
-    [[nodiscard]] StorageManager::FileBytes _readDisk(const std::filesystem::path &real,
-                                                      off64_t offset, off64_t count) const;
+    [[nodiscard]] DTO::FileBytes _readDisk(const std::filesystem::path &real, off64_t offset,
+                                           off64_t count) const;
 
     /**
      * @brief List files below the file-system root

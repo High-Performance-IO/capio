@@ -6,8 +6,9 @@
 
 #include "capio_file.hpp"
 #include "capio_file_guard.hpp"
+#include "DTO/file_bytes.hpp"
+#include "DTO/file_info.hpp"
 #include "fd_table.hpp"
-#include "inspection.hpp"
 #include "utils/shared_mutex.hpp"
 
 #include <unordered_map>
@@ -284,10 +285,10 @@ class StorageManager {
     std::vector<std::filesystem::path> getPaths() const;
 
     /// @brief Compatibility name for the immutable file inspection DTO.
-    using FileInfo = inspection::FileInfo;
+    using FileInfo = DTO::FileInfo;
 
     /// @brief Compatibility name for the immutable file-byte inspection DTO.
-    using FileBytes = inspection::FileBytes;
+    using FileBytes = DTO::FileBytes;
 
     /**
      * @brief Describe the files held. It waits for no transfer, so that it delays no client.
@@ -295,8 +296,8 @@ class StorageManager {
      * @param limit the most files described
      * @return the first files by path, and whether there are more
      */
-    std::pair<std::vector<inspection::FileInfo>, bool> files(const std::string &prefix,
-                                                             size_t limit) const;
+    std::pair<std::vector<DTO::FileInfo>, bool> files(const std::string &prefix,
+                                                      size_t limit) const;
 
     /**
      * @brief Copy the bytes of a file that are here now. It waits for no transfer.
@@ -306,8 +307,8 @@ class StorageManager {
      * @return the bytes, or nothing if this server does not hold the file
      * @throws std::runtime_error If @p path is a directory.
      */
-    std::optional<inspection::FileBytes> peek(const std::string &path, off64_t offset,
-                                              off64_t count) const;
+    std::optional<DTO::FileBytes> peek(const std::string &path, off64_t offset,
+                                       off64_t count) const;
 
     /**
      * @brief Removes a file from the storage map.

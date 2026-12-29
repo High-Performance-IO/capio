@@ -263,8 +263,8 @@ std::vector<std::filesystem::path> StorageManager::getPaths() const {
     return paths;
 }
 
-std::pair<std::vector<inspection::FileInfo>, bool> StorageManager::files(const std::string &prefix,
-                                                                         const size_t limit) const {
+std::pair<std::vector<DTO::FileInfo>, bool> StorageManager::files(const std::string &prefix,
+                                                                  const size_t limit) const {
     START_LOG(gettid(), "call(prefix=%s, limit=%zu)", prefix.c_str(), limit);
     const shared_lock_guard slg(_mutex_storage); // the files are not removed meanwhile
     std::map<std::string_view, const CapioFile *> first;
@@ -278,7 +278,7 @@ std::pair<std::vector<inspection::FileInfo>, bool> StorageManager::files(const s
             }
         }
     }
-    std::vector<inspection::FileInfo> files;
+    std::vector<DTO::FileInfo> files;
     files.reserve(first.size());
     for (const auto &[path, c_file] : first) {
         off64_t stored = 0;
@@ -292,7 +292,7 @@ std::pair<std::vector<inspection::FileInfo>, bool> StorageManager::files(const s
     return {std::move(files), more};
 }
 
-std::optional<inspection::FileBytes>
+std::optional<DTO::FileBytes>
 StorageManager::peek(const std::string &path, const off64_t offset, const off64_t count) const {
     START_LOG(gettid(), "call(path=%s, offset=%ld, count=%ld)", path.c_str(), offset, count);
     const shared_lock_guard slg(_mutex_storage); // the file is not removed meanwhile
@@ -304,8 +304,8 @@ StorageManager::peek(const std::string &path, const off64_t offset, const off64_
     if (c_file.isDirectory()) {
         throw std::runtime_error(path + " is a directory");
     }
-    return inspection::FileBytes{std::max(c_file.getRealFileSize(), c_file.getFileSize()),
-                                 c_file.peekData(offset, count)};
+    return DTO::FileBytes{std::max(c_file.getRealFileSize(), c_file.getFileSize()),
+                          c_file.peekData(offset, count)};
 }
 
 void StorageManager::remove(const std::filesystem::path &name) {

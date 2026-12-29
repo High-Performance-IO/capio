@@ -1,0 +1,24 @@
+#ifndef CAPIO_SERVER_STORAGE_DTO_FILE_INFO_HPP
+#define CAPIO_SERVER_STORAGE_DTO_FILE_INFO_HPP
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "common/platform.hpp"
+
+namespace DTO {
+
+/// @brief An immutable description of a file held by a storage manager.
+struct FileInfo {
+    std::string path;                      ///< its path in CAPIO_DIR
+    bool directory;                        ///< whether it is a directory
+    bool committed;                        ///< whether it is committed
+    off64_t size;                          ///< its logical size
+    off64_t stored;                        ///< how many of its bytes this server holds
+    std::vector<std::pair<int, int>> open; ///< the (tid, fd) pairs that have it open
+};
+
+} // namespace DTO
+
+#endif // CAPIO_SERVER_STORAGE_DTO_FILE_INFO_HPP
