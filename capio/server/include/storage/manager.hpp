@@ -148,10 +148,10 @@ class StorageManager {
      * @param path virtual path of the file
      * @return a guard for the file, or an empty optional if the path is absent
      *
-     * This file-lifetime guard is separate from a ThreadManager waiter thread. It keeps the file and
-     * its synchronization state alive after the storage lock is released. Reset it immediately after
-     * the wait, before another storage lookup or a client/server answer. A raw CapioFile reference
-     * must not be used after reset; resolve the path again.
+     * This file-lifetime guard is separate from a ThreadManager waiter thread. It keeps the file
+     * and its synchronization state alive after the storage lock is released. Reset it immediately
+     * after the wait, before another storage lookup or a client/server answer. A raw CapioFile
+     * reference must not be used after reset; resolve the path again.
      */
     [[nodiscard]] std::optional<CapioFile::Waiter>
     createWaiterGuard(const std::filesystem::path &path) const;
