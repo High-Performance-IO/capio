@@ -48,7 +48,7 @@ inline void wait_for_completion(const std::filesystem::path &path, int source_ti
     START_LOG(gettid(), "call(path=%s, source_tid=%d, dest=%s)", path.c_str(), source_tid,
               dest.c_str());
 
-    auto waiter = storage_manager->createWaiterGuard(path);
+    auto waiter = storage_manager->createFileGuard(path);
     if (!waiter) {
         struct stat missing{};
         missing.st_size = -1;
@@ -76,7 +76,7 @@ inline void wait_for_completion(const std::filesystem::path &path, int source_ti
  */
 inline void start_wait_for_completion(const std::filesystem::path &path, int source_tid,
                                       const std::string &dest) {
-    auto waiter = storage_manager->createWaiterGuard(path);
+    auto waiter = storage_manager->createFileGuard(path);
     if (!waiter) {
         struct stat missing{};
         missing.st_size = -1;

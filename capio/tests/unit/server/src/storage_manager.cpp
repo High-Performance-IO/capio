@@ -119,11 +119,11 @@ TEST_F(StorageManagerTestEnvironment, removingAFileForgetsEveryDescriptorOfIt) {
     }
 }
 
-TEST_F(StorageManagerTestEnvironment, waiterGuardKeepsFileAliveDuringRemoval) {
+TEST_F(StorageManagerTestEnvironment, fileGuardKeepsFileAliveDuringRemoval) {
     const std::string path = "guarded-removal";
-    EXPECT_FALSE(storage_manager->createWaiterGuard("missing-guarded-file").has_value());
+    EXPECT_FALSE(storage_manager->createFileGuard("missing-guarded-file").has_value());
     storage_manager->addFile(path, 0);
-    auto waiter = storage_manager->createWaiterGuard(path);
+    auto waiter = storage_manager->createFileGuard(path);
     ASSERT_TRUE(waiter.has_value());
     EXPECT_EQ(&waiter->file(), &storage_manager->get(path));
 
@@ -138,7 +138,7 @@ TEST_F(StorageManagerTestEnvironment, waiterGuardKeepsFileAliveDuringRemoval) {
     waiter->reset();
     ASSERT_EQ(status, std::future_status::timeout);
     ASSERT_EQ(removal.wait_for(std::chrono::seconds(5)), std::future_status::ready);
-    EXPECT_FALSE(storage_manager->createWaiterGuard(path).has_value());
+    EXPECT_FALSE(storage_manager->createFileGuard(path).has_value());
 }
 
 TEST_F(StorageManagerTestEnvironment, testNumberOfOpensAndCloses) {

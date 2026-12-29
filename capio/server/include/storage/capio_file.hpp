@@ -26,6 +26,8 @@
 #include "sector_map.hpp"
 #include "utils/types.hpp"
 
+class CapioFileGuard;
+
 /**
  * @class CapioFile
  * @brief Manages file data, buffer access, and synchronization for the CAPIO server.
@@ -33,6 +35,8 @@
 class CapioFile {
     using HeapBuffer   = FileBuffer<HeapStorageInterface>;
     using MappedBuffer = FileBuffer<MappedStorageInterface>;
+
+    friend class CapioFileGuard; ///< grants access to the file synchronization state
 
     /// Backing storage: plain heap for in-memory files, mmap of a file for permanent ones.
     std::variant<HeapBuffer, MappedBuffer> _buffer;
@@ -66,8 +70,8 @@ class CapioFile {
     mutable std::mutex _mutex;                      ///< Synchronization primitive for thread safety
     mutable std::condition_variable _committed_cv;  ///< Wait for commitment
     mutable std::condition_variable _data_avail_cv; ///< Wait for data at specific offsets
-    mutable std::condition_variable _no_waiters_cv; ///< Wait for the end of every Waiter
-    mutable int _waiters = 0;                       ///< How many Waiter there are
+    mutable std::condition_variable _no_waiters_cv; ///< Wait for the end of every CapioFileGuard
+    mutable int _waiters = 0;                       ///< Active CapioFileGuard count
     bool _removed        = false;                   ///< The file is being destroyed
 
     /**
@@ -129,66 +133,8 @@ class CapioFile {
     CapioFile &operator=(const CapioFile &) = delete;
 
     /** @brief Destructor. Cleans up allocated buffers and file descriptors. */
-    /// @brief It ends the waits of every Waiter, and waits until none is left
+    /// @brief It ends the waits of every CapioFileGuard, and waits until none is left
     ~CapioFile();
-
-    /**
-     * @brief A wait that ends also when the file is removed. A client that waits has the file open,
-     * so that it is not removed, but one that was released (ThreadManager::release()) may close it.
-     */
-    class Waiter {
-        const CapioFile *_file; ///< file whose synchronization state is kept alive
-        bool _active = true;    ///< whether this guard owns the file wait count
-
-      public:
-        /**
-         * @param file the file: it is not destroyed before this object
-         */
-        explicit Waiter(const CapioFile &file);
-
-        /**
-         * @brief Transfer the wait count to another thread
-         * @param other guard whose ownership is transferred
-         */
-        Waiter(Waiter &&other) noexcept;
-        ~Waiter();
-        Waiter(const Waiter &)            = delete;
-        Waiter &operator=(const Waiter &) = delete;
-        Waiter &operator=(Waiter &&)      = delete;
-
-        /**
-         * @brief Release the file wait count before another operation
-         *
-         * A reset guard is inert and cannot be used for another wait.
-         */
-        void reset();
-
-        /**
-         * @brief Access the file kept alive by this guard for mutation
-         * @return the guarded file
-         * @throws std::logic_error If this is a moved-from or reset guard
-         */
-        CapioFile &file();
-
-        /**
-         * @brief Access the file kept alive by this guard
-         * @return the guarded file
-         * @throws std::logic_error If this is a moved-from or reset guard
-         */
-        const CapioFile &file() const;
-
-        /**
-         * @brief Wait until the file is committed, or removed
-         * @throws std::logic_error If this is a moved-from guard
-         */
-        void waitForCommit() const;
-        /**
-         * @brief Wait until the file has data up to @p offset, or is committed, or removed
-         * @param offset first byte that must be available
-         * @throws std::logic_error If this is a moved-from guard
-         */
-        void waitForData(off64_t offset) const;
-    };
 
     /// @brief The path of the file, empty if it is not stored by a StorageManager
     [[nodiscard]] const std::filesystem::path &path() const;

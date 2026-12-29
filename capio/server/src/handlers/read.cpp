@@ -18,6 +18,7 @@
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/requests.hpp"
+#include "storage/capio_file_guard.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -136,12 +137,12 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
     if (!(file_complete || CapioCLEngine::get().isFirable(path))) {
         // wait for file to be completed and then do what is done inside handle pending read
         LOG("Data is not available yet. Starting async thread to wait for file availability");
-        auto waiter = storage_manager->createWaiterGuard(path);
+        auto waiter = storage_manager->createFileGuard(path);
         if (!waiter) {
             client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
             return;
         }
-        auto guard = std::make_shared<CapioFile::Waiter>(std::move(*waiter));
+        auto guard = std::make_shared<CapioFileGuard>(std::move(*waiter));
         thread_manager().startReleasable(
             thread_name("read", path, tid, "its commit"), end_of_file,
             [waiter = std::move(guard)]() mutable {
@@ -168,12 +169,12 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
             "it to client",
             sector_not_found ? "no sector holds data at this offset yet"
                              : "the read goes beyond the end of the available sector");
-        auto waiter = storage_manager->createWaiterGuard(path);
+        auto waiter = storage_manager->createFileGuard(path);
         if (!waiter) {
             client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
             return;
         }
-        auto guard = std::make_shared<CapioFile::Waiter>(std::move(*waiter));
+        auto guard = std::make_shared<CapioFileGuard>(std::move(*waiter));
         thread_manager().startReleasable(
             thread_name("read", path, tid, "its data"), end_of_file,
             [waiter = std::move(guard), end = process_offset + count]() mutable {

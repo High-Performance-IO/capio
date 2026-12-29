@@ -1,7 +1,6 @@
 #include "server/include/storage/capio_file.hpp"
 
 #include <cstring>
-#include <stdexcept>
 
 #include "common/dirent.hpp"
 
@@ -14,6 +13,7 @@
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
 #include "server/include/utils/common.hpp"
+#include "storage/capio_file_guard.hpp"
 #include "storage/capio_remote_file.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
@@ -43,58 +43,6 @@ CapioFile::~CapioFile() {
     _committed_cv.notify_all();
     _data_avail_cv.notify_all();
     _no_waiters_cv.wait(lock, [this] { return _waiters == 0; });
-}
-
-CapioFile::Waiter::Waiter(const CapioFile &file) : _file(&file) {
-    const std::lock_guard lock(_file->_mutex);
-    ++_file->_waiters;
-}
-
-CapioFile::Waiter::Waiter(Waiter &&other) noexcept
-    : _file(other._file), _active(std::exchange(other._active, false)) {}
-
-CapioFile::Waiter::~Waiter() { reset(); }
-
-void CapioFile::Waiter::reset() {
-    if (!_active) {
-        return;
-    }
-    _active = false;
-    const std::lock_guard lock(_file->_mutex); // held to notify: the file may be destroyed after it
-    --_file->_waiters;
-    _file->_no_waiters_cv.notify_all();
-}
-
-CapioFile &CapioFile::Waiter::file() {
-    if (!_active) {
-        throw std::logic_error("a reset CapioFile::Waiter cannot be inspected");
-    }
-    return const_cast<CapioFile &>(*_file);
-}
-
-const CapioFile &CapioFile::Waiter::file() const {
-    if (!_active) {
-        throw std::logic_error("a reset CapioFile::Waiter cannot be inspected");
-    }
-    return *_file;
-}
-
-void CapioFile::Waiter::waitForCommit() const {
-    if (!_active) {
-        throw std::logic_error("a moved-from CapioFile::Waiter cannot wait");
-    }
-    std::unique_lock lock(_file->_mutex);
-    _file->_committed_cv.wait(lock, [this] { return _file->_committed || _file->_removed; });
-}
-
-void CapioFile::Waiter::waitForData(const off64_t offset) const {
-    if (!_active) {
-        throw std::logic_error("a moved-from CapioFile::Waiter cannot wait");
-    }
-    std::unique_lock lock(_file->_mutex);
-    _file->_data_avail_cv.wait(lock, [this, offset] {
-        return _file->_getStoredSize() >= offset || _file->_committed || _file->_removed;
-    });
 }
 
 const std::filesystem::path &CapioFile::path() const { return _path; }
@@ -152,8 +100,8 @@ bool CapioFile::isCommitted() const {
 void CapioFile::waitForData(const long offset) const {
     START_LOG(gettid(), "call()");
     LOG("Thread waiting for data to be available");
-    Waiter waiter(*this);
-    waiter.waitForData(offset);
+    CapioFileGuard guard(*this);
+    guard.waitForData(offset);
 }
 
 void CapioFile::setCommitted(const bool commit) {
@@ -177,8 +125,8 @@ void CapioFile::addFd(int tid, int fd) {
 void CapioFile::waitForCommit() const {
     START_LOG(gettid(), "call()");
     LOG("Thread waiting for file to be committed");
-    Waiter waiter(*this);
-    waiter.waitForCommit();
+    CapioFileGuard guard(*this);
+    guard.waitForCommit();
 }
 
 void CapioFile::close() {

@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "storage/capio_file.hpp"
+#include "storage/capio_file_guard.hpp"
 #include "utils/thread_manager.hpp"
 
 namespace {
@@ -345,7 +346,7 @@ TEST(ThreadManagerTest, FileTeardownFinishesAStoppedWaitWithoutAnAnswer) {
     ASSERT_TRUE(manager.startReleasable(
         "file wait", [&releases] { ++releases; },
         [file, &waiting] {
-            CapioFile::Waiter waiter(*file);
+            CapioFileGuard waiter(*file);
             waiting.set_value();
             waiter.waitForCommit();
         },

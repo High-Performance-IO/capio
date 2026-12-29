@@ -258,7 +258,7 @@ inline void watch_commit(const std::filesystem::path &path) {
                                      // stops
                                      auto backoff = thread_manager().pollBackoff();
                                      while (!thread_manager().stopped()) {
-                                         auto waiter = storage_manager->createWaiterGuard(path);
+                                         auto waiter = storage_manager->createFileGuard(path);
                                          if (!waiter) {
                                              return;
                                          }

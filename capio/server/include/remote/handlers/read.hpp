@@ -8,6 +8,7 @@
 #include "remote/backend.hpp"
 #include "remote/remote_replies.hpp"
 #include "remote/requests.hpp"
+#include "storage/capio_file_guard.hpp"
 #include "storage/manager.hpp"
 #include "utils/common.hpp"
 #include "utils/runtime_configuration.hpp"
@@ -112,7 +113,7 @@ inline void handle_read_reply(int tid, int fd, long count, off64_t file_size, of
 /// @param waiter guard that keeps the file alive during the wait
 inline void wait_for_data(const std::filesystem::path &path, const std::string &dest, int tid,
                           int fd, off64_t count, off64_t offset, off64_t wanted, bool is_getdents,
-                          bool streams, CapioFile::Waiter &waiter) {
+                          bool streams, CapioFileGuard &waiter) {
     START_LOG(gettid(),
               "call(path=%s, dest=%s, tid=%d, fs=%d, count=%ld, offset=%ld, is_getdents=%s)",
               path.c_str(), dest.c_str(), tid, fd, count, offset, is_getdents ? "true" : "false");
@@ -152,7 +153,7 @@ inline void wait_for_data(const std::filesystem::path &path, const std::string &
 inline void wait_for_data(const std::filesystem::path &path, const std::string &dest, int tid,
                           int fd, off64_t count, off64_t offset, off64_t wanted, bool is_getdents,
                           bool streams) {
-    auto waiter = storage_manager->createWaiterGuard(path);
+    auto waiter = storage_manager->createFileGuard(path);
     if (!waiter) {
         serve_remote_read_request(tid, fd, count, 0, 0, true, is_getdents, dest, nullptr);
         return;
@@ -192,7 +193,7 @@ inline void handle_remote_read(const std::filesystem::path &path, const std::str
                           is_getdents);
     } else {
         const bool streams = firable || is_getdents || (flags & REMOTE_READ_BY_PRODUCER);
-        auto waiter        = storage_manager->createWaiterGuard(path);
+        auto waiter        = storage_manager->createFileGuard(path);
         if (!waiter) {
             serve_remote_read_request(tid, fd, count, 0, 0, true, is_getdents, source, nullptr);
             return;

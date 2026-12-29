@@ -16,6 +16,7 @@
 #include "remote/home_node_service.hpp"
 #include "remote/requests.hpp"
 #include "storage/capio_file.hpp"
+#include "storage/capio_file_guard.hpp"
 #include "storage/fs_storage_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/server_state.hpp"
@@ -63,7 +64,7 @@ inline void wait_for_dirent_data(off64_t wait_size, int wait_tid, int wait_fd, i
  * @param waiter guard that keeps the directory alive during the wait
  */
 inline void wait_for_dirent_data(off64_t wait_size, int wait_tid, int wait_fd, int wait_count,
-                                 const std::filesystem::path &wait_path, CapioFile::Waiter &waiter);
+                                 const std::filesystem::path &wait_path, CapioFileGuard &waiter);
 
 inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t offset,
                                   off64_t count) {
@@ -108,7 +109,7 @@ inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t of
     if (!c_file.isCommitted() && CapioCLEngine::get().isFirable(path_to_check) &&
         !CapioCLEngine::get().isProducer(path_to_check, client_manager->getAppName(tid))) {
         LOG("File %s has mode no_update and not enough data is available", path_to_check.c_str());
-        auto waiter = storage_manager->createWaiterGuard(path_to_check);
+        auto waiter = storage_manager->createFileGuard(path_to_check);
         if (!waiter) {
             client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
             return;
@@ -126,7 +127,7 @@ inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t of
 
 inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, const int wait_fd,
                                  const int wait_count, const std::filesystem::path &wait_path,
-                                 CapioFile::Waiter &waiter) {
+                                 CapioFileGuard &waiter) {
     const auto current_size = storage_manager->getFileOffset(wait_tid, wait_fd);
     if (thread_manager().stopped()) {
         waiter.reset();
@@ -163,7 +164,7 @@ inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, co
 inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, const int wait_fd,
                                  const int wait_count, CapioFile &wait_c_file) {
     const std::filesystem::path path = wait_c_file.path();
-    auto waiter                      = storage_manager->createWaiterGuard(path);
+    auto waiter                      = storage_manager->createFileGuard(path);
     if (!waiter) {
         client_manager->replyToClient(wait_tid, CAPIO_REPLY_BAD_DESCRIPTOR);
         return;

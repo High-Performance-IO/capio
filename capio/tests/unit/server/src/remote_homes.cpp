@@ -440,7 +440,7 @@ TEST_F(RemoteHomeTest, ACommittedDirectoryWaitUsesTheCompatibilityWrapper) {
 
 TEST_F(RemoteHomeTest, ADirectoryWaitRejectsAClearedDescriptorPath) {
     open_file("", 0, true);
-    auto waiter = storage_manager->createWaiterGuard(path);
+    auto waiter = storage_manager->createFileGuard(path);
     ASSERT_TRUE(waiter.has_value());
 
     storage_manager->rename(path, "");
@@ -454,7 +454,7 @@ TEST_F(RemoteHomeTest, ADirectoryWaitRejectsAClearedDescriptorPath) {
 
 TEST_F(RemoteHomeTest, ADirectoryWaitRejectsAFileRenamedAway) {
     open_file("", 0, true);
-    auto waiter = storage_manager->createWaiterGuard(path);
+    auto waiter = storage_manager->createFileGuard(path);
     ASSERT_TRUE(waiter.has_value());
     const std::string renamed = path + " renamed";
 

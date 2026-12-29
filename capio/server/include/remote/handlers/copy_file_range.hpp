@@ -97,7 +97,7 @@ inline void handle_remote_copy_file_range_data(const std::filesystem::path &path
         return;
     }
     LOG("Waiting on a separate thread for the data of the input");
-    auto waiter = storage_manager->createWaiterGuard(path_in);
+    auto waiter = storage_manager->createFileGuard(path_in);
     if (!waiter) {
         serve();
         return;

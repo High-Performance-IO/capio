@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "capio_file.hpp"
+#include "capio_file_guard.hpp"
 #include "utils/shared_mutex.hpp"
 
 #include <unordered_map>
@@ -153,8 +154,8 @@ class StorageManager {
      * after the wait, before another storage lookup or a client/server answer. A raw CapioFile
      * reference must not be used after reset; resolve the path again.
      */
-    [[nodiscard]] std::optional<CapioFile::Waiter>
-    createWaiterGuard(const std::filesystem::path &path) const;
+    [[nodiscard]] std::optional<CapioFileGuard>
+    createFileGuard(const std::filesystem::path &path) const;
 
     /// @brief A key no virtual path can name (they all start with "/"), for a file that lost its
     /// name but may still be open
