@@ -108,7 +108,7 @@ inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t of
     if (!c_file.isCommitted() && CapioCLEngine::get().isFirable(path_to_check) &&
         !CapioCLEngine::get().isProducer(path_to_check, client_manager->getAppName(tid))) {
         LOG("File %s has mode no_update and not enough data is available", path_to_check.c_str());
-        auto waiter = storage_manager->waiter(path_to_check);
+        auto waiter = storage_manager->createWaiterGuard(path_to_check);
         if (!waiter) {
             client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
             return;
@@ -163,7 +163,7 @@ inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, co
 inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, const int wait_fd,
                                  const int wait_count, CapioFile &wait_c_file) {
     const std::filesystem::path path = wait_c_file.path();
-    auto waiter                      = storage_manager->waiter(path);
+    auto waiter                      = storage_manager->createWaiterGuard(path);
     if (!waiter) {
         client_manager->replyToClient(wait_tid, CAPIO_REPLY_BAD_DESCRIPTOR);
         return;

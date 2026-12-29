@@ -194,9 +194,9 @@ also differ.
   owners must wake them, and file teardown notifies and waits for its guards before destroying the
   condition variables.
 - Every asynchronous file wait owns a `CapioFile::Waiter` guard before its thread can start. Use
-  `StorageManager::waiter(path)` to construct the guard while holding `_mutex_storage` shared;
-  constructing a guard after `tryGet()` releases that lock races with file removal. The guard keeps
-  the `CapioFile` and its synchronization state alive during the wait. It is reset immediately
+  `StorageManager::createWaiterGuard(path)` to construct the guard while holding `_mutex_storage`
+  shared; constructing a guard after `tryGet()` releases that lock races with file removal. The guard
+  keeps the `CapioFile` and its synchronization state alive during the wait. It is reset immediately
   after the wait, before a storage lookup or a client/server answer; subsequent file access
   re-resolves the path. A raw `CapioFile &` must not be used after its guard is reset.
   `CapioFile::Waiter` is movable so a guard can be moved into a non-releasable waiter without a new

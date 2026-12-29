@@ -152,7 +152,7 @@ inline void wait_for_data(const std::filesystem::path &path, const std::string &
 inline void wait_for_data(const std::filesystem::path &path, const std::string &dest, int tid,
                           int fd, off64_t count, off64_t offset, off64_t wanted, bool is_getdents,
                           bool streams) {
-    auto waiter = storage_manager->waiter(path);
+    auto waiter = storage_manager->createWaiterGuard(path);
     if (!waiter) {
         serve_remote_read_request(tid, fd, count, 0, 0, true, is_getdents, dest, nullptr);
         return;
@@ -192,7 +192,7 @@ inline void handle_remote_read(const std::filesystem::path &path, const std::str
                           is_getdents);
     } else {
         const bool streams = firable || is_getdents || (flags & REMOTE_READ_BY_PRODUCER);
-        auto waiter        = storage_manager->waiter(path);
+        auto waiter        = storage_manager->createWaiterGuard(path);
         if (!waiter) {
             serve_remote_read_request(tid, fd, count, 0, 0, true, is_getdents, source, nullptr);
             return;

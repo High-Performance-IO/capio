@@ -109,7 +109,8 @@ StorageManager::tryGet(const std::filesystem::path &path) const {
     }
 }
 
-std::optional<CapioFile::Waiter> StorageManager::waiter(const std::filesystem::path &path) const {
+std::optional<CapioFile::Waiter>
+StorageManager::createWaiterGuard(const std::filesystem::path &path) const {
     START_LOG(gettid(), "call(path=%s)", path.c_str());
     const shared_lock_guard slg(_mutex_storage);
     const auto it = _storage.find(path);

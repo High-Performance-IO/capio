@@ -38,7 +38,7 @@ void handle_local_copy_file_range(const CSCopyFileRange_t &copy, const bool is_p
     }
     LOG("Waiting on a separate thread for the %s of the input",
         wait_for_commit ? "commit" : "data");
-    auto waiter = storage_manager->waiter(copy.path_in);
+    auto waiter = storage_manager->createWaiterGuard(copy.path_in);
     if (!waiter) {
         client_manager->replyToClient(copy.tid, 0);
         return;

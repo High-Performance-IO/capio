@@ -144,14 +144,17 @@ class StorageManager {
     tryGet(const std::filesystem::path &path) const;
 
     /**
-     * @brief Construct a wait guard while holding the storage lock
+     * @brief Create an RAII guard for an asynchronous file wait
      * @param path virtual path of the file
      * @return a guard for the file, or an empty optional if the path is absent
      *
-     * The guard keeps the file and its synchronization state alive after the storage lock is
-     * released. The caller must reset it before looking the path up again.
+     * This file-lifetime guard is separate from a ThreadManager waiter thread. It keeps the file and
+     * its synchronization state alive after the storage lock is released. Reset it immediately after
+     * the wait, before another storage lookup or a client/server answer. A raw CapioFile reference
+     * must not be used after reset; resolve the path again.
      */
-    [[nodiscard]] std::optional<CapioFile::Waiter> waiter(const std::filesystem::path &path) const;
+    [[nodiscard]] std::optional<CapioFile::Waiter>
+    createWaiterGuard(const std::filesystem::path &path) const;
 
     /// @brief A key no virtual path can name (they all start with "/"), for a file that lost its
     /// name but may still be open

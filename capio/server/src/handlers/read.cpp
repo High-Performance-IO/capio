@@ -136,7 +136,7 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
     if (!(file_complete || CapioCLEngine::get().isFirable(path))) {
         // wait for file to be completed and then do what is done inside handle pending read
         LOG("Data is not available yet. Starting async thread to wait for file availability");
-        auto waiter = storage_manager->waiter(path);
+        auto waiter = storage_manager->createWaiterGuard(path);
         if (!waiter) {
             client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
             return;
@@ -168,7 +168,7 @@ void handle_local_read(int tid, int fd, off64_t count, bool is_prod) {
             "it to client",
             sector_not_found ? "no sector holds data at this offset yet"
                              : "the read goes beyond the end of the available sector");
-        auto waiter = storage_manager->waiter(path);
+        auto waiter = storage_manager->createWaiterGuard(path);
         if (!waiter) {
             client_manager->replyToClient(tid, CAPIO_REPLY_BAD_DESCRIPTOR);
             return;
