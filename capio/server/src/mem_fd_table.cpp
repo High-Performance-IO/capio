@@ -6,6 +6,7 @@
 #include "utils/shared_mutex.hpp"
 
 CapioFile &MemFdTable::_get(const pid_t pid, const int fd) const {
+    START_LOG(gettid(), "call(pid=%d, fd=%d)", pid, fd);
     if (!_owns(pid, fd)) {
         ERR_EXIT("File descriptor %d is not opened for process with tid %d", fd, pid);
     }

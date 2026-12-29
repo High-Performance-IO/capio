@@ -292,8 +292,8 @@ std::pair<std::vector<DTO::FileInfo>, bool> StorageManager::files(const std::str
     return {std::move(files), more};
 }
 
-std::optional<DTO::FileBytes>
-StorageManager::peek(const std::string &path, const off64_t offset, const off64_t count) const {
+std::optional<DTO::FileBytes> StorageManager::peek(const std::string &path, const off64_t offset,
+                                                   const off64_t count) const {
     START_LOG(gettid(), "call(path=%s, offset=%ld, count=%ld)", path.c_str(), offset, count);
     const shared_lock_guard slg(_mutex_storage); // the file is not removed meanwhile
     const auto it = _storage.find(path);
