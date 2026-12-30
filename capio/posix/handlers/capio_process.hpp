@@ -14,9 +14,9 @@
  * @brief Handler for process-lifecycle and miscellaneous control syscalls: fork, clone, clone3,
  * vfork, execve, exit, exit_group, umask, ioctl, and sync_file_range.
  *
- * Invoked by CapioSyscallAdapter after extracting raw syscall arguments (and by Interceptor::hook
- * to classify process-creation calls via createsProcess()). Coordinates ThreadContext,
- * ProcessState, FileDescriptorTable, ClientRequests, and Kernel across process boundaries.
+ * Invoked by CapioSyscallAdapter after extracting raw syscall arguments. Coordinates
+ * ThreadContext, ProcessState, FileDescriptorTable, ClientRequests, and Kernel across process
+ * boundaries.
  *
  * On normal thread or process exit, ClientRequests::exitGroup() tells the server to release the
  * thread's shared-memory queues (clients killed by an uncaught signal cannot notify the server, so
@@ -81,30 +81,6 @@ class CapioProcess {
      * @return Always CAPIO_TO_KERNEL so the kernel executes the call.
      */
     static CPResult_t clone(unsigned long flags);
-
-    /**
-     * @brief Determine whether a system call creates a thread rather than a new process.
-     *
-     * Inspects CLONE_THREAD in @p arg0 for SYS_clone or in `clone_args::flags` for SYS_clone3.
-     *
-     * @param syscall_number The kernel system call number.
-     * @param arg0 The first raw argument (flags for clone, pointer to struct clone_args for
-     * clone3).
-     * @return True if the syscall is clone or clone3 with CLONE_THREAD set, false otherwise.
-     */
-    static bool isThread(long syscall_number, long arg0);
-
-    /**
-     * @brief Determine whether a system call creates a new process.
-     *
-     * Matches SYS_fork, SYS_vfork, and SYS_clone/SYS_clone3 calls without CLONE_THREAD.
-     *
-     * @param syscall_number The kernel system call number.
-     * @param arg0 The first raw argument (flags for clone, pointer to struct clone_args for
-     * clone3).
-     * @return True if the syscall creates a new process, false otherwise.
-     */
-    static bool createsProcess(long syscall_number, long arg0);
 
     /**
      * @brief Handle execve(2) before the kernel replaces the process image.

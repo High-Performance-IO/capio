@@ -24,6 +24,7 @@
 #include "handlers/capio_stat.hpp"
 #include "handlers/capio_write.hpp"
 #include "syscall/capio_syscall_adapter.hpp"
+#include "syscall/interceptor.hpp"
 
 #include "common/env.hpp"
 #include "test_cache.hpp"
@@ -221,12 +222,12 @@ TEST_F(CapioProcessTest, theCallsOnFilesLeaveWhatIsNotAFileToTheKernel) {
 // What makes a process, and what a thread: a thread is made outside of fork(), with no lock held
 TEST(CapioProcessKindTest, AClonedThreadIsNotAProcess) {
     constexpr long thread_flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD;
-    EXPECT_TRUE(CapioProcess::isThread(SYS_clone, thread_flags));
-    EXPECT_FALSE(CapioProcess::createsProcess(SYS_clone, thread_flags));
-    EXPECT_FALSE(CapioProcess::isThread(SYS_clone, SIGCHLD));
-    EXPECT_TRUE(CapioProcess::createsProcess(SYS_clone, SIGCHLD));
-    EXPECT_FALSE(CapioProcess::isThread(SYS_read, thread_flags));
-    EXPECT_FALSE(CapioProcess::createsProcess(SYS_read, SIGCHLD));
+    EXPECT_TRUE(Interceptor::isThread(SYS_clone, thread_flags));
+    EXPECT_FALSE(Interceptor::createsProcess(SYS_clone, thread_flags));
+    EXPECT_FALSE(Interceptor::isThread(SYS_clone, SIGCHLD));
+    EXPECT_TRUE(Interceptor::createsProcess(SYS_clone, SIGCHLD));
+    EXPECT_FALSE(Interceptor::isThread(SYS_read, thread_flags));
+    EXPECT_FALSE(Interceptor::createsProcess(SYS_read, SIGCHLD));
 }
 
 #ifdef SYS_clone3
@@ -235,26 +236,26 @@ TEST(CapioProcessKindTest, Clone3IsAThreadOrAProcessByItsFlags) {
     thread.flags = CLONE_VM | CLONE_THREAD;
     struct clone_args process{};
     process.flags = SIGCHLD;
-    EXPECT_TRUE(CapioProcess::isThread(SYS_clone3, reinterpret_cast<long>(&thread)));
-    EXPECT_FALSE(CapioProcess::createsProcess(SYS_clone3, reinterpret_cast<long>(&thread)));
-    EXPECT_FALSE(CapioProcess::isThread(SYS_clone3, reinterpret_cast<long>(&process)));
-    EXPECT_TRUE(CapioProcess::createsProcess(SYS_clone3, reinterpret_cast<long>(&process)));
+    EXPECT_TRUE(Interceptor::isThread(SYS_clone3, reinterpret_cast<long>(&thread)));
+    EXPECT_FALSE(Interceptor::createsProcess(SYS_clone3, reinterpret_cast<long>(&thread)));
+    EXPECT_FALSE(Interceptor::isThread(SYS_clone3, reinterpret_cast<long>(&process)));
+    EXPECT_TRUE(Interceptor::createsProcess(SYS_clone3, reinterpret_cast<long>(&process)));
     // Without arguments the kernel gives EFAULT: nothing is made, and nothing is a thread
-    EXPECT_FALSE(CapioProcess::isThread(SYS_clone3, 0));
-    EXPECT_TRUE(CapioProcess::createsProcess(SYS_clone3, 0));
+    EXPECT_FALSE(Interceptor::isThread(SYS_clone3, 0));
+    EXPECT_TRUE(Interceptor::createsProcess(SYS_clone3, 0));
 }
 #endif
 
 #ifdef SYS_fork
 TEST(CapioProcessKindTest, ForkMakesAProcess) {
-    EXPECT_TRUE(CapioProcess::createsProcess(SYS_fork, 0));
-    EXPECT_FALSE(CapioProcess::isThread(SYS_fork, 0));
+    EXPECT_TRUE(Interceptor::createsProcess(SYS_fork, 0));
+    EXPECT_FALSE(Interceptor::isThread(SYS_fork, 0));
 }
 #endif
 
 #ifdef SYS_vfork
 TEST(CapioProcessKindTest, VforkMakesAProcess) {
-    EXPECT_TRUE(CapioProcess::createsProcess(SYS_vfork, 0));
+    EXPECT_TRUE(Interceptor::createsProcess(SYS_vfork, 0));
 }
 #endif
 

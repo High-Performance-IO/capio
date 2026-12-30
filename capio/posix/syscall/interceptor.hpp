@@ -19,8 +19,10 @@
  * (which interact with ClientRequests, FileDescriptorTable, and Kernel), and reports any fatal
  * exception thrown by a handler before terminating the process.
  *
- * Its implementation lives in libcapio_posix.cpp next to the load-time library constructor init(),
- * which registers the libsyscall_intercept hooks.
+ * Its hook and exception-reporting implementation lives in `libcapio_posix.cpp` next to the
+ * load-time library constructor `init()`, while its raw syscall classification helpers
+ * (`isThread()` and `createsProcess()`) live in `syscall/interceptor.cpp` so both the preloaded
+ * library and POSIX unit tests can link them without pulling them into `src/`.
  */
 class Interceptor {
     /**
@@ -81,6 +83,32 @@ class Interceptor {
      * or process before delegating to `ThreadContext::cloneChild()`.
      */
     static void cloneChild();
+
+    /**
+     * @brief Determine whether an intercepted system call creates a thread rather than a process.
+     *
+     * Inspects `CLONE_THREAD` in @p arg0 for `SYS_clone` or in `clone_args::flags` for
+     * `SYS_clone3`.
+     *
+     * @param syscall_number The kernel system call number.
+     * @param arg0 The first raw argument (flags for `clone`, pointer to `struct clone_args` for
+     * `clone3`).
+     * @return `true` if the syscall is `clone` or `clone3` with `CLONE_THREAD` set, `false`
+     * otherwise.
+     */
+    static bool isThread(long syscall_number, long arg0);
+
+    /**
+     * @brief Determine whether an intercepted system call creates a new process.
+     *
+     * Matches `SYS_fork`, `SYS_vfork`, and `SYS_clone`/`SYS_clone3` calls without `CLONE_THREAD`.
+     *
+     * @param syscall_number The kernel system call number.
+     * @param arg0 The first raw argument (flags for `clone`, pointer to `struct clone_args` for
+     * `clone3`).
+     * @return `true` if the syscall creates a new process, `false` otherwise.
+     */
+    static bool createsProcess(long syscall_number, long arg0);
 };
 
 #endif // CAPIO_POSIX_SYSCALL_INTERCEPTOR_HPP
