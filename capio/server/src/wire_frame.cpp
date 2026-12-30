@@ -62,10 +62,9 @@ std::optional<WireFrame::Header> WireFrame::validate(const std::vector<unsigned 
         return std::nullopt;
     }
 
-    const size_t payload_size = bytes.size() - header_size;
+    const std::uint64_t payload_size = bytes.size() - header_size;
     if (header->request_size > payload_size || header->file_size > max_file_transfer_size ||
-        header->file_size > std::numeric_limits<size_t>::max() ||
-        header->file_size != payload_size - static_cast<size_t>(header->request_size)) {
+        header->file_size != payload_size - header->request_size) {
         return std::nullopt;
     }
     return header;
