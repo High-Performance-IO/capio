@@ -429,7 +429,9 @@ constexpr char CAPIO_SERVER_CONFIG_INTRO[] =
     "# the others. A setting can also be given on the command line, which wins over this file:\n"
     "#   capio_server capio.yaml -o capio.backend.selected=mtcl\n"
     "# Order of precedence, from the weakest: built-in default, environment variable, this file,\n"
-    "# command line.\n";
+    "# command line.\n"
+    "# YAML scalar values may reference environment variables as ${ENV_VAR}. Use $${...} for a\n"
+    "# literal ${...}.\n";
 /// @brief Format string appended to option help text to note its environment variable override.
 constexpr char CAPIO_SERVER_CONFIG_ENV_HELP[] =
     "Environment variable: %s (used when the setting is not in this file).";
