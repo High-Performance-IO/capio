@@ -9,7 +9,7 @@
 #include <thread>
 
 #include "common/constants.hpp"
-#include "utils/runtime_configuration.hpp"
+#include "utils/runtime_config/config.hpp"
 #include "utils/shm_canary.hpp"
 
 /**

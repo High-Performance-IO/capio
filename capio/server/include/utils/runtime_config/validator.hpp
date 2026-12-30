@@ -1,12 +1,12 @@
-#ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_VALIDATOR_HPP
-#define CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_VALIDATOR_HPP
+#ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIG_VALIDATOR_HPP
+#define CAPIO_SERVER_UTILS_RUNTIME_CONFIG_VALIDATOR_HPP
 
 #include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 
-#include "utils/runtime_configuration_schema.hpp"
+#include "utils/runtime_config/schema.hpp"
 
 /**
  * @brief Validates configuration assignments and applies the secret-masking policy.
@@ -72,4 +72,4 @@ class RuntimeConfigurationValidator {
     validateRoot(const RuntimeConfigurationSchema::Values &values) const;
 };
 
-#endif // CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_VALIDATOR_HPP
+#endif // CAPIO_SERVER_UTILS_RUNTIME_CONFIG_VALIDATOR_HPP

@@ -1,4 +1,4 @@
-#include "utils/runtime_configuration_schema.hpp"
+#include "utils/runtime_config/schema.hpp"
 
 #include "common/constants.hpp"
 

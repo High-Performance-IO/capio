@@ -2,7 +2,7 @@
 
 #include "child.hpp"
 #include "common/constants.hpp"
-#include "utils/runtime_configuration.hpp"
+#include "utils/runtime_config/config.hpp"
 
 #include <cstdlib>
 #include <filesystem>

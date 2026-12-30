@@ -13,7 +13,7 @@
 #include "remote/handlers/location.hpp"
 #include "remote/handlers/read.hpp"
 #include "remote/handlers/stat.hpp"
-#include "utils/runtime_configuration.hpp"
+#include "utils/runtime_config/config.hpp"
 
 #include <array>
 #include <atomic>

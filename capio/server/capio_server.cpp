@@ -48,7 +48,7 @@ RemoteReplies *remote_replies;
 
 #include "remote/home_node_service.hpp"
 #include "remote/remote_replies.hpp"
-#include "utils/runtime_configuration.hpp"
+#include "utils/runtime_config/config.hpp"
 #include "utils/signals.hpp"
 
 #include "remote/listener.hpp"

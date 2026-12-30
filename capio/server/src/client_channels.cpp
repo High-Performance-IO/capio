@@ -8,7 +8,7 @@
 #include "calf/StlLogger.h"
 #include "capiocl/engine.h"
 #include "common/constants.hpp"
-#include "utils/runtime_configuration.hpp"
+#include "utils/runtime_config/config.hpp"
 
 ClientChannels::ClientDataBuffers::ClientDataBuffers(const RuntimeConfiguration &configuration,
                                                      const std::string &clientToServerName,

@@ -12,7 +12,7 @@
 
 #include <jsoncons/json.hpp>
 
-#include "utils/runtime_configuration.hpp"
+#include "utils/runtime_config/config.hpp"
 
 /**
  * @brief Formats the JSON envelopes and payloads of the control protocol.

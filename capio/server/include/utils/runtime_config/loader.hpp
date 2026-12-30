@@ -1,13 +1,13 @@
-#ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_LOADER_HPP
-#define CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_LOADER_HPP
+#ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIG_LOADER_HPP
+#define CAPIO_SERVER_UTILS_RUNTIME_CONFIG_LOADER_HPP
 
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include "utils/runtime_configuration_schema.hpp"
-#include "utils/runtime_configuration_validator.hpp"
+#include "utils/runtime_config/schema.hpp"
+#include "utils/runtime_config/validator.hpp"
 
 namespace YAML {
 class Node;
@@ -74,4 +74,4 @@ class RuntimeConfigurationLoader {
          const std::vector<std::string> &overrides) const;
 };
 
-#endif // CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_LOADER_HPP
+#endif // CAPIO_SERVER_UTILS_RUNTIME_CONFIG_LOADER_HPP

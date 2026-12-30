@@ -1,12 +1,12 @@
-#ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_RENDERER_HPP
-#define CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_RENDERER_HPP
+#ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIG_RENDERER_HPP
+#define CAPIO_SERVER_UTILS_RUNTIME_CONFIG_RENDERER_HPP
 
 #include <ostream>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "utils/runtime_configuration_schema.hpp"
+#include "utils/runtime_config/schema.hpp"
 
 /**
  * @brief Renders configuration templates and resolved values as YAML.
@@ -73,4 +73,4 @@ class RuntimeConfigurationRenderer {
     void write(const RuntimeConfigurationSchema::Values &values, std::ostream &output) const;
 };
 
-#endif // CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_RENDERER_HPP
+#endif // CAPIO_SERVER_UTILS_RUNTIME_CONFIG_RENDERER_HPP

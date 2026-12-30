@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_SCHEMA_HPP
-#define CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_SCHEMA_HPP
+#ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIG_SCHEMA_HPP
+#define CAPIO_SERVER_UTILS_RUNTIME_CONFIG_SCHEMA_HPP
 
 #include <limits>
 #include <map>
@@ -94,4 +94,4 @@ class RuntimeConfigurationSchema {
     [[nodiscard]] std::string toString(const Value &value) const;
 };
 
-#endif // CAPIO_SERVER_UTILS_RUNTIME_CONFIGURATION_SCHEMA_HPP
+#endif // CAPIO_SERVER_UTILS_RUNTIME_CONFIG_SCHEMA_HPP

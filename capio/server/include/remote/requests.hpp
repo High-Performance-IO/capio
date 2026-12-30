@@ -13,7 +13,7 @@
 #include "remote/remote_replies.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
-#include "utils/runtime_configuration.hpp"
+#include "utils/runtime_config/config.hpp"
 #include "utils/server_state.hpp"
 
 /// @brief A request to another server, in the one format of all of them: "<code> <field> <field>

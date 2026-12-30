@@ -1,5 +1,5 @@
-#ifndef CAPIO_RUNTIME_CONFIGURATION_HPP
-#define CAPIO_RUNTIME_CONFIGURATION_HPP
+#ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIG_CONFIG_HPP
+#define CAPIO_SERVER_UTILS_RUNTIME_CONFIG_CONFIG_HPP
 #include "capiocl.hpp"
 #include "capiocl/engine.h"
 
@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "common/platform.hpp"
-#include "utils/runtime_configuration_schema.hpp"
+#include "utils/runtime_config/schema.hpp"
 
 /**
  * @brief Runtime configuration of the CAPIO server.
@@ -142,4 +142,4 @@ class RuntimeConfiguration final {
     [[nodiscard]] std::optional<Value> capioClValue(const std::string &key) const;
 };
 
-#endif // CAPIO_RUNTIME_CONFIGURATION_HPP
+#endif // CAPIO_SERVER_UTILS_RUNTIME_CONFIG_CONFIG_HPP

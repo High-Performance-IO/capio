@@ -10,7 +10,7 @@
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/runtime_configuration.hpp"
+#include "utils/runtime_config/config.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 

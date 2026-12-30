@@ -4,7 +4,7 @@
 #include "remote/discovery.hpp"
 #include "remote/remote_replies.hpp"
 #include "utils/common.hpp"
-#include "utils/runtime_configuration.hpp"
+#include "utils/runtime_config/config.hpp"
 
 #include "utils/server_state.hpp"
 #include <algorithm>

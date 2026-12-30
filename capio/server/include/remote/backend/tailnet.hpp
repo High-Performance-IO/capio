@@ -19,7 +19,7 @@
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
 #include "remote/backend/tailnet/identity.hpp"
-#include "utils/runtime_configuration.hpp"
+#include "utils/runtime_config/config.hpp"
 
 /**
  * @brief CAPIO remote backend over a private virtual network (Headscale + userspace WireGuard).

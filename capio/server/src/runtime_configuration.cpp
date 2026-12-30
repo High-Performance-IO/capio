@@ -1,4 +1,4 @@
-#include "utils/runtime_configuration.hpp"
+#include "utils/runtime_config/config.hpp"
 
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
@@ -7,9 +7,9 @@
 #include "capiocl/parser.h"
 #include "common/constants.hpp"
 #include "utils/common.hpp"
-#include "utils/runtime_configuration_loader.hpp"
-#include "utils/runtime_configuration_renderer.hpp"
-#include "utils/runtime_configuration_validator.hpp"
+#include "utils/runtime_config/loader.hpp"
+#include "utils/runtime_config/renderer.hpp"
+#include "utils/runtime_config/validator.hpp"
 
 #include <cstdlib>
 #include <iostream>
