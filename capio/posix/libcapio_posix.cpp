@@ -150,7 +150,7 @@ int Interceptor::hook(long syscall_number, long arg0, long arg1, long arg2, long
         const bool handled =
             static_cast<unsigned long>(syscall_number) < CapioSyscallAdapter::tableSize &&
             !CapioSyscallAdapter::isNotHandled(syscallTable[syscall_number]);
-        if (!ThreadContext::settle(handled, CapioProcess::createsProcess(syscall_number, arg0))) {
+        if (!ThreadContext::settle(handled, Interceptor::createsProcess(syscall_number, arg0))) {
             return 1;
         }
     }

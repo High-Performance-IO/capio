@@ -109,8 +109,9 @@ also differ.
   names and include guards are exceptions, not a pattern to copy.
 - The adapter, which registers the system calls, is in `syscall/` of the posix component, with the
   build of libsyscall_intercept.
-  The header of the `Interceptor` is there too; its code is in `libcapio_posix.cpp`, which only
-  the library is built from.
+  The header of the `Interceptor` is there too; its hook code is in `libcapio_posix.cpp`, which only
+  the library is built from, and its syscall classification helpers (`isThread`, `createsProcess`)
+  are in `syscall/interceptor.cpp`, which the library and POSIX unit tests build from (not `src/`).
 - Before every push, the changed files are formatted with `clang-format` and the `.clang-format` of
   the repository (`clang-format -i`). CI checks all `.h`, `.c`, `.hpp` and `.cpp` files under `capio`,
   not just changed files, with version 23.1.5. Codespell also runs, so check spelling.

@@ -7,6 +7,7 @@ set(TARGET_INCLUDE_FOLDER "${PROJECT_SOURCE_DIR}/capio/posix")
 file(GLOB CAPIO_POSIX_SOURCES CONFIGURE_DEPENDS "${TARGET_INCLUDE_FOLDER}/src/*.cpp")
 set(TARGET_SOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp
+        ${TARGET_INCLUDE_FOLDER}/syscall/interceptor.cpp
         ${CAPIO_POSIX_SOURCES}
 )
 
