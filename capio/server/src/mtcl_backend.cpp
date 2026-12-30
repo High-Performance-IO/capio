@@ -1,13 +1,13 @@
 /**
  * @file mtcl_backend.cpp
- * @brief `MTCLBackend` implementation and file-local MTCL framing, peer connection, and monitor
- * bridge helpers.
+ * @brief `MTCLBackend` implementation and file-local peer connection and monitor bridge helpers.
  */
 #include "common/control.hpp"
 #include "control/service.hpp"
 #include "remote/backend/mtcl.hpp"
 #include "remote/discovery.hpp"
 #include "remote/remote_replies.hpp"
+#include "remote/wire_frame.hpp"
 #include "utils/common.hpp"
 #include "utils/runtime_configuration.hpp"
 
@@ -24,40 +24,9 @@
 #include <thread>
 #include <unistd.h>
 
-/**
- * MTCL message layout:
- *
- * +----------+---------------------+------------------+-----------------+----------------+
- * | type     | request size (BE)   | file size (BE)   | request bytes   | file bytes     |
- * +----------+---------------------+------------------+-----------------+----------------+
- * | 1 byte   | 8 bytes             | 8 bytes          | request size    | file size      |
- * +----------+---------------------+------------------+-----------------+----------------+
- * \_________________ 17-byte header _________________/   optional when file size is zero
- *
- * NOTE: constants are defined within this source file to avoid leakage across CAPIO
- *
- */
-
-/** @brief Size in bytes of the fixed MTCL frame header (1-byte type + two 8-byte BE sizes). */
-constexpr size_t MTCL_HEADER_SIZE = 17;
-
-/** @brief Maximum file payload accepted in a single MTCL frame (4 GiB). */
-constexpr std::uint64_t MTCL_MAX_FILE_TRANSFER_SIZE = 4ULL * 1024 * 1024 * 1024;
-
-/** @brief Maximum total wire size of a single MTCL frame. */
-constexpr size_t MTCL_MAX_FRAME_SIZE = MTCL_HEADER_SIZE + CAPIO_SERVER_REQUEST_MAX_SIZE +
-                                       static_cast<size_t>(MTCL_MAX_FILE_TRANSFER_SIZE);
-
 /** @brief Cap on `MTCL::Manager::getNext()` sleep timeout (in microseconds) while a monitor awaits
  * a reply from `ControlService` on another thread. */
 constexpr int MTCL_MONITOR_POLL_INTERVAL = 1000;
-
-/**
- * @brief Wire tag identifying whether an MTCL frame carries an attached file payload:
- * `request` (`1`) for request-only frames (`file size == 0`) and `request_with_file` (`2`) for
- * compound request-plus-file frames.
- */
-typedef enum class MessageType : unsigned char { request = 1, request_with_file = 2 } MessageType;
 
 /**
  * @brief Owns an MTCL peer connection and buffers for in-flight asynchronous sends.
@@ -250,31 +219,6 @@ class MTCLMonitor {
 };
 
 /**
- * @brief Encode a 64-bit unsigned integer into 8 big-endian bytes.
- * @param destination Output buffer with at least 8 writable bytes.
- * @param value Value to serialize in network byte order.
- */
-static void write_u64(unsigned char *destination, uint64_t value) {
-    for (int i = 7; i >= 0; --i) {
-        destination[i] = static_cast<unsigned char>(value);
-        value >>= 8;
-    }
-}
-
-/**
- * @brief Decode an 8-byte big-endian unsigned integer written by `write_u64()`.
- * @param source Input buffer containing 8 big-endian bytes.
- * @return Decoded 64-bit unsigned integer.
- */
-static uint64_t read_u64(const unsigned char *source) {
-    uint64_t value = 0;
-    for (int i = 0; i < 8; ++i) {
-        value = (value << 8) | source[i];
-    }
-    return value;
-}
-
-/**
  * @brief Receive one blocking MTCL message and verify that it fills @p size bytes exactly.
  * @param handle Active MTCL handle to read from.
  * @param data Writable destination buffer.
@@ -360,9 +304,10 @@ RemoteRequest MTCLBackend::read_next_request() {
             continue;
         }
 
-        if (available < MTCL_HEADER_SIZE || available > MTCL_MAX_FRAME_SIZE) {
+        if (available < WireFrame::header_size || available > WireFrame::max_frame_size) {
             LOG("Rejecting MTCL frame from %s: size %zu is outside [%zu, %zu]",
-                remote_hostname.c_str(), available, MTCL_HEADER_SIZE, MTCL_MAX_FRAME_SIZE);
+                remote_hostname.c_str(), available, WireFrame::header_size,
+                WireFrame::max_frame_size);
             discard_message(handle);
             remove_connection(remote_hostname);
             continue;
@@ -376,13 +321,18 @@ RemoteRequest MTCLBackend::read_next_request() {
             continue;
         }
 
-        const auto type             = static_cast<MessageType>(frame[0]);
-        const uint64_t request_size = read_u64(frame.data() + 1);
-        const uint64_t file_size    = read_u64(frame.data() + 9); // current op. file size
+        const auto header = WireFrame::read_header(frame.data(), frame.size());
+        if (!header) {
+            remove_connection(remote_hostname);
+            continue;
+        }
+        const auto type             = static_cast<WireFrame::Type>(header->type);
+        const uint64_t request_size = header->request_size;
+        const uint64_t file_size    = header->file_size;
 
-        if (type != MessageType::request && type != MessageType::request_with_file) {
+        if (type != WireFrame::Type::request && type != WireFrame::Type::request_with_file) {
             LOG("Rejecting MTCL frame from %s: invalid message type %u", remote_hostname.c_str(),
-                static_cast<unsigned int>(frame[0]));
+                static_cast<unsigned int>(header->type));
             remove_connection(remote_hostname);
             continue;
         }
@@ -395,39 +345,40 @@ RemoteRequest MTCLBackend::read_next_request() {
             continue;
         }
 
-        if (file_size > MTCL_MAX_FILE_TRANSFER_SIZE) {
+        if (file_size > WireFrame::max_file_transfer_size) {
             LOG("Rejecting MTCL frame from %s: file size %llu exceeds maximum %llu",
                 remote_hostname.c_str(), static_cast<unsigned long long>(file_size),
-                static_cast<unsigned long long>(MTCL_MAX_FILE_TRANSFER_SIZE));
+                static_cast<unsigned long long>(WireFrame::max_file_transfer_size));
             remove_connection(remote_hostname);
             continue;
         }
 
-        const bool expects_file = type == MessageType::request_with_file;
+        const bool expects_file = type == WireFrame::Type::request_with_file;
         const bool has_file     = file_size != 0;
         if (expects_file != has_file) {
             LOG("Rejecting MTCL frame from %s: message type %u does not match file size %llu",
-                remote_hostname.c_str(), static_cast<unsigned int>(frame[0]),
+                remote_hostname.c_str(), static_cast<unsigned int>(header->type),
                 static_cast<unsigned long long>(file_size));
             remove_connection(remote_hostname);
             continue;
         }
 
-        if (request_size + file_size != available - MTCL_HEADER_SIZE) {
+        if (request_size + file_size != available - WireFrame::header_size) {
             LOG("Rejecting MTCL frame from %s: declared payload %llu does not match actual %zu",
                 remote_hostname.c_str(), static_cast<unsigned long long>(request_size + file_size),
-                available - MTCL_HEADER_SIZE);
+                available - WireFrame::header_size);
             remove_connection(remote_hostname);
             continue;
         }
 
-        const auto request_begin = frame.begin() + MTCL_HEADER_SIZE;
-        const auto file_begin    = request_begin + request_size;
-        std::string request(request_begin, file_begin);
-
+        auto decoded = WireFrame::decode(std::move(frame));
+        if (!decoded) {
+            remove_connection(remote_hostname);
+            continue;
+        }
+        std::string request = decoded->request();
         if (expects_file) {
-            pending_file.emplace(PendingFile{remote_hostname, std::move(frame),
-                                             MTCL_HEADER_SIZE + static_cast<size_t>(request_size)});
+            pending_file.emplace(PendingFile{remote_hostname, std::move(*decoded)});
         }
 
         handle.yield();
@@ -529,15 +480,9 @@ bool MTCLBackend::serve_monitors() {
 
 void MTCLBackend::send_frame(const char *message, size_t message_len, const char *file,
                              size_t file_len, const std::string &target) {
-    std::vector<unsigned char> frame(MTCL_HEADER_SIZE + message_len + file_len);
-    frame[0] = static_cast<unsigned char>(file == nullptr ? MessageType::request
-                                                          : MessageType::request_with_file);
-    write_u64(frame.data() + 1, message_len);
-    write_u64(frame.data() + 9, file_len);
-    std::memcpy(frame.data() + MTCL_HEADER_SIZE, message, message_len);
-    if (file_len != 0) {
-        std::memcpy(frame.data() + MTCL_HEADER_SIZE + message_len, file, file_len);
-    }
+    auto frame = WireFrame::encode(file == nullptr ? WireFrame::Type::request
+                                                   : WireFrame::Type::request_with_file,
+                                   message, message_len, file, file_len);
 
     bool failed = false;
     {
@@ -673,7 +618,7 @@ void MTCLBackend::send_file(const char *message, const int message_len, char *sh
                             const long int nbytes, const std::string &target) {
     if (message == nullptr || message_len <= 0 ||
         static_cast<size_t>(message_len) > CAPIO_SERVER_REQUEST_MAX_SIZE || nbytes < 0 ||
-        static_cast<uint64_t>(nbytes) > MTCL_MAX_FILE_TRANSFER_SIZE ||
+        static_cast<uint64_t>(nbytes) > WireFrame::max_file_transfer_size ||
         (nbytes != 0 && shm == nullptr)) {
         throw std::invalid_argument("Invalid MTCL request or file buffer");
     }
@@ -682,7 +627,7 @@ void MTCLBackend::send_file(const char *message, const int message_len, char *sh
 }
 
 long int MTCLBackend::max_file_transfer_size() const {
-    return static_cast<long int>(MTCL_MAX_FILE_TRANSFER_SIZE);
+    return static_cast<long int>(WireFrame::max_file_transfer_size);
 }
 
 void MTCLBackend::recv_file(char *shm, const long int bytes_expected, const std::string &source) {
@@ -690,11 +635,10 @@ void MTCLBackend::recv_file(char *shm, const long int bytes_expected, const std:
         throw std::invalid_argument("Invalid MTCL destination buffer");
     }
     if (!pending_file || pending_file->source != source ||
-        pending_file->frame.size() - pending_file->offset != static_cast<size_t>(bytes_expected)) {
+        pending_file->frame.file_size() != static_cast<size_t>(bytes_expected)) {
         throw std::runtime_error("MTCL file does not match the pending request");
     }
-    std::memcpy(shm, pending_file->frame.data() + pending_file->offset,
-                static_cast<size_t>(bytes_expected));
+    std::memcpy(shm, pending_file->frame.file_data(), static_cast<size_t>(bytes_expected));
     pending_file.reset();
 }
 
