@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 
-#include "utils/runtime_configuration.hpp"
 #include "child.hpp"
 #include "common/constants.hpp"
+#include "utils/runtime_configuration.hpp"
 
 #include <cstdlib>
 #include <filesystem>

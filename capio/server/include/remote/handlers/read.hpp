@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <utility>
 
-#include "../../utils/runtime_configuration.hpp"
 #include "calf/StlLogger.h"
 #include "remote/backend.hpp"
 #include "remote/remote_replies.hpp"
@@ -12,6 +11,7 @@
 #include "storage/file/guard.hpp"
 #include "storage/manager.hpp"
 #include "utils/common.hpp"
+#include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 

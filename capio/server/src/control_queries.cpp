@@ -16,7 +16,6 @@
 
 #include "calf/StlLogger.h"
 
-#include "../include/utils/runtime_configuration.hpp"
 #include "client-manager/manager.hpp"
 #include "common/control.hpp"
 #include "common/path.hpp"
@@ -25,6 +24,7 @@
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
 #include "utils/fs_root.hpp"
+#include "utils/runtime_configuration.hpp"
 #include "utils/thread_manager.hpp"
 
 ControlQueries::ControlQueries(Backend &backend, ClientManager &clients, StorageManager &storage,

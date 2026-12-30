@@ -4,7 +4,6 @@
 #include <string>
 #include <unistd.h>
 
-#include "utils/runtime_configuration.hpp"
 #include "capiocl.hpp"
 #include "capiocl/engine.h"
 #include "child.hpp"
@@ -13,6 +12,7 @@
 #include "remote/home_node_service.hpp"
 #include "storage/fs_manager.hpp"
 #include "storage/manager.hpp"
+#include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 
 extern capiocl::engine::Engine *capio_cl_engine;

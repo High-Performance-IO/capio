@@ -16,10 +16,10 @@
 #include <unordered_map>
 #include <vector>
 
-#include "../../utils/runtime_configuration.hpp"
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
 #include "remote/backend/tailnet/identity.hpp"
+#include "utils/runtime_configuration.hpp"
 
 /**
  * @brief CAPIO remote backend over a private virtual network (Headscale + userspace WireGuard).

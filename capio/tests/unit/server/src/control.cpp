@@ -21,7 +21,6 @@
 
 #include <jsoncons/json.hpp>
 
-#include "utils/runtime_configuration.hpp"
 #include "child.hpp"
 #include "client-manager/manager.hpp"
 #include "common/control.hpp"
@@ -38,6 +37,7 @@
 #include "test_backend.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/fs_root.hpp"
+#include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 

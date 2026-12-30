@@ -4,7 +4,6 @@
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
-#include "../utils/runtime_configuration.hpp"
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
 #include "remote/backend/include.hpp"
@@ -14,6 +13,7 @@
 #include "remote/handlers/location.hpp"
 #include "remote/handlers/read.hpp"
 #include "remote/handlers/stat.hpp"
+#include "utils/runtime_configuration.hpp"
 
 #include <array>
 #include <atomic>

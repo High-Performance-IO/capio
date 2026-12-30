@@ -114,6 +114,8 @@ also differ.
 - Before every push, the changed files are formatted with `clang-format` and the `.clang-format` of
   the repository (`clang-format -i`). CI checks all `.h`, `.c`, `.hpp` and `.cpp` files under `capio`,
   not just changed files, with version 23.1.5. Codespell also runs, so check spelling.
+  The CMake targets `format`, `format-check`, `codespell-check`, `codespell-fix` and `pre-push`
+  (backed by `scripts/conformance.sh`) run these same formatting and spelling steps locally.
   A function made only of `MEMORY_MODE` and `FS_MODE` needs `// clang-format off` around it, or the
   two lines are mangled.
 

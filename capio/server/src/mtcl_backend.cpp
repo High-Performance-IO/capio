@@ -1,10 +1,10 @@
-#include "../include/utils/runtime_configuration.hpp"
 #include "common/control.hpp"
 #include "control/service.hpp"
 #include "remote/backend/mtcl.hpp"
 #include "remote/discovery.hpp"
 #include "remote/remote_replies.hpp"
 #include "utils/common.hpp"
+#include "utils/runtime_configuration.hpp"
 
 #include "utils/server_state.hpp"
 #include <algorithm>

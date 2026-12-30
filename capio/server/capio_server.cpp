@@ -46,9 +46,9 @@ DiscoveryService *discovery_service;
 HomeNodeService *home_node_service;
 RemoteReplies *remote_replies;
 
-#include "utils/runtime_configuration.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/remote_replies.hpp"
+#include "utils/runtime_configuration.hpp"
 #include "utils/signals.hpp"
 
 #include "remote/listener.hpp"

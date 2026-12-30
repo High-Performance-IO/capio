@@ -2,7 +2,6 @@
 
 #include "client-manager/manager.hpp"
 
-#include "../include/utils/runtime_configuration.hpp"
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 #include "common/constants.hpp"
@@ -11,6 +10,7 @@
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 

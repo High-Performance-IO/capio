@@ -8,8 +8,8 @@
 #include <string>
 #include <thread>
 
-#include "../utils/runtime_configuration.hpp"
 #include "common/constants.hpp"
+#include "utils/runtime_configuration.hpp"
 #include "utils/shm_canary.hpp"
 
 /**

@@ -9,7 +9,6 @@
 
 #include "child.hpp"
 
-#include "utils/runtime_configuration.hpp"
 #include "capiocl.hpp"
 #include "capiocl/engine.h"
 #include "remote/backend/none.hpp"
@@ -17,6 +16,7 @@
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/runtime_configuration.hpp"
 
 extern StorageManager *storage_manager;
 extern capiocl::engine::Engine *capio_cl_engine;
