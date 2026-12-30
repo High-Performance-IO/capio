@@ -78,18 +78,18 @@ TEST(WireFrameTest, rejectsIncompleteAndInconsistentFrames) {
 
 TEST(WireFrameTest, rejectsInvalidEncodingArguments) {
     const char byte = 'x';
-    EXPECT_THROW(WireFrame::encode(WireFrame::Type::request, nullptr, 1, nullptr, 0),
+    EXPECT_THROW((void) WireFrame::encode(WireFrame::Type::request, nullptr, 1, nullptr, 0),
                  std::invalid_argument);
-    EXPECT_THROW(WireFrame::encode(WireFrame::Type::request_with_file, &byte, 1, nullptr, 1),
+    EXPECT_THROW((void) WireFrame::encode(WireFrame::Type::request_with_file, &byte, 1, nullptr, 1),
                  std::invalid_argument);
-    EXPECT_THROW(WireFrame::encode(WireFrame::Type::request_with_file, &byte, 1, &byte,
-                                   std::numeric_limits<size_t>::max()),
+    EXPECT_THROW((void) WireFrame::encode(WireFrame::Type::request_with_file, &byte, 1, &byte,
+                                          std::numeric_limits<size_t>::max()),
                  std::invalid_argument);
-    EXPECT_THROW(WireFrame::encode(WireFrame::Type::request, &byte,
-                                   std::numeric_limits<size_t>::max(), nullptr, 0),
+    EXPECT_THROW((void) WireFrame::encode(WireFrame::Type::request, &byte,
+                                          std::numeric_limits<size_t>::max(), nullptr, 0),
                  std::invalid_argument);
-    EXPECT_THROW(WireFrame::encode(WireFrame::Type::request_with_file, &byte,
-                                   std::numeric_limits<size_t>::max() - WireFrame::header_size,
-                                   &byte, 1),
+    EXPECT_THROW((void) WireFrame::encode(
+                     WireFrame::Type::request_with_file, &byte,
+                     std::numeric_limits<size_t>::max() - WireFrame::header_size, &byte, 1),
                  std::invalid_argument);
 }
