@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "common/platform.hpp"
-#include "utils/runtime_config/schema.hpp"
+#include "utils/runtime_configuration/schema.hpp"
 
 /**
  * @brief Runtime configuration of the CAPIO server.

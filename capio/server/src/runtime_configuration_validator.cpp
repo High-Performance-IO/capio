@@ -1,4 +1,4 @@
-#include "utils/runtime_config/validator.hpp"
+#include "utils/runtime_configuration/validator.hpp"
 
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"

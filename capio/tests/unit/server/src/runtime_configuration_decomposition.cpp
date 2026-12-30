@@ -1,10 +1,10 @@
 #include <gtest/gtest.h>
 
 #include "common/constants.hpp"
-#include "utils/runtime_config/loader.hpp"
-#include "utils/runtime_config/renderer.hpp"
-#include "utils/runtime_config/schema.hpp"
-#include "utils/runtime_config/validator.hpp"
+#include "utils/runtime_configuration/loader.hpp"
+#include "utils/runtime_configuration/renderer.hpp"
+#include "utils/runtime_configuration/schema.hpp"
+#include "utils/runtime_configuration/validator.hpp"
 
 #include <cstdlib>
 #include <filesystem>

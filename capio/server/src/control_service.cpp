@@ -15,11 +15,11 @@
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
+#include "../include/utils/runtime_configuration.hpp"
 #include "common/control.hpp"
 #include "control/dispatcher.hpp"
 #include "control/serializer.hpp"
 #include "remote/backend.hpp"
-#include "utils/runtime_config/config.hpp"
 #include "utils/server_state.hpp"
 
 bool ControlService::_sameToken(const std::string &given, const std::string &token) {

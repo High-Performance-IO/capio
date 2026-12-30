@@ -13,6 +13,7 @@
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
+#include "../include/utils/runtime_configuration.hpp"
 #include "common/dirent.hpp"
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
@@ -24,7 +25,6 @@
 #include "utils/common.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/fs_root.hpp"
-#include "utils/runtime_config/config.hpp"
 #include "utils/server_state.hpp"
 #include "utils/shared_mutex.hpp"
 #include "utils/types.hpp"

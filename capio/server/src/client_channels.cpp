@@ -4,11 +4,11 @@
 #include <cstring>
 #include <system_error>
 
+#include "../include/utils/runtime_configuration.hpp"
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 #include "capiocl/engine.h"
 #include "common/constants.hpp"
-#include "utils/runtime_config/config.hpp"
 
 ClientChannels::ClientDataBuffers::ClientDataBuffers(const RuntimeConfiguration &configuration,
                                                      const std::string &clientToServerName,

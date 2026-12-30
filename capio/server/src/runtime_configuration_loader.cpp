@@ -1,4 +1,4 @@
-#include "utils/runtime_config/loader.hpp"
+#include "utils/runtime_configuration/loader.hpp"
 
 #include <yaml-cpp/yaml.h>
 

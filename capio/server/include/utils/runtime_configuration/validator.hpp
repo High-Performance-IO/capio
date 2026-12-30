@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-#include "utils/runtime_config/schema.hpp"
+#include "schema.hpp"
 
 /**
  * @brief Validates configuration assignments and applies the secret-masking policy.

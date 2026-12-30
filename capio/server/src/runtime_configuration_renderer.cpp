@@ -1,4 +1,4 @@
-#include "utils/runtime_config/renderer.hpp"
+#include "utils/runtime_configuration/renderer.hpp"
 
 #include "common/constants.hpp"
 

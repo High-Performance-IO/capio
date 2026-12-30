@@ -8,7 +8,7 @@
 
 #include "common/control.hpp"
 #include "common/requests.hpp"
-#include "utils/runtime_config/validator.hpp"
+#include "utils/runtime_configuration/validator.hpp"
 
 std::string ControlSerializer::_textOf(const jsoncons::json &json) {
     auto text        = json.to_string();

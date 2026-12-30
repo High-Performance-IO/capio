@@ -254,14 +254,14 @@ also differ.
   non-interleavable request/payload framing and payload association with the current request; file
   transfers respect `max_file_transfer_size()`.
 - Server configuration options are declared by `RuntimeConfigurationSchema`
-  (`capio/server/include/utils/runtime_config/schema.hpp` and
+  (`capio/server/include/utils/runtime_configuration` and
   `capio/server/src/runtime_configuration_schema.cpp`), with their help strings in
   `capio/common/constants.hpp` so `capio_server --genconf` stays in sync. The schema is the single
   source for defaults, option metadata and generated help/docs. `RuntimeConfigurationLoader` owns
   value loading from built-in defaults, the environment, YAML and CLI overrides, in that precedence
   order. `RuntimeConfigurationValidator` owns assignment validation, root validation and secret
   masking; `RuntimeConfigurationRenderer` owns YAML templates and resolved-value output. Their
-  headers use short names under `capio/server/include/utils/runtime_config/`: `config.hpp`,
+  headers use short names under `capio/server/include/utils/runtime_configuration`: `config.hpp`,
   `loader.hpp`, `renderer.hpp`, `schema.hpp`, and `validator.hpp`. `RuntimeConfiguration` keeps the
   resolved values, typed getters, CAPIO-CL engine creation and command-line startup. Unknown
   `capio.*` keys are rejected, while unknown `capiocl.*` keys are forwarded.

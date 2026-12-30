@@ -5,6 +5,7 @@
 #include <string>
 #include <unistd.h>
 
+#include "../../include/utils/runtime_configuration.hpp"
 #include "capiocl/engine.h"
 #include "client-manager/manager.hpp"
 #include "common/requests.hpp"
@@ -14,7 +15,6 @@
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
 #include "utils/fs_root.hpp"
-#include "utils/runtime_config/config.hpp"
 #include "utils/server_state.hpp"
 
 /// Writable, to start the file system monitor: everything else reads it through

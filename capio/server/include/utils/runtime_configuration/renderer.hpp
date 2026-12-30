@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-#include "utils/runtime_config/schema.hpp"
+#include "schema.hpp"
 
 /**
  * @brief Renders configuration templates and resolved values as YAML.

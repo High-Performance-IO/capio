@@ -6,8 +6,8 @@
 #include <string>
 #include <vector>
 
-#include "utils/runtime_config/schema.hpp"
-#include "utils/runtime_config/validator.hpp"
+#include "schema.hpp"
+#include "validator.hpp"
 
 namespace YAML {
 class Node;

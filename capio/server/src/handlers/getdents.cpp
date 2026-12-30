@@ -6,6 +6,7 @@
 #include <thread>
 #include <unistd.h>
 
+#include "../../include/utils/runtime_configuration.hpp"
 #include "client-manager/manager.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
@@ -14,7 +15,6 @@
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
-#include "utils/runtime_config/config.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 

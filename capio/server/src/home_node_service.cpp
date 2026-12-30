@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../include/utils/runtime_configuration.hpp"
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 #include "common/requests.hpp"
@@ -14,7 +15,6 @@
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/filesystem.hpp"
-#include "utils/runtime_config/config.hpp"
 #include "utils/server_state.hpp"
 
 namespace {

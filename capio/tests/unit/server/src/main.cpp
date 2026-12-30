@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "utils/runtime_configuration.hpp"
 #include "capiocl.hpp"
 #include "capiocl/engine.h"
 #include "client-manager/manager.hpp"
@@ -10,7 +11,6 @@
 #include "storage/fs_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
-#include "utils/runtime_config/config.hpp"
 
 capiocl::engine::Engine *capio_cl_engine = nullptr;
 StorageManager *storage_manager          = nullptr;

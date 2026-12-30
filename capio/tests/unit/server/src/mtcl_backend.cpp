@@ -11,6 +11,7 @@
 #include <thread>
 #include <unistd.h>
 
+#include "utils/runtime_configuration.hpp"
 #include "child.hpp"
 #include "client-manager/manager.hpp"
 #include "common/control.hpp"
@@ -24,7 +25,6 @@
 #include "storage/manager.hpp"
 #include "test_backend.hpp"
 #include "utils/fs_root.hpp"
-#include "utils/runtime_config/config.hpp"
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 
