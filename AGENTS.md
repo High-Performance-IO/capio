@@ -6,11 +6,15 @@ when it writes or changes code. The file is a work in progress: it grows as more
 ## Layout and build
 
 - `capio/common` holds what the client and the server share, `capio/posix` the interception library,
+  `capio/libcapio` the non-interception client libraries (`libcapio` and `libcapio_fs`),
   `capio/server` the server, and `capio/tests` the unit, integration, FS-streaming and benchmark
   tests.
 - The posix component is built in two variants from the same sources: `capio_posix` (the memory
   variant, which streams through the server) and `capio_posix_fs` (the FS variant, which works on the
-  files). A change to a handler is checked in both.
+  files). `capio/libcapio` compiles those same `capio/posix/src/*.cpp` handler classes (replacing
+  `src/kernel.cpp` with `capio/libcapio/src/kernel_libc.cpp`, with no `libsyscall_intercept`
+  dependency) into `libcapio` and `libcapio_fs` behind `CapioClient` (`capio/client.hpp`). A change
+  to a handler is checked in both variants.
 - CAPIO uses C++17 and builds with `-Wall -pedantic -Werror` in Debug and `-O3 -Werror` in Release.
   CI builds with GCC 12-16 and Clang 14, 17-18, and 20-23 on both x86_64 and aarch64: code cannot
   assume x86-only system calls (`SYS_open`, `SYS_fork`, `SYS_unlink`, ...) or newer kernel headers
@@ -351,9 +355,12 @@ also differ.
 
 ## Tests
 
-- The test suite has six parts:
+- The test suite has seven parts:
   - `capio/tests/unit/posix` (`capio_posix_unit_tests`): calls client code directly, memory variant
     only.
+  - `capio/tests/unit/libcapio` (`capio_libcapio_unit_tests`, `capio_libcapio_fs_unit_tests`):
+    exercises `CapioClient` linked directly against `libcapio` and `libcapio_fs` (no `LD_PRELOAD`)
+    against a local `capio_server`.
   - `capio/tests/unit/server` (`capio_server_unit_tests`): tests server components directly.
   - `capio/tests/unit/syscall` (`capio_syscall_unit_tests`): makes real system calls preloaded under
     both `libcapio_posix.so` and `libcapio_posix_fs.so` (`memory_variant()` in `src/helpers.hpp`
