@@ -1,3 +1,7 @@
+/**
+ * @file process_state.cpp
+ * @brief Implementation of `ProcessState`.
+ */
 #include "utils/process_state.hpp"
 
 #include <cerrno>

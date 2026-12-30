@@ -1,3 +1,10 @@
+/**
+ * @file interceptor.hpp
+ * @brief Entry point of the POSIX system-call interception library.
+ *
+ * Declares Interceptor, the bridge between libsyscall_intercept and CapioSyscallAdapter.
+ */
+
 #ifndef CAPIO_POSIX_SYSCALL_INTERCEPTOR_HPP
 #define CAPIO_POSIX_SYSCALL_INTERCEPTOR_HPP
 
@@ -5,45 +12,64 @@
 #include <string>
 
 /**
- * What libsyscall_intercept calls: it gives each system call to CapioSyscallAdapter, and reports
- * the exception that a handler throws. Its code is in libcapio_posix.cpp, next to the load-time
- * constructor of the library, which registers the hook.
+ * @brief Hook registered with libsyscall_intercept to dispatch intercepted system calls.
+ *
+ * Receives every system call issued through libc, guards against re-entrancy and process-creation
+ * races, dispatches handled calls through CapioSyscallAdapter to the Capio* handler classes
+ * (which interact with ClientRequests, FileDescriptorTable, and Kernel), and reports any fatal
+ * exception thrown by a handler before terminating the process.
+ *
+ * Its implementation lives in libcapio_posix.cpp next to the load-time library constructor init(),
+ * which registers the libsyscall_intercept hooks.
  */
 class Interceptor {
     /**
-     * @param exception an exception
-     * @return the name of the type of @p exception, demangled if it can be
+     * @brief Demangle the runtime type name of an exception.
+     *
+     * @param exception The exception whose type name is queried.
+     * @return The demangled type name of @p exception, or its mangled name if demangling fails.
      */
     static std::string demangledName(const std::exception &exception);
 
     /**
-     * Print the report of an exception that a handler has thrown.
+     * @brief Print a diagnostic report for an uncaught exception thrown by a syscall handler.
      *
-     * @param exception the exception
-     * @param syscall_number the system call that was being handled
-     * @param arg0 its first argument
-     * @param arg1 its second argument
-     * @param arg2 its third argument
-     * @param arg3 its fourth argument
-     * @param arg4 its fifth argument
-     * @param arg5 its sixth argument
+     * Writes the syscall number, raw arguments, thread/process IDs, and demangled exception
+     * details to standard output.
+     *
+     * @param exception The exception thrown while handling the system call.
+     * @param syscall_number The system call number that was being handled.
+     * @param arg0 The first raw system call argument.
+     * @param arg1 The second raw system call argument.
+     * @param arg2 The third raw system call argument.
+     * @param arg3 The fourth raw system call argument.
+     * @param arg4 The fifth raw system call argument.
+     * @param arg5 The sixth raw system call argument.
      */
     static void reportException(const std::exception &exception, long syscall_number, long arg0,
                                 long arg1, long arg2, long arg3, long arg4, long arg5);
 
   public:
     /**
-     * The hook of libsyscall_intercept, called for each system call that libc makes.
+     * @brief libsyscall_intercept hook invoked for each intercepted libc system call.
      *
-     * @param syscall_number the system call
-     * @param arg0 its first argument
-     * @param arg1 its second argument
-     * @param arg2 its third argument
-     * @param arg3 its fourth argument
-     * @param arg4 its fifth argument
-     * @param arg5 its sixth argument
-     * @param result where the result of a call that CAPIO handles goes
-     * @return 0 if CAPIO handled the call, 1 if the kernel must run it
+     * Passes through SYS_futex and re-entrant calls (when syscall_no_intercept_flag is set),
+     * lazily initializes threads started before library load, settles forked/cloned children via
+     * ThreadContext::settle(), and dispatches valid syscall numbers through the table built by
+     * CapioSyscallAdapter::buildSyscallTable(). Translates CPResult_t values (result or negated
+     * errno) into libsyscall_intercept's convention, and forwards CAPIO_TO_KERNEL calls to the
+     * kernel. If a handler throws std::exception, reports the error and exits with EXIT_FAILURE.
+     *
+     * @param syscall_number The kernel system call number.
+     * @param arg0 The first raw system call argument.
+     * @param arg1 The second raw system call argument.
+     * @param arg2 The third raw system call argument.
+     * @param arg3 The fourth raw system call argument.
+     * @param arg4 The fifth raw system call argument.
+     * @param arg5 The sixth raw system call argument.
+     * @param result Output pointer receiving the syscall result or negated errno when handled.
+     * @return 0 if CAPIO handled the system call (and stored the result in @p result), or 1 if
+     * the kernel must execute it.
      */
     static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3, long arg4,
                     long arg5, long *result);

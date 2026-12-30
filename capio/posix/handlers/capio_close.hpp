@@ -1,37 +1,53 @@
+/**
+ * @file capio_close.hpp
+ * @brief Handler declarations for descriptor-closing system calls (close and close_range).
+ */
+
 #ifndef CAPIO_POSIX_HANDLERS_CAPIO_CLOSE_HPP
 #define CAPIO_POSIX_HANDLERS_CAPIO_CLOSE_HPP
 
 #include "utils/types.hpp"
 
 /**
- * What CAPIO does for the system calls that close descriptors: close and close_range. Each member
- * returns CAPIO_TO_KERNEL for a descriptor that is not a CAPIO one, so that the kernel runs the
- * call; otherwise it returns what the call returns, or the negated errno.
+ * @brief Handler for system calls that close descriptors: close and close_range.
  *
- * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
+ * Invoked by CapioSyscallAdapter after extracting raw syscall arguments. Coordinates with
+ * FileDescriptorTable, ClientRequests, and thread caches before and after the kernel closes the
+ * underlying descriptors. Each member returns a CPResult_t: the syscall result, a negated errno,
+ * or CAPIO_TO_KERNEL when no CAPIO descriptor is affected.
  */
 class CapioClose {
   public:
     /**
-     * close of a CAPIO descriptor. The kernel closes it, then the server is told, so that the
-     * number may be reused by another thread only after that. The write cache is flushed first, and
-     * the read cache drops the lines of the descriptor.
+     * @brief Handle close(2) on a CAPIO descriptor.
      *
-     * @param fd the descriptor
-     * @return the result of the close, or CAPIO_TO_KERNEL if @p fd is not a CAPIO descriptor
+     * In the memory variant, flushes the write cache and drops read-cache lines for @p fd before
+     * closing. In both variants, the kernel closes the descriptor first (so filesystem writeback
+     * errors, e.g. on NFS, are observed before commit) and then the server is notified through
+     * ClientRequests::close(); EINTR is treated as a successful close because Linux still closes
+     * the descriptor.
+     *
+     * @param fd The file descriptor to close.
+     * @return 0 on success, a negated errno on failure, or CAPIO_TO_KERNEL if @p fd is not
+     * tracked in FileDescriptorTable.
      */
     static CPResult_t close(const int fd);
 
     /**
-     * close_range on CAPIO descriptors. Unless the descriptors are only
-     * marked close-on-exec, the errors the kernel drops are got first: the FS variant flushes the
-     * descriptors, the memory variant sends its caches to the server. Then the descriptors are
-     * closed, and the server is told.
+     * @brief Handle close_range(2) when the range includes one or more CAPIO descriptors.
      *
-     * @param first the first descriptor of the range
-     * @param last the last descriptor of the range
-     * @param flags CLOSE_RANGE_CLOEXEC marks the descriptors close-on-exec instead of closing them
-     * @return the result of the call, or CAPIO_TO_KERNEL if the range holds no CAPIO descriptor
+     * Because the kernel discards individual close errors during close_range, CAPIO captures or
+     * flushes pending state beforehand unless CLOSE_RANGE_CLOEXEC is set: the memory variant
+     * flushes its write and read caches, while the FS variant flushes each affected descriptor via
+     * ProcessState::flushFd(). After the kernel runs close_range, the server is notified of each
+     * closed file descriptor.
+     *
+     * @param first The lowest descriptor number in the inclusive range.
+     * @param last The highest descriptor number in the inclusive range.
+     * @param flags close_range flags; CLOSE_RANGE_CLOEXEC marks descriptors close-on-exec instead
+     * of closing them.
+     * @return 0 on success, a negated errno on failure, or CAPIO_TO_KERNEL if no tracked CAPIO
+     * descriptor falls within [@p first, @p last].
      */
     static CPResult_t closeRange(const unsigned first, const unsigned last, const unsigned flags);
 };

@@ -1,3 +1,8 @@
+/**
+ * @file process_state.hpp
+ * @brief Process-wide CAPIO state (`ProcessState`) owning `FileDescriptorTable`, working
+ * directory, umask, and FS-variant flush/inheritance helpers.
+ */
 #ifndef CAPIO_POSIX_UTILS_PROCESS_STATE_HPP
 #define CAPIO_POSIX_UTILS_PROCESS_STATE_HPP
 
@@ -11,106 +16,126 @@
 #include "utils/file_descriptor_table.hpp"
 
 /**
- * What CAPIO keeps for a process: its descriptor table, its current directory and its umask, and
- * the app name. The library makes one object when it starts, keeps it in process_state, and points
- * fd_table to its table.
+ * @brief Process-wide state maintained by `capio/posix`: descriptor table, current working
+ * directory, umask, and application name.
+ *
+ * One instance is allocated during library initialization (`init()`), stored in `process_state`,
+ * and its internal `FileDescriptorTable` is exposed via `fd_table`.
  */
 class ProcessState {
-    /// The umask of the process, which the memory variant applies to the files it creates. It is
-    /// kept here because it can only be read by changing it, which other threads would see: it is
-    /// read once, before there are threads, and then followed through the calls to umask(2)
+    /// @brief Cached process umask applied when the memory variant creates files or directories.
+    /// Read once before threads are spawned (since reading via `umask(2)` temporarily modifies it)
+    /// and kept up to date by intercepted `umask(2)` calls.
     std::atomic<mode_t> _umask{S_IWGRP | S_IWOTH};
-    /// The current directory, which differs from the one of the kernel in a CAPIO directory
+    /// @brief Logical working directory (differs from kernel CWD after `chdir` into `CAPIO_DIR`).
     std::filesystem::path _currentDir;
-    FileDescriptorTable _fdTable; ///< the CAPIO files of the process
+    FileDescriptorTable _fdTable; ///< Process-wide table of open CAPIO descriptors.
 
   public:
     /**
-     * Read the umask and the current directory, and make the descriptor table. It sets no global
-     * pointer: the caller keeps the object in process_state, and points fd_table into it.
+     * @brief Initialize process umask, working directory, and descriptor table.
      *
-     * @param tid the thread that started the program: its table is the one it had before an exec,
-     * if the program started with one. -1 for an empty table.
+     * Queries the initial umask and working directory via `Kernel::umask()` and `Kernel::getcwd()`.
+     * Does not assign `process_state` or `fd_table`; the caller assigns those globals explicitly.
+     *
+     * @param tid Thread/process ID used to load an `exec` snapshot into `_fdTable`, or `-1` to
+     * start with an empty descriptor table.
      */
     explicit ProcessState(const long tid = -1);
 
+    /// @brief Non-copyable because `ProcessState` owns the process descriptor table.
     ProcessState(const ProcessState &)            = delete;
+    /// @brief Non-assignable because `ProcessState` owns the process descriptor table.
     ProcessState &operator=(const ProcessState &) = delete;
 
     /**
-     * @return the CAPIO files of the process
+     * @brief Return a reference to the process's `FileDescriptorTable`.
+     *
+     * @return Reference to `_fdTable`.
      */
     FileDescriptorTable &getFdTable();
 
     /**
-     * @return CAPIO_APP_NAME, or the default app name if it is not set
+     * @brief Return the application name (`CAPIO_APP_NAME` or `CAPIO_DEFAULT_APP_NAME`).
+     *
+     * Cached once in an intentionally leaked `std::string` so subsequent environment mutations and
+     * static destruction during process exit cannot invalidate the returned pointer.
+     *
+     * @return NUL-terminated application name string.
      */
     static const char *appName();
 
     /**
-     * FS variant: tell the server the descriptors that a child got with fork, as the server knows
-     * them by process and they are new to it. They do not make the child a producer, as it did not
-     * create them.
+     * @brief FS variant: register all inherited CAPIO file descriptors with the server after
+     * `fork()`.
      *
-     * Run by fork in the child, as a handler of pthread_atfork registered after the one of the
-     * table (FileDescriptorTable::protectAcrossFork), and not in ThreadContext::cloneChild: that
-     * hook runs before the handlers, when the table is still locked by the fork.
+     * Because the FS server tracks descriptors per process, a forked child sends
+     * `CAPIO_REQUEST_CREATE_FS` with `CAPIO_FS_NOT_PRODUCED` for every `FileObject` in `fd_table`
+     * (skipping non-file descriptors such as `CapioRing`). Called by `ThreadContext::settle()`
+     * immediately after `ThreadContext::initialize()` on the child's first CAPIO-handled system
+     * call, once both the malloc lock and `FileDescriptorTable` lock are free.
      */
     static void announceInheritedDescriptorsFs();
 
     /**
-     * @return the current directory
+     * @brief Return the process's logical current working directory.
+     *
+     * @return Reference to `_currentDir`.
      */
     [[nodiscard]] const std::filesystem::path &currentDir() const;
 
     /**
-     * Change the current directory.
+     * @brief Update the process's logical current working directory.
      *
-     * @param cwd the new current directory
+     * @param cwd New normalized working directory path.
      */
     void setCurrentDir(const std::filesystem::path &cwd);
 
     /**
-     * FS variant: flush what was written through @p fd to the file system, as close(2) does,
-     * without closing @p fd. For the descriptors that the kernel closes without a close(2) whose
-     * result CAPIO sees: at the exit, under dup2/dup3 and close_range.
+     * @brief FS variant: flush buffered writes on @p fd to the file system without closing @p fd.
      *
-     * On a network file system such as NFS, close is when the data of a file is sent to the file
-     * server, and when a full disk or a quota is reported. A consumer on another node sees only the
-     * data flushed before it opens the file. So:
-     * - at the exit, CAPIO announces the closes before the kernel makes them: without this flush,
-     *   the server could commit a file whose data is still in the cache of the producer's node;
-     * - under dup2 and close_range the kernel flushes too, before CAPIO announces the close, but it
-     *   drops the error: the flush gets it, so that the server knows that data was lost.
+     * Used before operations where the kernel closes a descriptor without a `close(2)` return
+     * value visible to CAPIO (`exit`/`exit_group`, `dup2`/`dup3` replacing an open target, and
+     * `close_range`). On network file systems such as NFS, `close(2)` flushes dirty pages and
+     * surfaces quota or space errors:
+     * - at process exit, CAPIO announces closes before the kernel closes descriptors, so without
+     *   flushing first the server could commit a file whose data is still cached locally;
+     * - under `dup2`/`dup3` and `close_range`, the kernel discards flush errors, whereas flushing
+     *   first lets CAPIO report write-back failures to the server.
      *
-     * It closes a copy of @p fd, which flushes like a close of @p fd itself. If no descriptor is
-     * free for the copy, it syncs the data instead, which is slower but flushes too. Nothing to
-     * flush for a read-only descriptor, or for an object that is not a file.
+     * Implemented by duplicating @p fd via `Kernel::dup()` and closing the copy via
+     * `Kernel::close()` (falling back to `Kernel::fdatasync(fd)` if `dup` fails). No-op for
+     * read-only descriptors and non-file objects.
      *
-     * @param fd a descriptor of the table
-     * @return the error of the flush, 0 if none
+     * @param fd Descriptor number in `_fdTable`.
+     * @return Positive errno value on flush error (excluding `EINTR`), or `0` on success.
      */
     [[nodiscard]] long flushFd(const int fd) const;
 
     /**
-     * The permissions a new file or directory gets when a program asks for @p mode, as the kernel
-     * computes them: without the bits of the umask. For the memory variant, where the kernel does
-     * not make the file and the server keeps the permissions that the client sends.
+     * @brief Compute effective creation permissions by masking @p mode against the cached umask.
      *
-     * @param mode the mode given to open, creat or mkdir
-     * @return the permission bits of @p mode that the umask does not remove
+     * Used by the memory variant (where the kernel does not create the file) to preserve special
+     * mode bits (`07000`) while clearing bits present in `_umask`.
+     *
+     * @param mode Mode argument passed to `open`, `creat`, or `mkdir`.
+     * @return Effective mode bits (`mode & 07777 & ~_umask`).
      */
     [[nodiscard]] mode_t applyUmask(const mode_t mode) const;
 
     /**
-     * Keep the umask that the process has set.
+     * @brief Record a new process umask (masked to `0777`).
      *
-     * @param mask the new mask
+     * @param mask New umask passed to `umask(2)`.
      */
     void setUmask(const mode_t mask);
 };
 
-/// @brief The state of the process, nullptr until it is made
+/**
+ * @brief Process-wide pointer to the `ProcessState` instance.
+ *
+ * `nullptr` until allocated during library initialization (`init()`).
+ */
 inline ProcessState *process_state = nullptr;
 
 #endif // CAPIO_POSIX_UTILS_PROCESS_STATE_HPP

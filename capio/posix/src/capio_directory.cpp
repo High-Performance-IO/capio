@@ -1,3 +1,8 @@
+/**
+ * @file capio_directory.cpp
+ * @brief Implementation of CapioDirectory for directory, namespace, and working-directory syscalls.
+ */
+
 #include "handlers/capio_directory.hpp"
 
 #include <cstdio> // RENAME_EXCHANGE

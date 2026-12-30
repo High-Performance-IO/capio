@@ -1,3 +1,7 @@
+/**
+ * @file file_descriptor_table.cpp
+ * @brief Implementation of `FileDescriptorTable`, fork protection, and `/dev/shm` exec snapshots.
+ */
 #include "utils/file_descriptor_table.hpp"
 
 #include <algorithm>

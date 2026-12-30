@@ -1,3 +1,8 @@
+/**
+ * @file capio_copy.hpp
+ * @brief Handler declarations for file-copying system calls (copy_file_range, splice, sendfile).
+ */
+
 #ifndef CAPIO_POSIX_HANDLERS_CAPIO_COPY_HPP
 #define CAPIO_POSIX_HANDLERS_CAPIO_COPY_HPP
 
@@ -6,182 +11,222 @@
 #include "utils/types.hpp"
 
 /**
- * What CAPIO does for the system calls that copy data between two descriptors: copy_file_range,
- * splice and sendfile.
+ * @brief Handler for system calls that copy data between descriptors: copy_file_range, splice,
+ * and sendfile.
  *
- * copy_file_range copies between two files, and in the memory variant CAPIO does it. splice and
- * sendfile move data inside the kernel, so CAPIO never sees it: in the memory variant a CAPIO
- * descriptor is a descriptor of /dev/null and the data would be lost, so they fail with EINVAL, as
- * for a file that does not support them, and tools such as cp and cat then copy with read and
- * write. In the FS variant the kernel copies, into or out of a CAPIO file, once there is data to
- * copy.
+ * Invoked by CapioSyscallAdapter after extracting raw syscall arguments. In the memory variant,
+ * copy_file_range is executed by CAPIO (server-side when both descriptors are CAPIO files, or
+ * through a mapped bounce buffer when one descriptor belongs to the kernel); splice and sendfile
+ * cannot see CAPIO data because descriptors back /dev/null, so they return -EINVAL on CAPIO files
+ * to let tools such as cp and cat fall back to read and write. In the FS variant, CAPIO waits for
+ * input data to become available via CapioRead::waitForDataFs() and returns CAPIO_TO_KERNEL so the
+ * kernel performs the copy directly.
  *
- * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
+ * Each public member returns a CPResult_t: bytes copied, a negated errno, or CAPIO_TO_KERNEL.
  */
 class CapioCopy {
   protected:
-    // The steps of a copy. They are not private so that the unit tests reach them.
+    // Helper steps of a memory-variant copy, kept protected so unit tests can exercise them.
 
     /**
-     * The largest number of bytes a single call moves, as in the kernel: the caller asks again for
-     * the rest. The kernel limit, MAX_RW_COUNT, is INT_MAX rounded down to a page, and is not
-     * exported to user space: it is computed here from the page size, which getauxval reads without
-     * a system call.
+     * @brief Compute the maximum number of bytes transferred in a single copy call.
      *
-     * @return the largest number of bytes a call moves
+     * Matches the kernel's unexported MAX_RW_COUNT limit (INT_MAX rounded down to a page boundary),
+     * computed from the system page size read via getauxval(AT_PAGESZ) without issuing a syscall.
+     *
+     * @return The maximum byte count copied by a single call.
      */
     static off64_t maxRwCount();
 
     /**
-     * Gather what a copy needs to know about @p fd, and the position the copy starts at: the offset
-     * passed by the caller, or else the descriptor offset.
+     * @brief Inspect one endpoint of a copy_file_range call and determine its starting offset.
      *
-     * @param fd
-     * @param offset the offset passed by the caller, or nullptr
-     * @return the end of the copy; is_open is false, and the other fields are not set, if @p fd is
-     * not an open descriptor
+     * For a CAPIO descriptor, flushes the write cache before querying ClientRequests::fstat() so
+     * the reported file size includes buffered writes, and records the descriptor's current offset.
+     * For a kernel descriptor, queries Kernel::fcntl(), Kernel::fstat(), and Kernel::lseek().
+     *
+     * @param fd The source or destination file descriptor.
+     * @param offset Optional caller-supplied offset pointer, or nullptr to use the descriptor
+     * offset.
+     * @return A populated CPCopyFileRangeEnd_t; its is_open field is false if @p fd is not an open
+     * descriptor.
      */
     static CPCopyFileRangeEnd_t gatherEnd(const int fd, loff_t *offset);
 
     /**
-     * Move the CAPIO descriptor of @p end to the position of the next read or write. The two ends
-     * may share the descriptor offset, as for the same descriptor or a duplicate, so the offset is
-     * set before each read and write and not only once.
+     * @brief Synchronize a CAPIO descriptor's offset to @p end.position if they differ.
      *
-     * @param end
+     * Because source and destination descriptors may share an open file description, the offset is
+     * positioned before each read and write rather than once at the start of the copy.
+     *
+     * @param end The CAPIO endpoint whose descriptor offset should be updated.
      */
     static void seekEnd(const CPCopyFileRangeEnd_t &end);
 
     /**
-     * Read up to @p count bytes from @p end into @p buffer.
+     * @brief Read up to @p count bytes from @p end into @p buffer.
      *
-     * @param end
-     * @param buffer
-     * @param count
-     * @return the number of bytes read, 0 at the end of the file, or -errno
+     * Reads through the CAPIO cache for a CAPIO endpoint, Kernel::pread() when an explicit offset
+     * was supplied for a kernel endpoint, or Kernel::read() otherwise. Advances @p end.position
+     * when applicable.
+     *
+     * @param end The input endpoint being read from.
+     * @param buffer Destination buffer receiving the read bytes.
+     * @param count Maximum number of bytes to read.
+     * @return The number of bytes read, 0 at end-of-file, or a negated errno on failure.
      */
     static off64_t readEnd(CPCopyFileRangeEnd_t &end, char *buffer, const off64_t count);
 
     /**
-     * Write up to @p count bytes of @p buffer to @p end.
+     * @brief Write up to @p count bytes from @p buffer to @p end.
      *
-     * @param end
-     * @param buffer
-     * @param count
-     * @return the number of bytes written, or -errno
+     * Writes through the CAPIO cache for a CAPIO endpoint, Kernel::pwrite() when an explicit
+     * offset was supplied for a kernel endpoint, or Kernel::write() otherwise. Advances
+     * @p end.position when applicable.
+     *
+     * @param end The output endpoint being written to.
+     * @param buffer Source buffer containing the bytes to write.
+     * @param count Number of bytes to write.
+     * @return The number of bytes written, or a negated errno on failure.
      */
     static off64_t writeEnd(CPCopyFileRangeEnd_t &end, const char *buffer, const off64_t count);
 
     /**
-     * Write all the @p count bytes of @p buffer to @p end, writing the rest again after a short
-     * write.
+     * @brief Write all @p count bytes of @p buffer to @p end, retrying after short writes.
      *
-     * @param end
-     * @param buffer
-     * @param count
-     * @param error set to -errno when a write fails
-     * @return the number of bytes written: @p count, or fewer if a write failed
+     * Stops if writeEnd() returns a non-positive value; a zero-byte write is reported as -EIO.
+     *
+     * @param end The output endpoint being written to.
+     * @param buffer Source buffer containing the bytes to write.
+     * @param count Total number of bytes to write.
+     * @param error Output parameter set to a negated errno if a write fails.
+     * @return The total number of bytes written (@p count on success, or fewer on failure).
      */
     static off64_t writeAll(CPCopyFileRangeEnd_t &end, const char *buffer, const off64_t count,
                             off64_t &error);
 
     /**
-     * Give back to the input the @p count bytes it was read past the data copied, when a write
-     * fails halfway: the next copy starts from the first byte not copied.
+     * @brief Rewind the input endpoint by @p count bytes that were read but not written.
      *
-     * @param end
-     * @param count
+     * Used after a partial or failed write so the input position stays at the first uncopied byte.
+     * Adjusts @p end.position for CAPIO or explicit-offset endpoints, or seeks backward with
+     * Kernel::lseek() for implicit-offset kernel descriptors.
+     *
+     * @param end The input endpoint to rewind.
+     * @param count Number of unread bytes to give back.
      */
     static void unread(CPCopyFileRangeEnd_t &end, const off64_t count);
 
     /**
-     * Set the offsets of @p end once the copy is done: the offset passed by the caller is advanced
-     * by the bytes copied and the CAPIO descriptor offset goes back to where it was, or the CAPIO
-     * descriptor offset moves past the bytes copied when no offset was passed.
+     * @brief Finalize caller and descriptor offsets for @p end after a copy completes.
      *
-     * @param end
-     * @param copied
+     * When an explicit caller offset was provided, advances it by @p copied and restores the
+     * saved descriptor offset for CAPIO endpoints. Otherwise updates the CAPIO descriptor offset
+     * to the final copy position.
+     *
+     * @param end The endpoint whose offsets should be finalized.
+     * @param copied Total number of bytes actually copied.
      */
     static void finishEnd(CPCopyFileRangeEnd_t &end, const off64_t copied);
 
     /**
-     * Copy @p count bytes between two CAPIO descriptors on the server: the server copies the data
-     * from one file to the other, and the data never comes to the client. The server copies up to
-     * the end of the data that follows the input position at each request, so the client asks until
-     * @p count bytes are copied or the input ends.
+     * @brief Copy up to @p count bytes directly on the server between two CAPIO descriptors.
      *
-     * @param in
-     * @param out
-     * @param count
-     * @param error set to -EIO if the server that stores the input is not connected
-     * @return the number of bytes copied
+     * Flushes the thread's write and read caches, then loops on ClientRequests::copyFileRange()
+     * until @p count bytes have been copied, end-of-file is reached, or the server connection is
+     * lost.
+     *
+     * @param in The CAPIO input endpoint.
+     * @param out The CAPIO output endpoint.
+     * @param count Maximum number of bytes to copy.
+     * @param error Output parameter set to -EIO if the server storing @p in disconnects.
+     * @return The total number of bytes copied.
      */
     static off64_t onServer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
                             const off64_t count, off64_t &error);
 
     /**
-     * Copy @p count bytes between a CAPIO descriptor and a descriptor of the kernel, through a
-     * buffer of one CAPIO cache line: each chunk is read from @p in and written to @p out, until
-     * @p count bytes are copied, the input ends, or a read or a write fails. A chunk of one line
-     * fills one line of the read cache and one line of the write cache, as a read and write loop of
-     * the same size would.
+     * @brief Copy up to @p count bytes between a CAPIO descriptor and a kernel descriptor.
      *
-     * @param in
-     * @param out
-     * @param count
-     * @param error set to -errno when a read or a write fails, or the buffer cannot be mapped
-     * @return the number of bytes copied
+     * Allocates a bounce buffer of up to one CAPIO cache line via Kernel::mmap() (avoiding
+     * malloc-triggered intercepted syscalls), transfers chunks with readEnd() and writeAll(),
+     * rewinds unread bytes on short/failed writes, and unmaps the buffer via Kernel::munmap().
+     *
+     * @param in The input endpoint.
+     * @param out The output endpoint.
+     * @param count Maximum number of bytes to copy.
+     * @param error Output parameter set to a negated errno if mapping, reading, or writing fails.
+     * @return The total number of bytes copied.
      */
     static off64_t throughBuffer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t &out,
                                  const off64_t count, off64_t &error);
 
     /**
-     * splice and sendfile: in the memory variant they fail on a CAPIO descriptor, in the FS variant
-     * the kernel runs them once there is data.
+     * @brief Shared implementation for in-kernel copy syscalls (splice and sendfile).
      *
-     * @param fd_in the descriptor the data comes from
-     * @param off_in the offset of the copy in @p fd_in, or nullptr for the file offset
-     * @param count the number of bytes to copy
-     * @param fd_out the descriptor the data goes to
-     * @return -EINVAL, or CAPIO_TO_KERNEL if the kernel runs the call
+     * In the memory variant, returns -EINVAL when either descriptor is a CAPIO file and
+     * CAPIO_TO_KERNEL otherwise. In the FS variant, waits for at least 1 byte of input data when
+     * @p count is non-zero via CapioRead::waitForDataFs() and returns CAPIO_TO_KERNEL.
+     *
+     * @param fd_in The source descriptor.
+     * @param off_in Optional input offset pointer, or nullptr for the descriptor offset.
+     * @param count The number of bytes requested to copy.
+     * @param fd_out The destination descriptor.
+     * @return -EINVAL for a CAPIO file in the memory variant, or CAPIO_TO_KERNEL otherwise.
      */
     static CPResult_t inKernelCopy(int fd_in, const loff_t *off_in, size_t count, int fd_out);
 
   public:
     /**
-     * copy_file_range. In the memory variant CAPIO copies if either descriptor is a CAPIO one; in
-     * the FS variant the kernel does, once there is data.
+     * @brief Handle copy_file_range(2).
      *
-     * @param fd_in the descriptor the data comes from
-     * @param off_in the offset in @p fd_in, or nullptr for the file offset
-     * @param fd_out the descriptor the data goes to
-     * @param off_out the offset in @p fd_out, or nullptr for the file offset
-     * @param len the number of bytes to copy
-     * @param flags must be 0
-     * @return the bytes copied, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * In the FS variant, waits for at least 1 byte of input data when @p len is non-zero and
+     * delegates the copy to the kernel. In the memory variant, handles the copy if either
+     * descriptor is a CAPIO file: validates flags, descriptor modes, file types, offset overflow,
+     * negative offsets, and self-overlap, then copies up to maxRwCount() bytes via onServer() or
+     * throughBuffer() and updates offsets via finishEnd().
+     *
+     * @param fd_in The source file descriptor.
+     * @param off_in Optional pointer to the source offset (updated on completion), or nullptr to
+     * use and advance the descriptor offset.
+     * @param fd_out The destination file descriptor.
+     * @param off_out Optional pointer to the destination offset (updated on completion), or
+     * nullptr to use and advance the descriptor offset.
+     * @param len Maximum number of bytes to copy.
+     * @param flags Copy flags; must be 0.
+     * @return The number of bytes copied, a negated errno (if no bytes were copied or validation
+     * failed), or CAPIO_TO_KERNEL if the kernel runs the call.
      */
     static CPResult_t copyFileRange(int fd_in, loff_t *off_in, int fd_out, loff_t *off_out,
                                     size_t len, unsigned int flags);
 
     /**
-     * splice, which moves data inside the kernel: see the class.
+     * @brief Handle splice(2).
      *
-     * @param fd_in the descriptor the data comes from
-     * @param off_in the offset in @p fd_in, or nullptr for the file offset
-     * @param fd_out the descriptor the data goes to
-     * @param len the number of bytes to copy
-     * @return the bytes copied, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * Delegates to inKernelCopy(): returns -EINVAL for CAPIO files in the memory variant, or waits
+     * for input data and returns CAPIO_TO_KERNEL in the FS variant.
+     *
+     * @param fd_in The source file descriptor.
+     * @param off_in Optional pointer to the source offset, or nullptr for the descriptor offset.
+     * @param fd_out The destination file descriptor.
+     * @param len Maximum number of bytes to copy.
+     * @return -EINVAL for a CAPIO file in the memory variant, or CAPIO_TO_KERNEL if the kernel
+     * runs the call.
      */
     static CPResult_t splice(int fd_in, const loff_t *off_in, int fd_out, size_t len);
 
     /**
-     * sendfile, which moves data inside the kernel: see the class.
+     * @brief Handle sendfile(2).
      *
-     * @param out_fd the descriptor the data goes to
-     * @param in_fd the descriptor the data comes from
-     * @param offset the offset in @p in_fd, or nullptr for the file offset
-     * @param count the number of bytes to copy
-     * @return the bytes copied, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * Delegates to inKernelCopy(): returns -EINVAL for CAPIO files in the memory variant, or waits
+     * for input data and returns CAPIO_TO_KERNEL in the FS variant.
+     *
+     * @param out_fd The destination file descriptor.
+     * @param in_fd The source file descriptor.
+     * @param offset Optional pointer to the source offset, or nullptr for the descriptor offset.
+     * @param count Maximum number of bytes to copy.
+     * @return -EINVAL for a CAPIO file in the memory variant, or CAPIO_TO_KERNEL if the kernel
+     * runs the call.
      */
     static CPResult_t sendfile(int out_fd, int in_fd, const loff_t *offset, size_t count);
 };

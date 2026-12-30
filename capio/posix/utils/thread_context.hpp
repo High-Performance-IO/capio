@@ -1,3 +1,8 @@
+/**
+ * @file thread_context.hpp
+ * @brief Per-thread CAPIO context (`ThreadContext`) owning `Cache` and `ClientRequests`, and
+ * managing thread/process lifecycle across `fork`, `vfork`, `posix_spawn`, and `clone`.
+ */
 #ifndef CAPIO_POSIX_UTILS_THREAD_CONTEXT_HPP
 #define CAPIO_POSIX_UTILS_THREAD_CONTEXT_HPP
 
@@ -5,146 +10,198 @@
 #include "utils/client_requests.hpp"
 
 /**
- * What CAPIO keeps for a thread: its id, its caches and its requests to the server. A thread makes
- * its object when libcapio sets it up (the main one, the children of clone and fork, and the
- * threads started before libcapio), reaches it through thread_context, and reaches the caches and
- * the requests through cache and client_requests, which point into it.
+ * @brief Per-thread state owned by CAPIO: cached thread ID, `Cache`, and `ClientRequests`.
  *
- * A forked child does not make its context as soon as it exists (see deferSetup and settle): right
- * after the fork, still inside glibc's fork(), the malloc lock and the lock of the descriptor table
- * (FileDescriptorTable::protectAcrossFork) are held, and making a context allocates. A child of a
- * process that had threads hung there. It makes it at its first system call that CAPIO handles,
- * when both are free. It then waits until the server has handled the clone request of its parent,
- * which gives it the descriptors it inherited, if the parent sends one (see noteClone).
+ * Each active thread creates a `ThreadContext` during library initialization, thread creation
+ * (`cloneChild()`), lazy first-syscall setup (for threads spawned before `libcapio_posix` loaded),
+ * or deferred post-fork setup (`settle()`). The owning pointer lives in the thread-local
+ * `thread_context`, while `cache` and `client_requests` point to its `_cache` and `_requests`
+ * members.
  *
- * A child of vfork or posix_spawn runs in the memory of its parent, thread-local variables
- * included, until it execs. It must not make a context at all: it would replace the one of its
- * parent, and the flag above would be the parent's too. Its system calls go to the kernel, and the
- * program it execs becomes a client.
+ * **Fork invariant (no allocation in fork/clone hooks):** glibc holds its internal malloc lock
+ * and `FileDescriptorTable::protectAcrossFork()` holds the descriptor table lock across `fork()`.
+ * A forked child therefore defers context creation via `deferSetup()` and performs `initialize()`
+ * (plus `ProcessState::announceInheritedDescriptorsFs()` in FS mode) in `settle()` on its first
+ * CAPIO-handled system call once both locks are released. When the parent announced the child via
+ * `CAPIO_REQUEST_CLONE`, the child's handshake waits for that clone request so inherited
+ * descriptors are already registered on the server.
+ *
+ * **vfork / posix_spawn invariant:** A child created with `CLONE_VM` and without `CLONE_THREAD`
+ * shares its parent's address space and TLS until `execve` or exit. It must never allocate or
+ * replace `thread_context`; `settle()` detects it via `inVforkChild()` and routes all of its
+ * system calls directly to the kernel.
  */
 class ThreadContext {
-    /// The id of the thread, kept because gettid is a system call (about 50 ns), and the handlers
-    /// need the id for nearly every request and log line
+    /// @brief Cached kernel thread ID (`gettid(2)` is avoided on the hot path for IPC and logging).
     long _tid;
-    Cache _cache;             ///< the caches of the thread
-    ClientRequests _requests; ///< the requests of the thread to the server
+    Cache _cache;             ///< Per-thread read/write and FS-coordination caches.
+    ClientRequests _requests; ///< Per-thread IPC channel to `capio_server`.
 
-    static constexpr unsigned char needsSetup   = 1; ///< a forked child, not a client yet
-    static constexpr unsigned char vforkParent  = 2; ///< a child may run in the memory of this one
-    /// a forked child whose parent sends a clone request for it: its handshake waits for that
+    /// @brief `_process` flag: forked child whose `ThreadContext` setup is still deferred.
+    static constexpr unsigned char needsSetup   = 1;
+    /// @brief `_process` flag: thread has spawned a `vfork`/`posix_spawn` child sharing its TLS.
+    static constexpr unsigned char vforkParent  = 2;
+    /// @brief `_process` flag: forked child whose parent sends `CAPIO_REQUEST_CLONE` for it.
     static constexpr unsigned char awaitsParent = 4;
 
-    /// What the hook does for the thread before it handles a call: 0 outside of the creation of a
-    /// process, so that the hook tests one variable for each call
+    /// @brief Bitmask of `needsSetup`, `vforkParent`, and `awaitsParent` checked on every hook
+    /// entry; `0` outside process creation so the fast path is a single branch.
     static inline thread_local unsigned char _process = 0;
-    /// The thread that made a vfork or posix_spawn child, which has the same variables
+    /// @brief Kernel TID of the parent that started a `vfork`/`posix_spawn` child sharing this TLS.
     static inline thread_local long _vforkParentTid   = 0;
-    /// Whether the last clone of the thread is announced to the server while the child runs. The
-    /// child of a fork reads its copy of it
+    /// @brief Whether the parent will send `CAPIO_REQUEST_CLONE` for the next child process.
     static inline thread_local bool _announcesChild   = false;
 
-    /// @return whether the caller is a child that runs in the memory of its parent until it execs
+    /**
+     * @brief Check whether the caller is currently executing inside a `vfork`/`posix_spawn` child.
+     *
+     * @return `true` if `vforkParent` is set in `_process` and `Kernel::gettid()` differs from
+     * `_vforkParentTid`.
+     */
     static bool inVforkChild();
 
   public:
     /**
-     * Create the caches and the queues of a thread. It sets no global pointer: the caller keeps the
-     * object in thread_context, and points cache and client_requests into it.
+     * @brief Construct the per-thread `Cache` and `ClientRequests` for @p tid.
      *
-     * @param tid the thread
+     * Does not assign `thread_context`, `cache`, or `client_requests`; the caller assigns those
+     * thread-local pointers explicitly.
+     *
+     * @param tid Kernel thread ID of the owning thread.
      */
     explicit ThreadContext(const long tid);
 
+    /// @brief Non-copyable because `ThreadContext` owns shared-memory IPC queues.
     ThreadContext(const ThreadContext &)            = delete;
+    /// @brief Non-assignable because `ThreadContext` owns shared-memory IPC queues.
     ThreadContext &operator=(const ThreadContext &) = delete;
 
     /**
-     * @return the caches of the thread
+     * @brief Return the thread's `Cache` instance.
+     *
+     * @return Reference to `_cache`.
      */
     Cache &getCache();
 
     /**
-     * @return the requests of the thread to the server
+     * @brief Return the thread's `ClientRequests` instance.
+     *
+     * @return Reference to `_requests`.
      */
     ClientRequests &getRequests();
 
     /**
-     * @return the id of the calling thread. A thread with no context asks the kernel.
+     * @brief Return the cached kernel thread ID, or query `Kernel::gettid()` if no context exists.
+     *
+     * @return Kernel thread ID of the calling thread.
      */
     static long currentTid();
 
     /**
-     * Ask the kernel again for the id of the calling thread: the child of a fork has the context of
-     * its parent until it makes its own.
+     * @brief Refresh and return the calling thread's kernel TID from `Kernel::gettid()`.
      *
-     * @return the id of the calling thread
+     * Needed after `fork()`, where the child initially inherits its parent's `ThreadContext` and
+     * cached `_tid` until its own context is created.
+     *
+     * @return Current kernel thread ID.
      */
     static long resetTid();
 
     /**
-     * Create the context of a new thread, or of the child of a fork, and make the handshake with
-     * the server, with the default CAPIO app name if no app name is given.
+     * @brief Allocate a fresh `ThreadContext` for the calling thread and complete server handshake.
      *
-     * @param wait whether the server replies only once it has handled the clone request of the
-     * parent
+     * Disables interception while creating queues, tears down any inherited parent context via
+     * `destroy()` (unmapping without unlinking the parent's queues), sets `thread_context`,
+     * `cache`, and `client_requests`, and calls `ClientRequests::handshake()` with
+     * `ProcessState::appName()`.
+     *
+     * @param wait Whether the server must wait for the parent's `CAPIO_REQUEST_CLONE` before
+     * replying to the handshake.
      */
     static void initialize(const bool wait = false);
 
     /**
-     * Destroy the calling thread's context and clear thread_context, cache and client_requests.
-     * Queues created by another thread (for example inherited across fork) are unmapped without
-     * unlinking their names.
+     * @brief Destroy the calling thread's `ThreadContext` and clear `thread_context`, `cache`,
+     * and `client_requests`.
+     *
+     * Runs with interception disabled. Queues created by another thread (for example inherited
+     * across `fork()`) are unmapped without unlinking their shared-memory names.
      */
     static void destroy();
 
     /**
-     * Called in the parent after a clone: tell the server about the child.
+     * @brief `libsyscall_intercept` parent-side hook invoked after `clone`/`clone3`.
      *
-     * @param child_tid the result of the clone
+     * Ignores failed clones (`child_tid <= 0`) and unsettled forked children (`needsSetup` set).
+     * In the memory variant, flushes the parent's read cache so server offsets match what the
+     * child inherits, then sends `CAPIO_REQUEST_CLONE`.
+     *
+     * @param child_tid Return value of `clone`/`clone3` in the parent (child TID on success, or
+     * negated errno on failure).
      */
     static void cloneParent(const long child_tid);
 
     /**
-     * Called in the child after a successful clone/clone3. A new thread makes its context, and
-     * waits for the clone request of its parent. A new process (no CLONE_THREAD, as fork() makes)
-     * does so later: see deferSetup.
+     * @brief `libsyscall_intercept` child-side hook invoked after a successful `clone`/`clone3`.
+     *
+     * If the child is a new process (`Kernel::getpid() == Kernel::gettid()`), defers context
+     * setup via `deferSetup(_announcesChild)` to avoid allocating under glibc's fork locks. If the
+     * child is a new thread, initializes its `ThreadContext` immediately with `initialize(true)`.
      */
     static void cloneChild();
 
-    /// @return whether a process is being created: the hook then calls settle
+    /**
+     * @brief Fast-path check used by `Interceptor::hook()` to detect active process creation.
+     *
+     * @return `true` if `_process` has any pending fork/vfork state bits requiring `settle()`.
+     */
     static bool isCreatingProcess() { return _process != 0; }
 
     /**
-     * Called in the child of a fork, before it does anything: it makes its context at its first
-     * system call that CAPIO handles (see settle). A vfork child never does.
+     * @brief Mark a newly forked child so its `ThreadContext` is created lazily by `settle()`.
      *
-     * @param announced whether its parent sends a clone request for it, which it then waits for
+     * Does nothing when called inside a `vfork`/`posix_spawn` child (`inVforkChild()`).
+     *
+     * @param announced Whether the parent will send `CAPIO_REQUEST_CLONE` for this child.
      */
     static void deferSetup(bool announced);
 
     /**
-     * Called before a clone, clone3 or vfork. A child that shares the memory of the caller, and is
-     * not a thread, runs in it until it execs. Any other child learns here whether this thread
-     * announces it to the server. Not allocating: fork() makes its clone while holding the malloc
-     * lock.
+     * @brief Record clone flags prior to `clone`, `clone3`, or `vfork` without allocating.
      *
-     * @param flags the flags of the clone (CLONE_VM for a vfork)
+     * Sets `_announcesChild` when the parent will announce the child while it runs (neither
+     * `CLONE_VFORK` nor `needsSetup` is set), and records `vforkParent` and `_vforkParentTid`
+     * when `CLONE_VM` is set without `CLONE_THREAD` (`vfork`/`posix_spawn`). Safe to call while
+     * glibc's `fork()` holds the malloc lock.
+     *
+     * @param flags Clone flags bitmask (`CLONE_VM` for `vfork`).
      */
     static void noteClone(unsigned long flags);
 
     /**
-     * Called by the hook before a system call, while a process is being created. At the first call
-     * that CAPIO handles, a forked child makes its context, unless the call creates a process,
-     * which fork() makes holding the locks that the setup needs.
+     * @brief Resolve pending `vfork` or deferred `fork` state before handling an intercepted call.
      *
-     * @param handled whether CAPIO handles the call, or the kernel runs it alone
-     * @param createsProcess whether the call is a fork, vfork, or a clone that is not a thread
-     * @return false if the kernel must run the call alone: a vfork child, until it execs
+     * Called by `Interceptor::hook()` whenever `isCreatingProcess()` is `true`:
+     * - in a `vfork`/`posix_spawn` child, returns `false` so the kernel handles the call directly;
+     * - once the `vfork` parent resumes, clears `vforkParent`;
+     * - in a deferred forked child, on the first CAPIO-handled call that does not itself create a
+     *   process, runs `initialize(announced)` and (in FS mode)
+     *   `ProcessState::announceInheritedDescriptorsFs()`.
+     *
+     * @param handled Whether CAPIO has a handler for the current system call.
+     * @param createsProcess Whether the current system call is `fork`, `vfork`, or a non-thread
+     * `clone`/`clone3`.
+     * @return `true` if CAPIO may proceed to handle the call, `false` if the kernel must execute
+     * it without interception (a `vfork`/`posix_spawn` child).
      */
     static bool settle(bool handled, bool createsProcess);
 };
 
-/// @brief The context of the calling thread, nullptr until it makes it
+/**
+ * @brief Thread-local pointer to the calling thread's `ThreadContext`.
+ *
+ * `nullptr` until `ThreadContext::initialize()` creates the context.
+ */
 inline thread_local ThreadContext *thread_context = nullptr;
 
 #endif // CAPIO_POSIX_UTILS_THREAD_CONTEXT_HPP

@@ -1,3 +1,8 @@
+/**
+ * @file capio_descriptor.cpp
+ * @brief Implementation of CapioDescriptor for dup, dup2, dup3, and fcntl system calls.
+ */
+
 #include "handlers/capio_descriptor.hpp"
 
 #include "common/constants.hpp"
@@ -238,7 +243,7 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
         return arg == 0 ? 0 : -EINVAL;
 
 #ifdef F_DUPFD_QUERY
-    // Whether @arg refers to the same open file description: dup'd CAPIO descriptors share their
+    // Whether arg refers to the same open file description: dup'd CAPIO descriptors share their
     // offset.
     case F_DUPFD_QUERY: {
         const auto other = static_cast<int>(arg);

@@ -1,3 +1,8 @@
+/**
+ * @file kernel.hpp
+ * @brief Non-intercepted direct kernel system call wrappers (`Kernel`) used internally by
+ * `capio/posix`.
+ */
 #ifndef CAPIO_POSIX_UTILS_KERNEL_HPP
 #define CAPIO_POSIX_UTILS_KERNEL_HPP
 
@@ -15,299 +20,381 @@ struct io_uring_params;
 #endif
 
 /**
- * The calls that the posix component makes to the kernel itself: those of the work that its
- * handlers leave to the kernel, and those of its own state. They do not go through the hook of the
- * library, which would handle them again.
+ * @brief Direct, non-intercepted kernel system call interface for `capio/posix`.
  *
- * Each member makes the system call of its name, with the arguments of the kernel, and returns its
- * result or the negated errno value. src/kernel.cpp makes them with syscall_no_intercept. A program
- * that runs the handlers without intercepting the system calls, on a system that is not Linux,
- * builds its own source file of this class instead.
+ * Used by POSIX handlers when delegating operations to the kernel (for example in the FS variant
+ * or when managing `/dev/null` backing descriptors) and by internal state management
+ * (`ProcessState`, `FileDescriptorTable`, `ThreadContext`, `PathResolver`). Calling these members
+ * instead of libc wrappers prevents re-entering `libsyscall_intercept`'s hook.
+ *
+ * Each static member invokes the corresponding Linux system call via `syscall_no_intercept()` in
+ * `src/kernel.cpp` and returns its raw kernel result (non-negative value on success, or negated
+ * errno on failure). Environments that run handlers without syscall interception (such as PyCAPIO
+ * on macOS) substitute their own implementation file for this class.
  */
 class Kernel {
   public:
     /**
-     * @param dirfd directory that a relative @p path starts from
-     * @param path file to open
-     * @param flags O_* flags
-     * @param mode permissions of a file that is created
-     * @return the new descriptor, or the negated errno value
+     * @brief Invoke `openat(2)` without interception.
+     *
+     * @param dirfd Directory file descriptor for relative @p path, or `AT_FDCWD`.
+     * @param path Path of the file to open.
+     * @param flags `O_*` open flags.
+     * @param mode Permission bits used when creating a new file.
+     * @return New file descriptor on success, or negated errno on failure.
      */
     static long openAt(int dirfd, const char *path, int flags, mode_t mode = 0);
 
     /**
-     * @param fd descriptor to close
-     * @return 0, or the negated errno value
+     * @brief Invoke `close(2)` without interception.
+     *
+     * @param fd Descriptor to close.
+     * @return `0` on success, or negated errno on failure.
      */
     static long close(int fd);
 
     /**
-     * @param first first descriptor to close
-     * @param last last descriptor to close
-     * @param flags CLOSE_RANGE_* flags
-     * @return 0, or the negated errno value
+     * @brief Invoke `close_range(2)` without interception.
+     *
+     * Returns `-ENOSYS` when `SYS_close_range` is not defined by the kernel headers.
+     *
+     * @param first First descriptor number in the range (inclusive).
+     * @param last Last descriptor number in the range (inclusive).
+     * @param flags `CLOSE_RANGE_*` flags.
+     * @return `0` on success, or negated errno on failure (`-ENOSYS` if unavailable).
      */
     static long closeRange(unsigned first, unsigned last, unsigned flags);
 
     /**
-     * @param fd descriptor to duplicate
-     * @return the new descriptor, or the negated errno value
+     * @brief Invoke `dup(2)` without interception.
+     *
+     * @param fd Descriptor to duplicate.
+     * @return New descriptor number on success, or negated errno on failure.
      */
     static long dup(int fd);
 
     /**
-     * dup3 with no flags where the architecture has no dup2.
+     * @brief Invoke `dup2(2)` without interception, falling back to `dup3(fd, fd2, 0)` on
+     * architectures without `SYS_dup2` (such as aarch64).
      *
-     * @param fd descriptor to duplicate
-     * @param fd2 descriptor to duplicate it onto
-     * @return @p fd2, or the negated errno value
+     * @param fd Descriptor to duplicate.
+     * @param fd2 Target descriptor number.
+     * @return @p fd2 on success, or negated errno on failure.
      */
     static long dup2(int fd, int fd2);
 
     /**
-     * @param fd descriptor to duplicate
-     * @param fd2 descriptor to duplicate it onto
-     * @param flags O_CLOEXEC or 0
-     * @return @p fd2, or the negated errno value
+     * @brief Invoke `dup3(2)` without interception.
+     *
+     * @param fd Descriptor to duplicate.
+     * @param fd2 Target descriptor number.
+     * @param flags `O_CLOEXEC` or `0`.
+     * @return @p fd2 on success, or negated errno on failure.
      */
     static long dup3(int fd, int fd2, int flags);
 
     /**
-     * @param fd descriptor to operate on
-     * @param cmd F_* command
-     * @param arg argument of @p cmd
-     * @return what @p cmd returns, or the negated errno value
+     * @brief Invoke `fcntl(2)` without interception.
+     *
+     * @param fd Descriptor to operate on.
+     * @param cmd `F_*` control command.
+     * @param arg Optional command argument.
+     * @return Command-dependent value on success, or negated errno on failure.
      */
     static long fcntl(int fd, int cmd, long arg = 0);
 
     /**
-     * @param fd descriptor to move the offset of
-     * @param offset new offset, from @p whence
-     * @param whence SEEK_* origin
-     * @return the new offset, or the negated errno value
+     * @brief Invoke `lseek(2)` without interception.
+     *
+     * @param fd Descriptor whose offset is repositioned.
+     * @param offset Offset relative to @p whence.
+     * @param whence `SEEK_*` origin.
+     * @return Resulting byte offset on success, or negated errno on failure.
      */
     static long lseek(int fd, off64_t offset, int whence);
 
     /**
-     * @param fd descriptor to read from
-     * @param buffer where the bytes go
-     * @param count bytes to read at most
-     * @return the bytes read, or the negated errno value
+     * @brief Invoke `read(2)` without interception.
+     *
+     * @param fd Descriptor to read from.
+     * @param buffer Destination buffer.
+     * @param count Maximum number of bytes to read.
+     * @return Number of bytes read on success, or negated errno on failure.
      */
     static long read(int fd, void *buffer, size_t count);
 
     /**
-     * @param fd descriptor to write to
-     * @param buffer bytes to write
-     * @param count number of bytes
-     * @return the bytes written, or the negated errno value
+     * @brief Invoke `write(2)` without interception.
+     *
+     * @param fd Descriptor to write to.
+     * @param buffer Source buffer.
+     * @param count Number of bytes to write.
+     * @return Number of bytes written on success, or negated errno on failure.
      */
     static long write(int fd, const void *buffer, size_t count);
 
     /**
-     * @param fd descriptor to read from
-     * @param buffer where the bytes go
-     * @param count bytes to read at most
-     * @param offset where to read in the file
-     * @return the bytes read, or the negated errno value
+     * @brief Invoke `pread64(2)` without interception.
+     *
+     * @param fd Descriptor to read from.
+     * @param buffer Destination buffer.
+     * @param count Maximum number of bytes to read.
+     * @param offset File offset to read from without modifying the descriptor offset.
+     * @return Number of bytes read on success, or negated errno on failure.
      */
     static long pread(int fd, void *buffer, size_t count, off64_t offset);
 
     /**
-     * @param fd descriptor to write to
-     * @param buffer bytes to write
-     * @param count number of bytes
-     * @param offset where to write in the file
-     * @return the bytes written, or the negated errno value
+     * @brief Invoke `pwrite64(2)` without interception.
+     *
+     * @param fd Descriptor to write to.
+     * @param buffer Source buffer.
+     * @param count Number of bytes to write.
+     * @param offset File offset to write at without modifying the descriptor offset.
+     * @return Number of bytes written on success, or negated errno on failure.
      */
     static long pwrite(int fd, const void *buffer, size_t count, off64_t offset);
 
     /**
-     * @param fd descriptor of the file
-     * @param length new size of the file
-     * @return 0, or the negated errno value
+     * @brief Invoke `ftruncate(2)` without interception.
+     *
+     * @param fd Descriptor of the file to resize.
+     * @param length New size of the file in bytes.
+     * @return `0` on success, or negated errno on failure.
      */
     static long ftruncate(int fd, off64_t length);
 
     /**
-     * @param fd descriptor of the file
-     * @return 0, or the negated errno value
+     * @brief Invoke `fdatasync(2)` without interception.
+     *
+     * @param fd Descriptor of the file to flush.
+     * @return `0` on success, or negated errno on failure.
      */
     static long fdatasync(int fd);
 
     /**
-     * @param fd descriptor of the file
-     * @param info where the metadata goes
-     * @return 0, or the negated errno value
+     * @brief Invoke `fstat(2)` without interception.
+     *
+     * @param fd Descriptor of the file to inspect.
+     * @param info Output buffer receiving `struct stat` metadata.
+     * @return `0` on success, or negated errno on failure.
      */
     static long fstat(int fd, struct stat *info);
 
     /**
-     * newfstatat.
+     * @brief Invoke `newfstatat(2)` without interception.
      *
-     * @param dirfd directory that a relative @p path starts from
-     * @param path file to look at
-     * @param info where the metadata goes
-     * @param flags AT_* flags
-     * @return 0, or the negated errno value
+     * @param dirfd Directory file descriptor for relative @p path, or `AT_FDCWD`.
+     * @param path Path of the file to inspect.
+     * @param info Output buffer receiving `struct stat` metadata.
+     * @param flags `AT_*` lookup flags.
+     * @return `0` on success, or negated errno on failure.
      */
     static long fstatAt(int dirfd, const char *path, struct stat *info, int flags);
 
     /**
-     * @param dirfd directory that a relative @p path starts from
-     * @param path file to look at
-     * @param flags AT_* flags
-     * @param mask STATX_* fields wanted
-     * @param info where the metadata goes
-     * @return 0, or the negated errno value
+     * @brief Invoke `statx(2)` without interception.
+     *
+     * Returns `-ENOSYS` when `SYS_statx` is not defined by the kernel headers.
+     *
+     * @param dirfd Directory file descriptor for relative @p path, or `AT_FDCWD`.
+     * @param path Path of the file to inspect.
+     * @param flags `AT_*` lookup and synchronization flags.
+     * @param mask `STATX_*` mask of requested fields.
+     * @param info Output buffer receiving `struct statx` metadata.
+     * @return `0` on success, or negated errno on failure (`-ENOSYS` if unavailable).
      */
     static long statx(int dirfd, const char *path, int flags, unsigned mask, struct statx *info);
 
     /**
-     * @param path a file of the file system
-     * @param info where the metadata of the file system goes
-     * @return 0, or the negated errno value
+     * @brief Invoke `statfs(2)` without interception.
+     *
+     * @param path Path to a file on the target file system.
+     * @param info Output buffer receiving file-system statistics.
+     * @return `0` on success, or negated errno on failure.
      */
     static long statfs(const char *path, struct statfs *info);
 
     /**
-     * @param dirfd directory that a relative @p path starts from
-     * @param path file to check
-     * @param mode F_OK, or R_OK, W_OK and X_OK
-     * @return 0, or the negated errno value
+     * @brief Invoke `faccessat(2)` without interception.
+     *
+     * @param dirfd Directory file descriptor for relative @p path, or `AT_FDCWD`.
+     * @param path Path of the file to check.
+     * @param mode `F_OK`, or bitwise OR of `R_OK`, `W_OK`, and `X_OK`.
+     * @return `0` on success, or negated errno on failure.
      */
     static long faccessAt(int dirfd, const char *path, int mode);
 
     /**
-     * @param dirfd directory that a relative @p path starts from
-     * @param path directory to create
-     * @param mode its permissions
-     * @return 0, or the negated errno value
+     * @brief Invoke `mkdirat(2)` without interception.
+     *
+     * @param dirfd Directory file descriptor for relative @p path, or `AT_FDCWD`.
+     * @param path Path of the directory to create.
+     * @param mode Permission bits for the new directory.
+     * @return `0` on success, or negated errno on failure.
      */
     static long mkdirAt(int dirfd, const char *path, mode_t mode);
 
     /**
-     * @param dirfd directory that a relative @p path starts from
-     * @param path file or directory to remove
-     * @param flags AT_REMOVEDIR or 0
-     * @return 0, or the negated errno value
+     * @brief Invoke `unlinkat(2)` without interception.
+     *
+     * @param dirfd Directory file descriptor for relative @p path, or `AT_FDCWD`.
+     * @param path Path of the file or directory to remove.
+     * @param flags `AT_REMOVEDIR` or `0`.
+     * @return `0` on success, or negated errno on failure.
      */
     static long unlinkAt(int dirfd, const char *path, int flags);
 
     /**
-     * @param olddirfd directory that a relative @p oldpath starts from
-     * @param oldpath file to rename
-     * @param newdirfd directory that a relative @p newpath starts from
-     * @param newpath its new name
-     * @param flags RENAME_* flags
-     * @return 0, or the negated errno value
+     * @brief Invoke `renameat2(2)` without interception.
+     *
+     * @param olddirfd Directory file descriptor for relative @p oldpath, or `AT_FDCWD`.
+     * @param oldpath Existing path to rename.
+     * @param newdirfd Directory file descriptor for relative @p newpath, or `AT_FDCWD`.
+     * @param newpath New target path.
+     * @param flags `RENAME_*` flags.
+     * @return `0` on success, or negated errno on failure.
      */
     static long renameAt2(int olddirfd, const char *oldpath, int newdirfd, const char *newpath,
                           unsigned flags);
 
     /**
-     * @param dirfd directory that a relative @p path starts from
-     * @param path symbolic link to read
-     * @param buffer where its target goes, not terminated
-     * @param size size of @p buffer
-     * @return the length of the target, or the negated errno value
+     * @brief Invoke `readlinkat(2)` without interception.
+     *
+     * @param dirfd Directory file descriptor for relative @p path, or `AT_FDCWD`.
+     * @param path Path of the symbolic link to read.
+     * @param buffer Output buffer receiving the target path (not NUL-terminated).
+     * @param size Capacity of @p buffer in bytes.
+     * @return Number of bytes written to @p buffer on success, or negated errno on failure.
      */
     static long readlinkAt(int dirfd, const char *path, char *buffer, size_t size);
 
     /**
-     * @param path new current directory
-     * @return 0, or the negated errno value
+     * @brief Invoke `chdir(2)` without interception.
+     *
+     * @param path Path of the new current working directory.
+     * @return `0` on success, or negated errno on failure.
      */
     static long chdir(const char *path);
 
     /**
-     * @param fd descriptor of the new current directory
-     * @return 0, or the negated errno value
+     * @brief Invoke `fchdir(2)` without interception.
+     *
+     * @param fd Directory descriptor for the new current working directory.
+     * @return `0` on success, or negated errno on failure.
      */
     static long fchdir(int fd);
 
     /**
-     * @param buffer where the path goes
-     * @param size size of @p buffer
-     * @return the length of the path with its terminator, or the negated errno value
+     * @brief Invoke `getcwd(2)` without interception.
+     *
+     * @param buffer Output buffer receiving the NUL-terminated working directory path.
+     * @param size Capacity of @p buffer in bytes.
+     * @return Length of the path including the NUL terminator on success, or negated errno.
      */
     static long getcwd(char *buffer, size_t size);
 
     /**
-     * @param address where to map, or nullptr
-     * @param length bytes to map
-     * @param protection PROT_* flags
-     * @param flags MAP_* flags
-     * @param fd file to map, or -1
-     * @param offset where the mapping starts in the file
-     * @return the address of the mapping, or the negated errno value
+     * @brief Invoke `mmap(2)` without interception.
+     *
+     * @param address Requested mapping address, or `nullptr`.
+     * @param length Mapping length in bytes.
+     * @param protection `PROT_*` memory protection flags.
+     * @param flags `MAP_*` mapping flags.
+     * @param fd Backing file descriptor, or `-1` for anonymous mappings.
+     * @param offset Starting byte offset in @p fd.
+     * @return Mapped address as `long` on success, or negated errno on failure.
      */
     static long mmap(void *address, size_t length, int protection, int flags, int fd,
                      off64_t offset);
 
     /**
-     * @param address start of the mapping
-     * @param length its bytes
-     * @return 0, or the negated errno value
+     * @brief Invoke `munmap(2)` without interception.
+     *
+     * @param address Start address of the mapping to release.
+     * @param length Length of the mapping in bytes.
+     * @return `0` on success, or negated errno on failure.
      */
     static long munmap(void *address, size_t length);
 
-    /// @return the id of the process
+    /**
+     * @brief Invoke `getpid(2)` without interception.
+     *
+     * @return Process ID (TGID) of the calling process.
+     */
     static long getpid();
 
-    /// @return the id of the parent of the process
+    /**
+     * @brief Invoke `getppid(2)` without interception.
+     *
+     * @return Process ID of the parent process.
+     */
     static long getppid();
 
-    /// @return the id of the thread
+    /**
+     * @brief Invoke `gettid(2)` without interception.
+     *
+     * @return Kernel thread ID of the calling thread.
+     */
     static long gettid();
 
     /**
-     * Only where the architecture has the system call fork.
+     * @brief Invoke `fork(2)` without interception.
      *
-     * @return the id of the child in the parent, 0 in the child, or the negated errno value
+     * Returns `-ENOSYS` on architectures without `SYS_fork` (such as aarch64).
+     *
+     * @return Child PID in the parent, `0` in the child, or negated errno on failure.
      */
     static long fork();
 
     /**
-     * @param mask new umask
-     * @return the previous umask
+     * @brief Invoke `umask(2)` without interception.
+     *
+     * @param mask New file creation mode mask.
+     * @return Previous umask value.
      */
     static long umask(mode_t mask);
 
     /**
-     * End the process, with all its threads.
+     * @brief Invoke `exit_group(2)` without interception, terminating all threads in the process.
      *
-     * @param status exit status
-     * @return nothing: it does not return
+     * @param status Process exit status code.
+     * @return Does not return.
      */
     static long exitGroup(int status);
 
 #ifdef CAPIO_HAS_IO_URING
     /**
-     * @param entries size of the submission queue
-     * @param params parameters of the ring, filled by the kernel
-     * @return the descriptor of the ring, or the negated errno value
+     * @brief Invoke `io_uring_setup(2)` without interception.
+     *
+     * @param entries Requested submission queue size.
+     * @param params Ring parameters structure updated by the kernel.
+     * @return Ring file descriptor on success, or negated errno on failure.
      */
     static long ioUringSetup(unsigned entries, io_uring_params *params);
 
     /**
-     * @param fd descriptor of the ring
-     * @param toSubmit SQEs to submit
-     * @param minComplete completions to wait for
-     * @param flags IORING_ENTER_* flags
-     * @param arg signal mask, or extended argument
-     * @param argSize size of @p arg
-     * @return the SQEs submitted, or the negated errno value
+     * @brief Invoke `io_uring_enter(2)` without interception.
+     *
+     * @param fd Ring file descriptor.
+     * @param toSubmit Number of SQEs to submit.
+     * @param minComplete Minimum number of completions to wait for.
+     * @param flags `IORING_ENTER_*` flags.
+     * @param arg Pointer to signal mask or `io_uring_getevents_arg` (passed as raw register value).
+     * @param argSize Size of @p arg in bytes.
+     * @return Number of SQEs submitted/consumed on success, or negated errno on failure.
      */
     static long ioUringEnter(int fd, unsigned toSubmit, unsigned minComplete, unsigned flags,
                              long arg, long argSize);
 
     /**
-     * @param fd descriptor of the ring
-     * @param opcode IORING_REGISTER_* operation
-     * @param arg argument of @p opcode
-     * @param count number of elements of @p arg
-     * @return what @p opcode returns, or the negated errno value
+     * @brief Invoke `io_uring_register(2)` without interception.
+     *
+     * @param fd Ring file descriptor.
+     * @param opcode `IORING_REGISTER_*` operation code.
+     * @param arg Operation-specific argument pointer.
+     * @param count Number of elements referenced by @p arg.
+     * @return Operation-specific result on success, or negated errno on failure.
      */
     static long ioUringRegister(int fd, unsigned opcode, void *arg, unsigned count);
 #endif
