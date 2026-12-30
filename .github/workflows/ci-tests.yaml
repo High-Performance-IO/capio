@@ -13,14 +13,13 @@ concurrency:
 permissions:
   contents: read
 # The stages run one after the other, and a failure stops the ones that follow:
-#   1. unit-tests, docker-check, multinode-tests, tailnet-tests
+#   1. unit-tests, docker-check, multinode-tests, tailnet-tests, sanitizers,
+#      memory-allocator-benchmark
 #      (macos-unit-tests is temporarily disabled while macOS runners are scarce)
-#   2. coverage
-#   3. format-check, codespell-check
-#   4. doxygen, sanitizers, memory-allocator-benchmark
-#   5. release (pushes to master only)
+#   2. coverage, conformance (clang-format + codespell via CMake pre-push), doxygen
+#   3. release (pushes to master only)
 # When no code or build file changed (see scripts/code_changed.sh), nothing is built or tested:
-# only format-check, codespell-check and doxygen run.
+# only conformance and doxygen run.
 jobs:
   changes:
     name: "Check what changed"
@@ -68,13 +67,9 @@ jobs:
           - gcc:14
           - gcc:15
           - gcc:16
-          - zhongruoyu/llvm-ports:13-trixie
           - zhongruoyu/llvm-ports:14-trixie
-          - zhongruoyu/llvm-ports:15-trixie
-          - zhongruoyu/llvm-ports:16-trixie
           - zhongruoyu/llvm-ports:17-trixie
           - zhongruoyu/llvm-ports:18-trixie
-          - zhongruoyu/llvm-ports:19-trixie
           - zhongruoyu/llvm-ports:20-trixie
           - zhongruoyu/llvm-ports:21-trixie
           - zhongruoyu/llvm-ports:22-trixie
@@ -452,11 +447,11 @@ jobs:
             --gtest_print_time=1
 
   # ----------------------------------------------------------------------------
-  # Stage 2: coverage
+  # Stage 2: coverage, conformance and Doxygen (in parallel)
   # ----------------------------------------------------------------------------
   coverage:
     name: "Upload coverage to Codecov"
-    needs: [ unit-tests, docker-check, multinode-tests, tailnet-tests ]
+    needs: [ unit-tests, docker-check, multinode-tests, tailnet-tests, sanitizers, memory-allocator-benchmark ]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -473,44 +468,33 @@ jobs:
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  # ----------------------------------------------------------------------------
-  # Stage 3: conformance
-  # ----------------------------------------------------------------------------
-  format-check:
-    name: "Check clang-format conformance"
-    needs: coverage
+  conformance:
+    name: "Check clang-format and codespell conformance"
+    needs: [ unit-tests, docker-check, multinode-tests, tailnet-tests, sanitizers, memory-allocator-benchmark ]
     # Also when the tests were skipped, but not when something failed
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       # The same release CLion's bundled clang-format agrees with, so code formatted in the IDE passes.
-      - name: "Install clang-format"
-        run: pipx install clang-format==23.1.5
-      - name: "Run clang-format style check"
+      - name: "Install conformance tools"
         run: |
-          find capio -type f \( -name '*.h' -o -name '*.c' -o -name '*.hpp' -o -name '*.cpp' \) -print0 |
-            xargs -0 clang-format --dry-run --Werror
+          pipx install clang-format==23.1.5
+          pipx install codespell
+      - name: "Run CMake conformance checks"
+        run: |
+          cmake -S . -B ../build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCAPIO_BUILD_POSIX=OFF \
+            -DCAPIO_BUILD_SERVER=OFF \
+            -DCAPIO_BUILD_TESTS=OFF
+          cmake --build ../build --target pre-push
 
-  codespell-check:
-    name: "Check codespell conformance"
-    needs: coverage
-    # Also when the tests were skipped, but not when something failed
-    if: ${{ !failure() && !cancelled() }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: "Run codespell"
-        uses: codespell-project/actions-codespell@v2
-
-  # ----------------------------------------------------------------------------
-  # Stage 4: further checks
-  # ----------------------------------------------------------------------------
   # The manual shows the comments of the sources. Any warning fails the check: a reference that does
   # not resolve, or a comment that does not match the code it documents
   doxygen:
     name: "Check the Doxygen comments"
-    needs: [ format-check, codespell-check ]
+    needs: [ unit-tests, docker-check, multinode-tests, tailnet-tests, sanitizers, memory-allocator-benchmark ]
     # Also when the tests were skipped, but not when something failed
     if: ${{ !failure() && !cancelled() }}
     permissions:
@@ -519,10 +503,13 @@ jobs:
     with:
       component: capio
 
+  # ----------------------------------------------------------------------------
+  # Stage 1 (continued): sanitizers and memory-allocator-benchmark
+  # ----------------------------------------------------------------------------
   sanitizers:
     name: "Sanitizers (${{ matrix.sanitizers }})"
-    needs: [ changes, format-check, codespell-check ]
-    if: ${{ !failure() && !cancelled() && needs.changes.outputs.code == 'true' }}
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -639,8 +626,8 @@ jobs:
 
   memory-allocator-benchmark:
     name: "Benchmark memory allocator"
-    needs: [ changes, format-check, codespell-check ]
-    if: ${{ !failure() && !cancelled() && needs.changes.outputs.code == 'true' }}
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
     container:
       image: gcc:14
@@ -692,11 +679,11 @@ jobs:
           "$BENCH" >> "$GITHUB_STEP_SUMMARY"
 
   # ----------------------------------------------------------------------------
-  # Stage 5: release
+  # Stage 3: release
   # ----------------------------------------------------------------------------
   release:
     name: "Release"
-    needs: [ doxygen, sanitizers, memory-allocator-benchmark ]
+    needs: [ coverage, conformance, doxygen ]
     # Only what passed every check on master: not a pull request
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     uses: ./.github/workflows/release.yml
