@@ -58,6 +58,11 @@ set_property(CACHE CAPIO_MEMORY_CHECKS PROPERTY STRINGS full fast none)
 set(CAPIO_SANITIZERS "" CACHE STRING
         "Sanitizers for the server and the unit tests, as -fsanitize takes them (e.g. address,undefined). The client libraries are left out: they are preloaded, and a sanitizer runtime must be loaded first")
 
+set(CAPIO_CLANG_FORMAT "" CACHE FILEPATH
+        "Path to clang-format executable for format/format-check/pre-push targets (auto-detected if empty; CI requires 23.1.5)")
+set(CAPIO_CODESPELL "" CACHE FILEPATH
+        "Path to codespell executable for codespell-check/codespell-fix/pre-push targets (auto-detected if empty)")
+
 #####################################
 # CMake module imports
 #####################################
@@ -363,3 +368,56 @@ IF (CAPIO_BUILD_TESTS)
     message(STATUS "Building CAPIO test suite")
     add_subdirectory(capio/tests)
 ENDIF (CAPIO_BUILD_TESTS)
+
+#####################################
+# Conformance targets
+#####################################
+if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(_capio_conformance_cmd bash "${PROJECT_SOURCE_DIR}/scripts/conformance.sh")
+    if (CAPIO_CLANG_FORMAT OR CAPIO_CODESPELL)
+        set(_capio_conformance_env "${CMAKE_COMMAND}" -E env)
+        if (CAPIO_CLANG_FORMAT)
+            list(APPEND _capio_conformance_env "CAPIO_CLANG_FORMAT=${CAPIO_CLANG_FORMAT}")
+        endif ()
+        if (CAPIO_CODESPELL)
+            list(APPEND _capio_conformance_env "CAPIO_CODESPELL=${CAPIO_CODESPELL}")
+        endif ()
+        set(_capio_conformance_cmd ${_capio_conformance_env} ${_capio_conformance_cmd})
+    endif ()
+
+    add_custom_target(format
+            COMMAND ${_capio_conformance_cmd} format
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            COMMENT "Formatting CAPIO C/C++ sources with clang-format"
+            USES_TERMINAL
+            VERBATIM
+    )
+    add_custom_target(format-check
+            COMMAND ${_capio_conformance_cmd} format-check
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            COMMENT "Checking CAPIO C/C++ formatting with clang-format"
+            USES_TERMINAL
+            VERBATIM
+    )
+    add_custom_target(codespell-check
+            COMMAND ${_capio_conformance_cmd} codespell-check
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            COMMENT "Checking spelling with codespell"
+            USES_TERMINAL
+            VERBATIM
+    )
+    add_custom_target(codespell-fix
+            COMMAND ${_capio_conformance_cmd} codespell-fix
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            COMMENT "Fixing spelling with codespell"
+            USES_TERMINAL
+            VERBATIM
+    )
+    add_custom_target(pre-push
+            COMMAND ${_capio_conformance_cmd} pre-push
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            COMMENT "Running pre-push conformance checks (clang-format and codespell)"
+            USES_TERMINAL
+            VERBATIM
+    )
+endif ()

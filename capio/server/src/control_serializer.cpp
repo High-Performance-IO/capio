@@ -1,15 +1,14 @@
 #include "control/serializer.hpp"
 
 #include <algorithm>
-#include <array>
 #include <numeric>
-#include <string_view>
 #include <utility>
 
 #include <jsoncons/utility/unicode_traits.hpp>
 
 #include "common/control.hpp"
 #include "common/requests.hpp"
+#include "utils/runtime_configuration/validator.hpp"
 
 std::string ControlSerializer::_textOf(const jsoncons::json &json) {
     auto text        = json.to_string();
@@ -79,12 +78,6 @@ std::string ControlSerializer::_hex(const std::string &bytes) {
         text.push_back(digits[static_cast<unsigned char>(byte) & 0xf]);
     }
     return text;
-}
-
-bool ControlSerializer::_isSecret(const std::string_view key) {
-    constexpr std::array<std::string_view, 3> names = {"auth_key", "api_key", "token"};
-    const auto name                                 = key.substr(key.rfind('.') + 1);
-    return std::find(names.begin(), names.end(), name) != names.end();
 }
 
 std::string ControlSerializer::info(const Info &info) const {
@@ -244,14 +237,12 @@ std::string ControlSerializer::probe(const Probe &probe) const {
 
 std::string
 ControlSerializer::config(const std::map<std::string, RuntimeConfiguration::Value> &values) const {
+    RuntimeConfigurationSchema schema;
+    RuntimeConfigurationValidator validator(schema);
+    const auto masked = validator.maskSecrets(values);
     jsoncons::json data(jsoncons::json_object_arg);
-    for (const auto &[key, value] : values) {
-        const auto *text = std::get_if<std::string>(&value);
-        if (text != nullptr && !text->empty() && _isSecret(key)) {
-            data[key] = "<hidden>";
-        } else {
-            std::visit([&data, &name = key](const auto &held) { data[name] = held; }, value);
-        }
+    for (const auto &[key, value] : masked) {
+        std::visit([&data, &name = key](const auto &held) { data[name] = held; }, value);
     }
     return _reply(_node, std::move(data));
 }

@@ -7,7 +7,7 @@
 #include "calf/StlLogger.h"
 #include "common/path.hpp"
 
-#include "utils/runtime_configuration.hpp"
+#include "runtime_configuration.hpp"
 
 inline std::filesystem::path get_parent_dir_path(const std::filesystem::path &file_path) {
     START_LOG(gettid(), "call(file_path=%s)", file_path.c_str());
