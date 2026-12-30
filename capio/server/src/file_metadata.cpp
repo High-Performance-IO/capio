@@ -1,3 +1,8 @@
+/**
+ * @file file_metadata.cpp
+ * @brief Implementation of FileMetadata.
+ */
+
 #include "storage/file/metadata.hpp"
 
 #include <time.h>

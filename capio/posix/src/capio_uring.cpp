@@ -1,3 +1,8 @@
+/**
+ * @file capio_uring.cpp
+ * @brief Implementation of CapioUring for io_uring_setup, io_uring_enter, and io_uring_register.
+ */
+
 #include "handlers/capio_uring.hpp"
 
 #ifdef CAPIO_HAS_IO_URING

@@ -1,3 +1,8 @@
+/**
+ * @file capio_stat.hpp
+ * @brief Handler declarations for file-status and accessibility system calls.
+ */
+
 #ifndef CAPIO_POSIX_HANDLERS_CAPIO_STAT_HPP
 #define CAPIO_POSIX_HANDLERS_CAPIO_STAT_HPP
 
@@ -10,164 +15,224 @@
 #include "utils/types.hpp"
 
 /**
- * What CAPIO does for the system calls that ask about a file: stat, lstat, fstat, fstatat, statx,
- * fstatfs, access and faccessat.
+ * @brief Handler for file-status and accessibility system calls: stat, lstat, fstat, newfstatat,
+ * statx, fstatfs, access, faccessat, and faccessat2.
  *
- * In the memory variant the server answers for a CAPIO file. In the FS variant the file is on the
- * file system: CAPIO waits until it is there, then the kernel runs the call.
+ * Invoked by CapioSyscallAdapter after extracting raw syscall arguments. In the memory variant,
+ * CAPIO flushes buffered writes and queries the server through ClientRequests to populate struct
+ * stat or struct statx, queries CAPIO_DIR via Kernel::statfs() for fstatfs, and checks existence
+ * via ClientRequests::access(). In the FS variant, CAPIO waits for file consent via
+ * cache->requestConsent() and returns CAPIO_TO_KERNEL so the kernel queries the host filesystem.
  *
- * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
+ * Each public member returns a CPResult_t: 0 on success, a negated errno on failure, or
+ * CAPIO_TO_KERNEL when the kernel executes the call.
  */
 class CapioStat {
   private:
     /**
-     * The blocks of 512 bytes a file takes.
+     * @brief Compute the number of 512-byte blocks allocated for a file of @p file_size bytes,
+     * rounded up to 4096-byte (8-block) increments.
      *
-     * @param file_size its size in bytes
-     * @return the number of blocks
+     * @param file_size File size in bytes.
+     * @return The 512-byte block count for `st_blocks` / `stx_blocks`.
      */
     static blkcnt_t nblocks(off64_t file_size);
 
     /**
-     * Fill the answer of stat with what the server knows of a file.
+     * @brief Populate a POSIX `struct stat` from server-reported metadata.
      *
-     * @param statbuf where the answer goes
-     * @param file what the server answered
-     * @param inode the inode number to report
+     * Copies size, mode, ownership, and timestamps from @p file, reports 4096 bytes for
+     * directories, and synthesizes device, inode, link count, block size, and block count fields.
+     *
+     * @param statbuf Destination `struct stat` buffer.
+     * @param file Metadata returned by ClientRequests::stat() or ClientRequests::fstat().
+     * @param inode Synthetic inode number derived from the CAPIO file path.
      */
     static void fillStatbuf(struct stat *statbuf, const struct stat &file, ino_t inode);
 
     /**
-     * Fill the answer of statx with what the server knows of a file.
+     * @brief Populate a Linux `struct statx` from server-reported metadata.
      *
-     * @param statxbuf where the answer goes
-     * @param file what the server answered
-     * @param inode the inode number to report
-     * @param mask the fields the call asks for
+     * Sets STATX_BASIC_STATS | STATX_BTIME fields (using `st_atim` as birth time), reports 4096
+     * bytes for directories, and populates block size, link count, inode, size, blocks, and
+     * timestamps.
+     *
+     * @param statxbuf Destination `struct statx` buffer.
+     * @param file Metadata returned by ClientRequests::stat().
+     * @param inode Synthetic inode number derived from the CAPIO file path.
+     * @param mask Requested STATX_* field mask (logged; basic stats and btime are always filled).
      */
     static void fillStatxbuf(struct statx *statxbuf, const struct stat &file, ino_t inode,
                              int mask);
 
     /**
-     * stat of an absolute path.
+     * @brief Stat a resolved absolute path.
      *
-     * @param pathname the file
-     * @param statbuf where the answer goes
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * In the memory variant, flushes writes, queries ClientRequests::stat(), and populates
+     * @p statbuf (returning -EFAULT if @p statbuf is null after finding the file). In the FS
+     * variant, waits for consent via cache->requestConsent() and returns CAPIO_TO_KERNEL.
+     *
+     * @param pathname Resolved absolute path to inspect.
+     * @param statbuf Destination `struct stat` buffer.
+     * @return 0 on success, a negated errno (-ENOENT, -EIO, -EFAULT), or CAPIO_TO_KERNEL for a
+     * forbidden, non-CAPIO, or server-excluded path (or in the FS variant).
      */
     static CPResult_t statResolved(const std::string_view &pathname, struct stat *statbuf);
 
     /**
-     * stat of a path, which is resolved against the working directory.
+     * @brief Resolve @p pathname against the working directory and stat it via statResolved().
      *
-     * @param pathname the file
-     * @param statbuf where the answer goes
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * @param pathname Relative or absolute path to inspect.
+     * @param statbuf Destination `struct stat` buffer.
+     * @return 0 on success, -ENOENT if path resolution fails, another negated errno, or
+     * CAPIO_TO_KERNEL if the kernel runs the call.
      */
     static CPResult_t statPath(const std::string_view &pathname, struct stat *statbuf);
 
     /**
-     * fstatat once its path is known not to be null.
+     * @brief Shared implementation of newfstatat(2) after null-path validation.
      *
-     * @param dirfd the directory a relative path starts from, or AT_FDCWD
-     * @param pathname the file
-     * @param statbuf where the answer goes
-     * @param flags AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW, ...
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * Handles AT_EMPTY_PATH (targeting the working directory for AT_FDCWD or delegating to
+     * fstat() for a file descriptor) and relative/absolute path resolution.
+     *
+     * @param dirfd Base directory descriptor for relative paths, target descriptor with
+     * AT_EMPTY_PATH, or AT_FDCWD.
+     * @param pathname File path (may be empty when AT_EMPTY_PATH is set).
+     * @param statbuf Destination `struct stat` buffer.
+     * @param flags Call flags (e.g., AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW).
+     * @return 0 on success, a negated errno on failure, or CAPIO_TO_KERNEL if the kernel runs the
+     * call.
      */
     static CPResult_t statAt(int dirfd, const std::string_view &pathname, struct stat *statbuf,
                              int flags);
 
     /**
-     * statx once its path is known not to be null.
+     * @brief Shared implementation of statx(2) after null-pointer validation.
      *
-     * @param dirfd the directory a relative path starts from, or AT_FDCWD
-     * @param pathname the file
-     * @param flags AT_EMPTY_PATH, ...
-     * @param mask the fields the call asks for
-     * @param statxbuf where the answer goes
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * Resolves AT_EMPTY_PATH and relative/absolute paths. In the memory variant, flushes writes,
+     * queries ClientRequests::stat(), and populates @p statxbuf; in the FS variant, waits for
+     * consent and returns CAPIO_TO_KERNEL.
+     *
+     * @param dirfd Base directory descriptor for relative paths, target descriptor with
+     * AT_EMPTY_PATH, or AT_FDCWD.
+     * @param pathname File path (may be empty when AT_EMPTY_PATH is set).
+     * @param flags Call flags (e.g., AT_EMPTY_PATH).
+     * @param mask Requested STATX_* field mask.
+     * @param statxbuf Destination `struct statx` buffer.
+     * @return 0 on success, a negated errno (-ENOENT, -EIO), or CAPIO_TO_KERNEL if the kernel runs
+     * the call.
      */
     static CPResult_t statxAt(int dirfd, const std::string_view &pathname, int flags, int mask,
                               struct statx *statxbuf);
 
   public:
     /**
-     * stat. A null path is left to the kernel, which fails it with EFAULT.
+     * @brief Handle stat(2).
      *
-     * @param path the file, NUL terminated
-     * @param statbuf where the answer goes
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * Delegates a null @p path to the kernel (which fails with -EFAULT); otherwise calls
+     * statPath().
+     *
+     * @param path Target file path, NUL-terminated.
+     * @param statbuf Destination `struct stat` buffer.
+     * @return 0 on success, a negated errno on failure, or CAPIO_TO_KERNEL if the kernel runs the
+     * call.
      */
     static CPResult_t stat(const char *path, struct stat *statbuf);
 
     /**
-     * lstat, which is stat: CAPIO paths have no symlinks.
+     * @brief Handle lstat(2); identical to stat() because CAPIO paths have no symlinks.
      *
-     * @param path the file, NUL terminated
-     * @param statbuf where the answer goes
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * @param path Target file path, NUL-terminated.
+     * @param statbuf Destination `struct stat` buffer.
+     * @return 0 on success, a negated errno on failure, or CAPIO_TO_KERNEL if the kernel runs the
+     * call.
      */
     static CPResult_t lstat(const char *path, struct stat *statbuf);
 
     /**
-     * fstat.
+     * @brief Handle fstat(2).
      *
-     * @param fd the descriptor
-     * @param statbuf where the answer goes
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * In the memory variant, flushes buffered writes, queries ClientRequests::fstat(), and
+     * populates @p statbuf. In the FS variant, waits for consent on the descriptor's path and
+     * returns CAPIO_TO_KERNEL.
+     *
+     * @param fd The file descriptor.
+     * @param statbuf Destination `struct stat` buffer.
+     * @return 0 on success, a negated errno (-ENOENT, -EIO, -EFAULT), or CAPIO_TO_KERNEL if @p fd
+     * is not a CAPIO file or the FS variant delegates to the kernel.
      */
     static CPResult_t fstat(int fd, struct stat *statbuf);
 
     /**
-     * fstatat. With AT_EMPTY_PATH a null path is the empty one: the file of @p dirfd.
+     * @brief Handle newfstatat(2).
      *
-     * @param dirfd the directory a relative path starts from, or AT_FDCWD
-     * @param path the file, NUL terminated
-     * @param statbuf where the answer goes
-     * @param flags the flags of the call
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * Delegates a null @p path without AT_EMPTY_PATH to the kernel (for -EFAULT); with
+     * AT_EMPTY_PATH, treats a null @p path as empty (Linux 6.11 semantics) and calls statAt().
+     *
+     * @param dirfd Base directory descriptor for relative paths, target descriptor with
+     * AT_EMPTY_PATH, or AT_FDCWD.
+     * @param path Target file path, NUL-terminated (or nullptr with AT_EMPTY_PATH).
+     * @param statbuf Destination `struct stat` buffer.
+     * @param flags Call flags (e.g., AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW).
+     * @return 0 on success, a negated errno on failure, or CAPIO_TO_KERNEL if the kernel runs the
+     * call.
      */
     static CPResult_t fstatat(int dirfd, const char *path, struct stat *statbuf, int flags);
 
     /**
-     * statx. A null path or buffer is left to the kernel, as in fstatat.
+     * @brief Handle statx(2).
      *
-     * @param dirfd the directory a relative path starts from, or AT_FDCWD
-     * @param path the file, NUL terminated
-     * @param flags the flags of the call
-     * @param mask the fields the call asks for
-     * @param buf where the answer goes
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * Delegates a null @p buf, or a null @p path without AT_EMPTY_PATH, to the kernel (for
+     * -EFAULT); otherwise calls statxAt().
+     *
+     * @param dirfd Base directory descriptor for relative paths, target descriptor with
+     * AT_EMPTY_PATH, or AT_FDCWD.
+     * @param path Target file path, NUL-terminated (or nullptr with AT_EMPTY_PATH).
+     * @param flags Call flags (e.g., AT_EMPTY_PATH).
+     * @param mask Requested STATX_* field mask.
+     * @param buf Destination `struct statx` buffer.
+     * @return 0 on success, a negated errno on failure, or CAPIO_TO_KERNEL if the kernel runs the
+     * call.
      */
     static CPResult_t statx(int dirfd, const char *path, int flags, int mask, struct statx *buf);
 
     /**
-     * fstatfs: in the memory variant, the file system of CAPIO_DIR.
+     * @brief Handle fstatfs(2).
      *
-     * @param fd the descriptor
-     * @param buf where the answer goes
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * In the memory variant, reports the filesystem statistics of CAPIO_DIR via Kernel::statfs()
+     * for CAPIO files. In the FS variant, waits for consent on the descriptor's path and returns
+     * CAPIO_TO_KERNEL.
+     *
+     * @param fd The file descriptor.
+     * @param buf Destination `struct statfs` buffer.
+     * @return 0 on success, a negated errno on failure, or CAPIO_TO_KERNEL if @p fd is not a
+     * CAPIO file or the FS variant delegates to the kernel.
      */
     static CPResult_t fstatfs(int fd, struct statfs *buf);
 
     /**
-     * access.
+     * @brief Handle access(2), delegating to faccessat() with AT_FDCWD and flags = 0.
      *
-     * @param path the file, NUL terminated
-     * @param mode the accesses to check
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * @param path Target file path, NUL-terminated.
+     * @param mode Accessibility flags (F_OK, R_OK, W_OK, X_OK).
+     * @return 0 on success, a negated errno on failure, or CAPIO_TO_KERNEL if the kernel runs the
+     * call.
      */
     static CPResult_t access(const char *path, mode_t mode);
 
     /**
-     * faccessat. CAPIO only checks that the file exists.
+     * @brief Handle faccessat(2) and faccessat2(2).
      *
-     * @param dirfd the directory a relative path starts from, or AT_FDCWD
-     * @param pathname the file
-     * @param mode the accesses to check
-     * @param flags the flags of the call
-     * @return 0, a negated errno, or CAPIO_TO_KERNEL if the kernel runs the call
+     * In the memory variant, queries ClientRequests::access() for CAPIO paths (checking existence
+     * only; permission bits in @p mode are not enforced). In the FS variant, waits for consent on
+     * a CAPIO path and delegates to the kernel.
+     *
+     * @param dirfd Base directory descriptor for a relative @p pathname, or AT_FDCWD.
+     * @param pathname Target file path.
+     * @param mode Accessibility flags (F_OK, R_OK, W_OK, X_OK).
+     * @param flags Call flags (e.g., AT_EACCESS, AT_SYMLINK_NOFOLLOW).
+     * @return 0 if the file exists, -ENOENT if missing or unresolvable, or CAPIO_TO_KERNEL for a
+     * forbidden, non-CAPIO, or server-excluded path (or in the FS variant).
      */
     static CPResult_t faccessat(int dirfd, const std::string_view &pathname, mode_t mode,
                                 int flags);

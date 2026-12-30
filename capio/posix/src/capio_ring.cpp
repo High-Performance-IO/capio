@@ -1,3 +1,8 @@
+/**
+ * @file capio_ring.cpp
+ * @brief Implementation of CapioRing for tracking and inspecting io_uring submission queues.
+ */
+
 #include "utils/capio_ring.hpp"
 
 #ifdef CAPIO_HAS_IO_URING

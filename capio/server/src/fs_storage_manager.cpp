@@ -1,3 +1,8 @@
+/**
+ * @file fs_storage_manager.cpp
+ * @brief Implementation of FsStorageManager and FS-variant directory-counting helpers.
+ */
+
 #include "storage/fs_manager.hpp"
 
 #include "storage/directory_entry_formatter.hpp"
@@ -28,14 +33,25 @@
 
 namespace {
 
-/// @brief Erase the entries of @p map at or below @p path
+/**
+ * @brief Erase every entry in @p map whose key path is equal to or below @p path.
+ * @tparam Map Associative container keyed by virtual path string.
+ * @param map Container to prune in place.
+ * @param path Virtual file or directory prefix.
+ */
 template <typename Map> void erase_at_or_below(Map &map, const std::string &path) {
     for (auto entry = map.begin(); entry != map.end();) {
         entry = is_at_or_below(entry->first, path) ? map.erase(entry) : std::next(entry);
     }
 }
 
-/// @brief Rename the entries of @p map at or inside @p from, so that they are at or inside @p to
+/**
+ * @brief Re-key every entry in @p map at or below @p from so it sits under @p to.
+ * @tparam Map Associative container keyed by virtual path string.
+ * @param map Container to update in place.
+ * @param from Old virtual path prefix.
+ * @param to New virtual path prefix.
+ */
 template <typename Map>
 void move_at_or_below(Map &map, const std::string &from, const std::string &to) {
     Map moved;
@@ -50,18 +66,26 @@ void move_at_or_below(Map &map, const std::string &from, const std::string &to) 
     map.merge(moved);
 }
 
+/// @brief Fixed byte size of one `linux_dirent64` record.
 constexpr off64_t RECORD = sizeof(linux_dirent64);
 
-/// @brief Let thread @p tid, which asked for @p count bytes of entries from @p offset, list the
-/// directory in the kernel
+/**
+ * @brief Reply with `KERNEL_LISTS_MARKER` so the client delegates directory listing to the kernel.
+ * @param tid Client thread ID awaiting the `getdents` reply.
+ * @param offset Current directory stream offset.
+ * @param count Maximum byte count requested by the client.
+ */
 void reply_kernel_lists(const pid_t tid, const off64_t offset, const off64_t count) {
     const off64_t size = count < RECORD ? 0 : RECORD;
     client_manager->replyToClientWithData(
         tid, offset + size, reinterpret_cast<const char *>(KERNEL_LISTS_MARKER.data()), size);
 }
 
-/// @brief How many entries @p directory has, not counting "." and ".." or CAPIO-CL's token files,
-/// or -1 if it can't be read
+/**
+ * @brief Count visible entries in @p directory on disk, excluding `.`, `..`, and CAPIO-CL tokens.
+ * @param directory Virtual path of the directory.
+ * @return Entry count on success, or `-1` if the directory cannot be iterated.
+ */
 long count_entries(const std::filesystem::path &directory) {
     std::error_code error;
     std::filesystem::directory_iterator entry(fs_root().real(directory), error);
@@ -73,9 +97,16 @@ long count_entries(const std::filesystem::path &directory) {
     return error ? -1 : count;
 }
 
-/// @brief Whether the on_n_files directory @p directory is committed, committing it first if it
-/// has its N entries, or no longer exists: nothing more will appear in it. This can block, so only
-/// waiting threads may call it.
+/**
+ * @brief Check whether an `on_n_files` directory is committed, committing it if its N entries
+ * exist.
+ *
+ * May block on CAPIO-CL queries, so only background waiter threads may call it.
+ *
+ * @param directory Virtual path of the directory.
+ * @return True if the directory has reached its expected entry count, no longer exists, or is
+ * already committed in CAPIO-CL.
+ */
 bool is_directory_committed(const std::filesystem::path &directory) {
     const long expected = CapioCLEngine::get().getDirectoryFileCount(directory);
     const long entries  = count_entries(directory);

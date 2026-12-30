@@ -1,3 +1,14 @@
+/**
+ * @file location.hpp
+ * @brief Server-to-server handlers for home-node discovery/synchronization and remote file
+ * mutations (unlink, truncate, rename, create, write, close).
+ *
+ * All request handlers in this file are invoked synchronously on the `RemoteListener` thread;
+ * every request puts its virtual path (or concatenated old/new paths) last so paths containing
+ * spaces are preserved. Reply handlers (`*_reply_handler`) resolve the `RemoteReplies` correlation
+ * ID to wake the blocked local client thread, while `watch_commit()` spawns a `ThreadManager`
+ * waiter to poll CAPIO-CL for out-of-band commit rules without blocking the listener thread.
+ */
 #ifndef CAPIO_SERVER_REMOTE_HANDLERS_LOCATION_HPP
 #define CAPIO_SERVER_REMOTE_HANDLERS_LOCATION_HPP
 
@@ -15,10 +26,17 @@
 #include "utils/server_state.hpp"
 #include "utils/thread_manager.hpp"
 
-// Requests of the HomeNodeService. The path (or the paths) is always the last field and the rest
-// of the request, so that it may hold spaces.
-
-/// Another server created the file, and is its home: "<path>"
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_LOCATION_ANNOUNCE` when a peer claims home ownership of a
+ * file.
+ *
+ * Wire content: `"<path>"`. Runs on the `RemoteListener` thread. If this server also created the
+ * same regular file locally, settles the conflict via `HomeNodeService::settleConflict()`; if
+ * this server yields, removes its local directory entry and forwards any buffered sectors and
+ * commit state to the winning home node.
+ *
+ * @param request Decoded remote announcement whose content is the virtual file path.
+ */
 inline void remote_location_announce_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
@@ -42,7 +60,15 @@ inline void remote_location_announce_handler(const RemoteRequest &request) {
     }
 }
 
-/// Another server removed a file it was home of: "<path>"
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_LOCATION_FORGET` when a file's home node deletes it.
+ *
+ * Wire content: `"<path>"`. Runs on the `RemoteListener` thread. Forgets the home mapping if it
+ * still points to the sender, and evicts any deletable cached local replica (leaving open
+ * unlinked descriptors intact).
+ *
+ * @param request Decoded remote forget broadcast whose content is the removed virtual path.
+ */
 inline void remote_location_forget_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(),
               request.get_content());
@@ -59,7 +85,15 @@ inline void remote_location_forget_handler(const RemoteRequest &request) {
     }
 }
 
-/// Another server asks whether this one holds a file: "<query id> <path>"
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_LOCATION_QUERY` asking whether this server is the home of
+ * a path.
+ *
+ * Wire content: `"<query_id> <path>"`. Runs on the `RemoteListener` thread and immediately
+ * replies with `CAPIO_SERVER_REQUEST_LOCATION_ANSWER` via `HomeNodeService::answerQuery()`.
+ *
+ * @param request Decoded location query from a peer server.
+ */
 inline void remote_location_query_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
@@ -73,8 +107,15 @@ inline void remote_location_query_handler(const RemoteRequest &request) {
                                    request.get_source());
 }
 
-/// Another server answers a query of this one: "<query id> <1 if it holds the file, 0 if not>
-/// <path>"
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_LOCATION_ANSWER` replying to an earlier `lookup()`.
+ *
+ * Wire content: `"<query_id> <holds> <path>"`, where `<holds>` is `1` if the sender is the home
+ * node and `0` otherwise. Runs on the `RemoteListener` thread and wakes any worker thread blocked
+ * in `HomeNodeService::lookup()` via `HomeNodeService::receiveAnswer()`.
+ *
+ * @param request Decoded location answer from a queried peer server.
+ */
 inline void remote_location_answer_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
@@ -87,8 +128,15 @@ inline void remote_location_answer_handler(const RemoteRequest &request) {
     home_node_service->receiveAnswer(query_id, holds != 0, request.get_source());
 }
 
-/// Another server asks this one, the home, to unlink a file: "<id> <path>", where the id is -1
-/// if no reply is needed
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_UNLINK` on the file's home node.
+ *
+ * Wire content: `"<id> <path>"`, where `<id>` is a `RemoteReplies` correlation ID or `-1` for a
+ * fire-and-forget replacement drop (when another file is renamed onto `<path>`). Runs on the
+ * `RemoteListener` thread and replies with `CAPIO_SERVER_REQUEST_UNLINK_REPLY` when `<id> >= 0`.
+ *
+ * @param request Decoded remote unlink request from a peer server.
+ */
 inline void remote_unlink_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
@@ -117,7 +165,15 @@ inline void remote_unlink_handler(const RemoteRequest &request) {
     backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
 
-/// The home answers an unlink: "<id> <result> <path>"
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_UNLINK_REPLY` on the client's server.
+ *
+ * Wire content: `"<id> <result> <path>"`. Runs on the `RemoteListener` thread, resolves `<id>`
+ * via `RemoteReplies::arrived()`, and wakes the blocked local client with `<result>` (or `-1` if
+ * the result field is missing).
+ *
+ * @param request Decoded remote unlink reply from the home node.
+ */
 inline void remote_unlink_reply_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
@@ -136,7 +192,15 @@ inline void remote_unlink_reply_handler(const RemoteRequest &request) {
     client_manager->replyToClient(*tid, fields == 2 ? result : -1);
 }
 
-/// Another server asks this one, the home, to empty a file: "<id> <path>"
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_TRUNCATE` on the file's home node.
+ *
+ * Wire content: `"<id> <path>"`, where `<id>` is a `RemoteReplies` correlation ID or `-1` when no
+ * reply is expected. Runs on the `RemoteListener` thread, truncates the local `CapioFile`, and
+ * replies with `CAPIO_SERVER_REQUEST_TRUNCATE_REPLY` when `<id> >= 0`.
+ *
+ * @param request Decoded remote truncate request from a peer server.
+ */
 inline void remote_truncate_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
@@ -163,7 +227,15 @@ inline void remote_truncate_handler(const RemoteRequest &request) {
     backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
 
-/// The home answers a truncate: "<id> <result> <path>"
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_TRUNCATE_REPLY` on the client's server.
+ *
+ * Wire content: `"<id> <result> <path>"`. Runs on the `RemoteListener` thread, resolves `<id>`
+ * via `RemoteReplies::arrived()`, and wakes the blocked local client with `<result>` (or `-1` if
+ * omitted).
+ *
+ * @param request Decoded remote truncate reply from the home node.
+ */
 inline void remote_truncate_reply_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
@@ -181,8 +253,15 @@ inline void remote_truncate_reply_handler(const RemoteRequest &request) {
     client_manager->replyToClient(*tid, fields == 2 ? result : -1);
 }
 
-/// Another server asks this one, the home, to rename a file: "<id> <old size> <old path><new
-/// path>", with no new path if the file leaves CAPIO_DIR
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_RENAME` on the source file's home node.
+ *
+ * Wire content: `"<id> <old_size> <old_path><new_path>"`, where `<new_path>` is empty if the file
+ * is renamed outside `CAPIO_DIR`. Runs on the `RemoteListener` thread, executes the rename on the
+ * home `CapioFile`, and sends `CAPIO_SERVER_REQUEST_RENAME_REPLY` back to the requester.
+ *
+ * @param request Decoded remote rename request from a peer server.
+ */
 inline void remote_rename_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
@@ -213,7 +292,15 @@ inline void remote_rename_handler(const RemoteRequest &request) {
     backend->send_request(message.c_str(), static_cast<int>(message.size()), request.get_source());
 }
 
-/// The home answers a rename: "<id> <result> <old size> <old path><new path>"
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_RENAME_REPLY` on the client's server.
+ *
+ * Wire content: `"<id> <result> <old_size> <old_path><new_path>"`. Runs on the `RemoteListener`
+ * thread, resolves `<id>` via `RemoteReplies::arrived()`, updates any local replica with
+ * `CapioFile::finishRename()`, and wakes the blocked local client.
+ *
+ * @param request Decoded remote rename reply from the home node.
+ */
 inline void remote_rename_reply_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
@@ -247,9 +334,16 @@ inline void remote_rename_reply_handler(const RemoteRequest &request) {
     }
 }
 
-/// Commit a file held here when CAPIO-CL says it was committed elsewhere. CAPIO-CL has no
-/// notification, so a waiter polls it.
-/// @param path virtual path of the file to watch
+/**
+ * @brief Spawn a `ThreadManager` waiter polling CAPIO-CL until @p path is committed, removed, or
+ * the server stops.
+ *
+ * Used for files created or written by remote producers where commit may occur via an external
+ * CAPIO-CL rule (such as `on_termination`) without an explicit close message. Acquires a
+ * `CapioFileGuard` on each poll iteration and releases it before sleeping.
+ *
+ * @param path Virtual path of the file held on this home node.
+ */
 inline void watch_commit(const std::filesystem::path &path) {
     thread_manager().startWaiter(thread_name("commit", path, backend->get_node_name(), "CAPIO-CL"),
                                  [path] {
@@ -278,15 +372,27 @@ inline void watch_commit(const std::filesystem::path &path) {
                                  });
 }
 
-/// The first write of a file held here, made on another server or here: this server lists it and
-/// watches for its commit
+/**
+ * @brief Register directory entry creation on the first remote create/write to @p path and start
+ * `watch_commit()` if this call claimed creation.
+ * @param path Virtual path of the file on this home node.
+ * @param c_file Local `CapioFile` representing @p path.
+ */
 inline void remote_file_created(const std::filesystem::path &path, CapioFile &c_file) {
     if (c_file.claimCreation(-1)) {
         watch_commit(path);
     }
 }
 
-/// A producer on another server created a file this server holds: "<path>"
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_CREATE` when a remote producer creates a file whose home is
+ * this server.
+ *
+ * Wire content: `"<path>"`. Runs on the `RemoteListener` thread and ensures the `CapioFile`
+ * exists, is listed in its parent directory, and is watched for commit.
+ *
+ * @param request Decoded remote creation request whose content is the virtual file path.
+ */
 inline void remote_create_handler(const RemoteRequest &request) {
     const std::filesystem::path path(request.get_content());
     START_LOG(gettid(), "call(source=%s, path=%s)", request.get_source().c_str(), path.c_str());
@@ -294,8 +400,15 @@ inline void remote_create_handler(const RemoteRequest &request) {
     remote_file_created(path, existing ? existing->get() : storage_manager->addFile(path));
 }
 
-/// A producer on another server wrote to a file this server holds: "<offset> <size> <path>",
-/// followed by the data
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_WRITE` when a remote producer forwards written bytes to this
+ * home node.
+ *
+ * Wire content: `"<offset> <nbytes> <path>"`, followed by `<nbytes>` of binary file data received
+ * via `CapioFile::read()` (`Backend::recv_file()`). Runs on the `RemoteListener` thread.
+ *
+ * @param request Decoded remote write request from the producing peer server.
+ */
 inline void remote_write_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());
@@ -315,8 +428,16 @@ inline void remote_write_handler(const RemoteRequest &request) {
     c_file.markModified();
 }
 
-/// A producer on another server closed a file this server holds, which counts the close and
-/// commits the file if its rule is on_close and all closes happened: "<path>"
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_CLOSE` when a remote producer closes a file whose home is
+ * this server.
+ *
+ * Wire content: `"<path>"`. Runs on the `RemoteListener` thread, records the remote close without
+ * disturbing local open-descriptor counts, and commits/dumps the file if its CAPIO-CL commit rule
+ * is `ON_CLOSE` and the required close count is reached.
+ *
+ * @param request Decoded remote close notification whose content is the virtual file path.
+ */
 inline void remote_close_handler(const RemoteRequest &request) {
     const std::filesystem::path path(request.get_content());
     START_LOG(gettid(), "call(path=%s)", path.c_str());

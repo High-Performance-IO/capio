@@ -1,3 +1,7 @@
+/**
+ * @file control_service.cpp
+ * @brief Implementation of ControlService monitor connection handling and authentication.
+ */
 #include "control/service.hpp"
 
 #include <arpa/inet.h>

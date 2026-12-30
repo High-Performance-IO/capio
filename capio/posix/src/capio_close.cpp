@@ -1,3 +1,8 @@
+/**
+ * @file capio_close.cpp
+ * @brief Implementation of CapioClose for close and close_range system calls.
+ */
+
 #include "handlers/capio_close.hpp"
 
 #include <unordered_map>

@@ -1,3 +1,8 @@
+/**
+ * @file manager.hpp
+ * @brief In-memory file registry and descriptor coordinator for the CAPIO server.
+ */
+
 #ifndef CAPIO_STORAGE_MANAGER_HPP
 #define CAPIO_STORAGE_MANAGER_HPP
 #include <filesystem>
@@ -14,384 +19,399 @@
 #include <vector>
 
 /**
- * @brief Manages the in-memory storage of files and their associated
- * file descriptors across multiple threads.
+ * @brief Manages the in-memory file registry and client file descriptors for the memory variant.
  *
- * The StorageService acts as the central repository for managed files, storing CapioFile objects
- * indexed by their path. FdTable owns the thread ID (TID) and file descriptor (FD) mappings and
- * their offsets; StorageManager coordinates registry and descriptor changes.
+ * `StorageManager` owns the virtual-path-to-`CapioFile` registry (`_storage`, protected by
+ * `_mutex_storage`) and serializes directory-listing mutations with `_mutex_directories`, while
+ * delegating per-thread `(tid, fd)` mappings and shared offsets to `FdTable` (`_fd_table`).
+ * Unlike `FsStorageManager`, which leaves file bytes on disk for the FS streaming variant,
+ * `StorageManager` buffers file contents in memory (or via `MappedStorageInterface` for permanent
+ * files).
+ *
+ * Lock ordering: whenever a compound operation holds both the descriptor-table lock and the
+ * storage registry lock (`~StorageManager()`, `rename()`, `clone()`), it acquires
+ * `_fd_table.lockExclusive()` before locking `_mutex_storage`.
  */
 class StorageManager {
-    /**
-     * @brief Mutex to protect access to _storage internal data structure.
-     */
+    /** @brief Shared/exclusive mutex protecting `_storage`. */
     mutable std::shared_mutex _mutex_storage;
 
     /**
-     * @brief Mutex held while a directory listing is changed: both the client requests and the
-     * requests of other servers add and remove entries.
+     * @brief Mutex serializing directory-listing updates across local client requests and remote
+     * server directory-entry requests.
      */
     std::mutex _mutex_directories;
 
-    /**
-     * @brief The core storage map. Stores CapioFile objects, indexed by their
-     * absolute file path (as a string).
+    /** @brief Core file registry mapping virtual paths (or nameless keys) to `CapioFile` objects.
      */
     std::unordered_map<std::string, CapioFile> _storage;
 
-    /// @brief Thread and descriptor mappings, including their shared file offsets.
+    /** @brief Per-thread descriptor mappings and shared file offsets. */
     FdTable _fd_table;
 
     /**
-     * Enum with the kind of entry that is being used.
-     * REGULAR_ENTRY = Any kind of entry, like files or directories
-     * DOT_ENTRY     = The dot entry of the directory content
-     * DOT_DOT_ENTRY = The reference to the parent directory
+     * @brief Kind of directory entry appended by `addDirectoryEntry()`.
+     *
+     * - `REGULAR_ENTRY`: regular file or subdirectory entry.
+     * - `DOT_ENTRY`: current-directory entry (`"."`).
+     * - `DOT_DOT_ENTRY`: parent-directory entry (`".."`).
      */
     typedef enum { REGULAR_ENTRY = 0, DOT_ENTRY = 1, DOT_DOT_ENTRY = 2 } ManagerDirEntryType;
 
     /**
-     * @brief Adds a new directory entry (a file or a directory) to the directory's data buffer.
+     * @brief Append a directory entry to a directory's `CapioFile` buffer if not already listed.
      *
-     * DirectoryEntryFormatter constructs the `linux_dirent64` structure, which is appended to the
-     * `CapioFile` object representing the directory unless the directory already lists the name: a
-     * file has one entry, however many producers register it. Registry lookup determines the file
-     * type; the formatter only constructs the record.
+     * Determines the Linux `d_type` via registry lookup, constructs the `linux_dirent64` record
+     * through `DirectoryEntryFormatter::make()`, appends it under `_mutex_directories`, registers
+     * @p dir as produced by @p tid, and commits @p dir if its `ON_N_FILES` threshold is met.
      *
-     * @param tid The ID of the thread performing the operation.
-     * @param file_path The path of the file/directory being added as an entry.
-     * @param dir The path of the directory file where the entry is being added.
-     * @param type The type of the entry
+     * @param tid Thread ID performing the operation (or -1 for remote directory entries).
+     * @param file_path Virtual path of the entry being added.
+     * @param dir Virtual path of the parent directory receiving the entry.
+     * @param type Kind of directory entry (`REGULAR_ENTRY`, `DOT_ENTRY`, or `DOT_DOT_ENTRY`).
      */
     void addDirectoryEntry(int tid, const std::filesystem::path &file_path, const std::string &dir,
                            ManagerDirEntryType type);
 
     /**
-     * Register a new file descriptor within the CapioFile object
-     * @param tid The thread ID.
-     * @param fd The file descriptor number.
-     * @param path The path of the file being opened.
-     * @param register_open Whether this operation should also call open() on the CapioFile
-     * instance. defaults to true
-     * TODO: support flag CLONE_FILES which will directly affect the behaviour of
-     *       register_open.
+     * @brief Register a descriptor on the `CapioFile` at @p path without touching `_fd_table`.
+     * @param tid Thread ID opening or inheriting the descriptor.
+     * @param fd File descriptor number.
+     * @param path Virtual path of the file in `_storage`.
+     * @param register_open Whether to increment the file's open counter via `CapioFile::open()`.
+     * @pre The caller holds `_mutex_storage` exclusively.
      */
     void _addNewFdToStorage(pid_t tid, int fd, const std::filesystem::path &path,
                             bool register_open);
 
-    /// @brief What addFile() and addDirectory() share: add a CapioFile, unless @p path has one
+    /**
+     * @brief Insert a `CapioFile` for @p path if absent, reading CAPIO-CL metadata for it.
+     *
+     * Shared implementation for `addFile()` and `addDirectory()`. Overrides @p init_size with
+     * `CAPIO_DEFAULT_DIR_INITIAL_SIZE` when CAPIO-CL declares more than one expected directory
+     * entry for @p path.
+     *
+     * @param path Virtual path of the file or directory.
+     * @param is_dir True for a directory, false for a regular file.
+     * @param init_size Initial buffer size in bytes.
+     * @return Reference to the newly inserted or existing `CapioFile`.
+     */
     CapioFile &_add(const std::filesystem::path &path, bool is_dir, size_t init_size);
 
   public:
-    /// @brief Create the server storage manager.
+    /** @brief Construct and assign the global `storage_manager` server instance. */
     static void make();
 
-    /**
-     * @brief Constructs a new StorageService instance.
-     *
-     * Initializes the server and logs its completion.
-     */
+    /** @brief Construct a `StorageManager` instance and log initialization completion. */
     StorageManager();
 
     /**
-     * @brief Destroys the StorageService instance.
+     * @brief Destroy the `StorageManager` instance.
      *
-     * Iterates through all open file descriptors and removes them, ensuring
-     * proper cleanup of resources before destruction.
+     * Acquires `_fd_table.lockExclusive()` before `_mutex_storage`, detaches all remaining open
+     * file descriptors from their `CapioFile` objects, and logs teardown completion.
      */
     ~StorageManager();
 
     /**
-     * @brief Retrieves a reference to a CapioFile object from storage.
-     *
-     * @param path The path of the file to retrieve.
-     * @return An `std::optional` containing an `std::reference_wrapper<CapioFile>`
-     * if the file exists, or an empty optional otherwise.
+     * @brief Look up a `CapioFile` by virtual path without terminating if absent.
+     * @param path Virtual path of the file to retrieve.
+     * @return Optional reference to the `CapioFile`, or `std::nullopt` if not present locally.
      */
     std::optional<std::reference_wrapper<CapioFile>>
     tryGet(const std::filesystem::path &path) const;
 
     /**
-     * @brief Create an RAII guard for an asynchronous file wait
-     * @param path virtual path of the file
-     * @return a guard for the file, or an empty optional if the path is absent
+     * @brief Atomically look up @p path and construct an RAII `CapioFileGuard` under shared lock.
      *
-     * This file-lifetime guard is separate from a ThreadManager waiter thread. It keeps the file
-     * and its synchronization state alive after the storage lock is released. Reset it immediately
-     * after the wait, before another storage lookup or a client/server answer. A raw CapioFile
-     * reference must not be used after reset; resolve the path again.
+     * Keeps the `CapioFile` and its condition variables alive after `_mutex_storage` is released,
+     * preventing races with concurrent file removal. Separate from `ThreadManager` waiter threads.
+     * Callers must call `CapioFileGuard::reset()` immediately after the wait finishes—before
+     * another storage lookup or client/server reply—and re-resolve the path instead of using a
+     * raw `CapioFile &` afterward.
+     *
+     * @param path Virtual path of the file.
+     * @return Active `CapioFileGuard` if @p path exists locally, or `std::nullopt` otherwise.
      */
     [[nodiscard]] std::optional<CapioFileGuard>
     createFileGuard(const std::filesystem::path &path) const;
 
-    /// @brief A key no virtual path can name (they all start with "/"), for a file that lost its
-    /// name but may still be open
+    /**
+     * @brief Generate a unique internal registry key that no virtual path can collide with.
+     *
+     * All virtual paths start with `'/'`; nameless keys use the `"left:<counter>"` prefix for
+     * unlinked or renamed-out files that still have open descriptors.
+     *
+     * @return Unique nameless key string.
+     */
     static std::string namelessKey();
 
     /**
-     * @brief The file at @p path, wherever it is held: the one stored here, or, if some server
-     * holds it, an empty one that stands for it, which forwards what is done to the home.
+     * @brief Resolve @p path locally or create a local proxy entry if another server holds it.
      *
-     * @param path The path of the file.
-     * @param ask_servers Whether to ask the other servers if none is known to hold the file.
-     * @return The file, or nothing if no server is known to hold it.
+     * Returns the local `CapioFile` if present; otherwise queries `home_node_service` (optionally
+     * asking peer servers when @p ask_servers is true) and creates a local placeholder via
+     * `addFile()` if a home server is found.
+     *
+     * @param path Virtual path of the file.
+     * @param ask_servers True to query peer servers if the home node is not yet cached locally.
+     * @return Optional reference to the resolved `CapioFile`, or `std::nullopt` if unknown.
      */
     std::optional<std::reference_wrapper<CapioFile>> resolve(const std::filesystem::path &path,
                                                              bool ask_servers = true);
 
     /**
-     * @brief Retrieves a reference to a CapioFile object from storage.
+     * @brief Retrieve a `CapioFile` by virtual path, terminating the server if absent.
      *
-     * This method searches for the file associated with the given path in the
-     * internal storage map, accessing it under a lock.
+     * Calls `ERR_EXIT` if @p path is not present in local storage; use `tryGet()` when absence is
+     * expected.
      *
-     * @param path The path of the file to retrieve.
-     * @return A direct reference to the associated CapioFile object.
-     * @throws std::runtime_error If the file associated with the path is not present in storage.
+     * @param path Virtual path of the file to retrieve.
+     * @return Reference to the associated `CapioFile`.
      */
     CapioFile &get(const std::filesystem::path &path) const;
 
     /**
-     * @brief Retrieves a reference to a CapioFile object from storage.
+     * @brief Retrieve the `CapioFile` associated with a thread ID and file descriptor.
      *
-     * This method searches for the file associated with the given thread id and file descriptor
-     * @param pid Thread id of the calling process
-     * @param fd File descriptor of the file associated
-     * @throws std::runtime_error If the file associated with the thread id and pid is not found
-     * @return reference to CapioFile instance
+     * Delegates to `FdTable::get()`, terminating the server via `ERR_EXIT` if `(pid, fd)` is not
+     * open.
+     *
+     * @param pid Thread ID of the calling client.
+     * @param fd File descriptor number.
+     * @return Reference to the associated `CapioFile`.
      */
     CapioFile &get(pid_t pid, int fd) const;
 
     /**
-     * @brief Gets the path associated with a specific file descriptor and thread ID.
-     *
-     * @param tid The thread ID.
-     * @param fd The file descriptor.
-     * @return A constant reference to the file path, empty if the thread has no such descriptor.
+     * @brief Get the virtual path associated with a thread ID and file descriptor.
+     * @param tid Thread ID.
+     * @param fd File descriptor number.
+     * @return Constant reference to the virtual path, or an empty path if unknown.
      */
     const std::filesystem::path &getPath(int tid, int fd) const;
 
     /**
-     * @brief Retrieves a list of all file descriptors opened by a specific thread.
-     *
-     * @param tid The thread ID.
-     * @return A vector of file descriptors (integers).
+     * @brief List all open file descriptors tracked for a single thread.
+     * @param tid Thread ID.
+     * @return Vector of open descriptor numbers in unspecified order.
      */
     std::vector<int> getFileDescriptors(pid_t tid) const;
 
     /**
-     * @brief Retrieves a map of all open file descriptors across all tracked threads.
-     *
-     * @return An unordered map where keys are thread IDs and values are vectors
-     * of file descriptors opened by that thread.
+     * @brief List all open file descriptors grouped by thread ID.
+     * @return Map from thread ID to open descriptor numbers in unspecified order.
      */
     std::unordered_map<pid_t, std::vector<int>> getFileDescriptors() const;
 
     /**
-     * @brief Sets the file offset (seek position) for an opened file descriptor.
-     *
-     * @param tid The thread ID.
-     * @param fd The file descriptor.
-     * @param offset The new file offset.
-     * @return The updated file offset.
+     * @brief Set the shared file offset for an open descriptor.
+     * @param tid Thread ID.
+     * @param fd File descriptor number.
+     * @param offset New offset in bytes.
+     * @return Updated file offset.
      */
     off64_t setFileOffset(pid_t tid, int fd, off64_t offset) const;
 
     /**
-     * @brief Gets the current file offset (seek position) for an opened file descriptor.
-     *
-     * @param tid The thread ID.
-     * @param fd The file descriptor.
-     * @return The current file offset.
+     * @brief Get the current shared file offset for an open descriptor.
+     * @param tid Thread ID.
+     * @param fd File descriptor number.
+     * @return Current file offset in bytes.
      */
     off64_t getFileOffset(pid_t tid, int fd) const;
 
     /**
-     * @brief Renames a file by updating its path in both the main storage map and
-     * all associated file descriptor maps.
+     * @brief Rename a file across both `FdTable` and `_storage`.
      *
-     * @param oldpath The current path of the file.
-     * @param newpath The new path for the file.
+     * Acquires `_fd_table.lockExclusive()` before `_mutex_storage`, updates matching descriptor
+     * paths, extracts and re-keys the `_storage` node, and updates `CapioFile::setPath()`.
+     *
+     * @param oldpath Current virtual path or registry key.
+     * @param newpath New virtual path or nameless key.
      */
     void rename(const std::filesystem::path &oldpath, const std::filesystem::path &newpath);
 
     /**
-     * @brief Adds a new CapioFile for a regular file to the storage map, unless @p path already
-     * has one.
-     *
-     * @param path The path of the file to add.
-     * @param init_size The initial size of the file buffer.
-     * @return A reference to the newly created or existing CapioFile object.
+     * @brief Insert a regular-file `CapioFile` into `_storage` unless @p path already exists.
+     * @param path Virtual path of the file.
+     * @param init_size Initial buffer size in bytes.
+     * @return Reference to the newly created or existing `CapioFile`.
      */
     CapioFile &addFile(const std::filesystem::path &path, size_t init_size);
 
     /**
-     * @brief Adds a new CapioFile for a regular file to the storage map, unless @p path already
-     * has one, with the initial size of @p path (see initialFileSize()).
-     *
-     * @param path The path of the file to add.
-     * @return A reference to the newly created or existing CapioFile object.
+     * @brief Insert a regular-file `CapioFile` using `initialFileSize(path)` unless already
+     * present.
+     * @param path Virtual path of the file.
+     * @return Reference to the newly created or existing `CapioFile`.
      */
     CapioFile &addFile(const std::filesystem::path &path);
 
     /**
-     * @brief Adds a new CapioFile for a directory to the storage map, unless @p path already has
-     * one. Unlike createDirectory(), it neither writes the "." and ".." entries nor registers the
-     * directory in its parent.
+     * @brief Insert a directory `CapioFile` into `_storage` unless @p path already exists.
      *
-     * @param path The path of the directory to add.
-     * @return A reference to the newly created or existing CapioFile object.
+     * Unlike `createDirectory()`, neither writes `"."`/`".."` entries nor registers the directory
+     * in its parent.
+     *
+     * @param path Virtual path of the directory.
+     * @return Reference to the newly created or existing directory `CapioFile`.
      */
     CapioFile &addDirectory(const std::filesystem::path &path);
 
     /**
-     * @brief The initial size of the buffer of the regular file @p path, read from CAPIO-CL
-     * (storage.initial_size, defaulting to 4 GiB).
-     *
-     * @param path The path of the file.
-     * @return The initial size of the buffer, in bytes.
+     * @brief Query CAPIO-CL for the configured initial buffer size of @p path.
+     * @param path Virtual path of the file.
+     * @return Initial buffer size in bytes.
      */
     static size_t initialFileSize(const std::filesystem::path &path);
 
     /**
-     * @brief Duplicates an existing file descriptor, similar to the `dup` system call.
-     *
-     * The new file descriptor shares the same open file description, including the
-     * file offset, with the old descriptor.
-     *
-     * @param tid The thread ID.
-     * @param old_fd The file descriptor to duplicate.
-     * @param new_fd The new file descriptor number.
+     * @brief Duplicate an open file descriptor, sharing its `CapioFile` and file offset.
+     * @param tid Thread ID owning both descriptors.
+     * @param old_fd Existing descriptor number.
+     * @param new_fd New descriptor number.
      */
     void dup(pid_t tid, int old_fd, int new_fd);
 
     /**
-     * @brief Clones all opened file descriptors from a parent thread to a child thread.
+     * @brief Clone all open file descriptors from @p parent_tid to @p child_tid.
      *
-     * Typically used to handle `fork` or `clone` operations where the child process
-     * inherits the parent's file descriptors.
+     * Used when a client forks or clones. Acquires `_fd_table.lockExclusive()` before
+     * `_mutex_storage`, copies each descriptor's path and current offset without incrementing the
+     * file's open count, and registers `(child_tid, fd)` on each `CapioFile`.
      *
-     * @param parent_tid The thread ID of the parent.
-     * @param child_tid The thread ID of the child.
+     * @param parent_tid Thread ID of the parent process or thread.
+     * @param child_tid Thread ID of the child process or thread.
      */
     void clone(pid_t parent_tid, pid_t child_tid);
 
     /**
-     * @brief Retrieves a list of all file paths currently managed by the service.
-     *
-     * @return A vector of `std::filesystem::path` objects.
+     * @brief List all virtual paths (and nameless keys) currently held in `_storage`.
+     * @return Vector of stored paths in unspecified order.
      */
     std::vector<std::filesystem::path> getPaths() const;
 
-    /// @brief Compatibility name for the immutable file inspection DTO.
+    /** @brief Compatibility alias for `DTO::FileInfo`. */
     using FileInfo = DTO::FileInfo;
 
-    /// @brief Compatibility name for the immutable file-byte inspection DTO.
+    /** @brief Compatibility alias for `DTO::FileBytes`. */
     using FileBytes = DTO::FileBytes;
 
     /**
-     * @brief Describe the files held. It waits for no transfer, so that it delays no client.
-     * @param prefix only the files whose path starts with it
-     * @param limit the most files described
-     * @return the first files by path, and whether there are more
+     * @brief Return immutable metadata snapshots for stored files matching @p prefix.
+     *
+     * Executes without waiting on remote transfers so inspection queries never stall clients.
+     *
+     * @param prefix Virtual path prefix filter.
+     * @param limit Maximum number of entries to return.
+     * @return Pair of lexicographically ordered `DTO::FileInfo` entries and a boolean indicating
+     * whether additional matching files were truncated by @p limit.
      */
     std::pair<std::vector<DTO::FileInfo>, bool> files(const std::string &prefix,
                                                       size_t limit) const;
 
     /**
-     * @brief Copy the bytes of a file that are here now. It waits for no transfer.
-     * @param path the path of the file
-     * @param offset the first byte
-     * @param count the number of bytes
-     * @return the bytes, or nothing if this server does not hold the file
-     * @throws std::runtime_error If @p path is a directory.
+     * @brief Snapshot locally available bytes of @p path within `[offset, offset + count)`.
+     *
+     * Never blocks on remote transfers or in-progress writes.
+     *
+     * @param path Virtual path of the file.
+     * @param offset Starting byte offset.
+     * @param count Maximum number of bytes in the window.
+     * @return `DTO::FileBytes` snapshot, or `std::nullopt` if @p path is not held locally.
+     * @throws std::runtime_error If @p path refers to a directory.
      */
     std::optional<DTO::FileBytes> peek(const std::string &path, off64_t offset,
                                        off64_t count) const;
 
     /**
-     * @brief Removes a file from the storage map.
+     * @brief Detach all open descriptors referencing @p path and erase the entry from `_storage`.
      *
-     * Also, closes all associated file descriptors before removing the file.
+     * Detaches descriptors under `_fd_table.lockExclusive()`, then erases the entry under
+     * `_mutex_storage` (invoking `~CapioFile()`).
      *
-     * @param path The path of the file to remove.
+     * @param path Virtual path (or nameless key) of the file to remove.
      */
     void remove(const std::filesystem::path &path);
 
     /**
-     * @brief Removes a single file descriptor for a given thread.
+     * @brief Remove a single `(tid, fd)` descriptor mapping from `FdTable` and its `CapioFile`.
      *
-     * Decrements the reference count on the CapioFile object.
+     * Does not decrement `CommitTracker`'s open counter (call `CapioFile::close()` separately).
      *
-     * @param tid The thread ID.
-     * @param fd The file descriptor to remove.
+     * @param tid Thread ID owning the descriptor.
+     * @param fd File descriptor number to remove.
      */
     void removeFromTid(pid_t tid, int fd);
 
     /**
-     * @brief Adds a new file descriptor entry for a thread, linking it to a CapioFile object.
+     * @brief Register a newly opened descriptor `(tid, fd)` for the file at @p path.
      *
-     * This function is used when a file is opened. It creates a new `ThreadFileDescriptor`
-     * entry and updates the `CapioFile`'s open count.
+     * Increments the file's open count and records `(tid, fd)` on the `CapioFile` under
+     * `_mutex_storage`, then adds the descriptor and initial @p offset to `FdTable`.
      *
-     * @param tid The thread ID.
-     * @param fd The file descriptor number.
-     * @param path The path of the file being opened.
-     * @param offset The initial file offset (typically 0).
+     * @param tid Thread ID opening the file.
+     * @param fd File descriptor number.
+     * @param path Virtual path of the opened file.
+     * @param offset Initial file offset in bytes (typically 0).
      */
     void addFileToTid(pid_t tid, int fd, const std::filesystem::path &path, off64_t offset);
 
     /**
-     * @brief Creates a new directory in the storage service.
+     * @brief Create and initialize a directory in `StorageManager` if not already present locally.
      *
-     * This function handles the special initial setup for directories, including
-     * creating the "." and ".." entries and the entry in the parent directory.
+     * Adds the directory `CapioFile`, establishes its home node (`"/"` stays local to every
+     * server), registers it in its parent directory, and writes `"."` and `".."` entries.
      *
-     * @param tid The thread ID performing the operation.
-     * @param path The path of the directory to add.
-     * @return `0` if the directory was added/updated, `1` if it already exists and no action was
-     * taken.
+     * @param tid Thread ID performing the operation.
+     * @param path Virtual path of the directory to create.
+     * @return `0` if the directory was created, or `1` if it already existed locally.
      */
     off64_t createDirectory(pid_t tid, const std::filesystem::path &path);
 
     /**
-     * @brief Updates the parent directory to include an entry for a new file/directory.
+     * @brief Ensure the parent directory of @p file_path lists an entry for @p file_path.
      *
-     * This is called when a new file or directory is created to ensure the parent
-     * directory's content reflects the new entry. Calling it again for the same file adds nothing.
-     * When another server is the home of the parent directory, this server keeps a stand-in for
-     * it, which never becomes its home and holds no entries, and asks the home to add the entry:
-     * listings, served by the home, stay one. The root is held by every server, so an entry in it
-     * goes to all of them.
+     * Idempotent: calling again for an already-listed name does not duplicate the entry. If the
+     * parent directory's home is another server, creates a local stand-in directory entry and
+     * forwards `CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD` to that home. Because every server owns
+     * `"/"`, entries added to `"/"` are broadcast to all peer servers.
      *
-     * @param tid The thread ID.
-     * @param file_path The path of the file/directory whose entry is being added to the parent.
+     * @param tid Thread ID performing the operation.
+     * @param file_path Virtual path of the file or directory to list in its parent.
      */
     void updateDirectory(pid_t tid, const std::filesystem::path &file_path);
 
     /**
-     * @brief Removes the entry of @p file_path from its parent directory's listing, once the file
-     * or directory has been removed: here, or at the home of the parent directory if it is another
-     * server.
+     * @brief Remove @p file_path from its parent directory's listing locally or at the parent's
+     * home.
+     *
+     * Forwards `CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE` when the parent directory is owned by
+     * another server, broadcasts removal to all peers when the parent is `"/"`, and removes the
+     * local entry.
+     *
+     * @param file_path Virtual path of the removed file or directory.
      */
     void removeFromDirectory(const std::filesystem::path &file_path);
 
     /**
-     * @brief Removes the entry of @p file_path from the listing of its parent directory held by
-     * this server, if it holds one, and tells nobody. This is what a server does when another one
-     * says that the file is gone (CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE, or a location
-     * forget), unlike removeFromDirectory(), which tells the others.
+     * @brief Remove @p file_path from the local parent directory listing without notifying peers.
      *
-     * @param file_path The path of the file/directory whose entry is being removed.
+     * Used when handling remote `CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE` requests or location
+     * forgets, in contrast to `removeFromDirectory()`.
+     *
+     * @param file_path Virtual path of the entry to remove locally.
      */
     void removeLocalDirectoryEntry(const std::filesystem::path &file_path);
 
     /**
-     * @brief Adds to its parent directory, of which this server is the home, the entry of a file
-     * another server created (a CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD). Ignored if this server
-     * does not hold the directory.
+     * @brief Add an entry for a remotely created file to its local parent directory.
      *
-     * @param file_path The path of the file/directory whose entry is being added to the parent.
+     * Handles `CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD`. Ignored if this server does not hold
+     * the parent directory.
+     *
+     * @param file_path Virtual path of the remotely created file or directory.
      */
     void addRemoteDirectoryEntry(const std::filesystem::path &file_path);
 };

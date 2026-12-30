@@ -1,3 +1,8 @@
+/**
+ * @file exit.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_EXIT_GROUP` client request handler and exit-commit
+ * logic.
+ */
 #include "handlers.hpp"
 
 #include <cstdio>

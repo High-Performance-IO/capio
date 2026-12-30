@@ -1,3 +1,7 @@
+/**
+ * @file runtime_configuration_loader.cpp
+ * @brief Implementation of RuntimeConfigurationLoader multi-source configuration loading.
+ */
 #include "utils/runtime_configuration/loader.hpp"
 
 #include <yaml-cpp/yaml.h>

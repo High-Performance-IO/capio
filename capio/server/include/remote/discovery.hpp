@@ -1,3 +1,14 @@
+/**
+ * @file discovery.hpp
+ * @brief Server peer discovery interface (`DiscoveryInterface`) and coordinator
+ * (`DiscoveryService`).
+ *
+ * Dynamic backends (`MTCLBackend`, `TailnetBackend`) rely on `DiscoveryService` to advertise
+ * their connection token and discover peers via one of three strategies:
+ * `MulticastDiscoveryInterface` (UDP multicast), `FSDiscoveryInterface` (token files in a shared
+ * directory), or `HeadscaleDiscoveryInterface` (tailnet node status polling, when built with
+ * `CAPIO_ENABLE_TAILNET`). Discovered peer tokens are handed directly to `Backend::connect_to()`.
+ */
 #ifndef CAPIO_DISCOVERY_HPP
 #define CAPIO_DISCOVERY_HPP
 
@@ -13,75 +24,80 @@
 #include "utils/shm_canary.hpp"
 
 /**
- * @brief Interface implemented by CAPIO discovery services.
+ * @brief Abstract interface implemented by CAPIO server discovery mechanisms.
  *
- * A discovery service advertises the local server connection token and discovers tokens published
- * by other server instances.
+ * Concrete implementations (`MulticastDiscoveryInterface`, `FSDiscoveryInterface`, and optional
+ * `HeadscaleDiscoveryInterface`) advertise or derive peer connection tokens and feed each
+ * discovered peer token into `Backend::connect_to()`.
  */
 class DiscoveryInterface {
   protected:
-    /// @brief Variable used to signal termination to child threads
+    /// @brief Flag set by `stop()` to signal background discovery/advertisement threads to exit.
     std::atomic_bool terminate = false;
-    /// @brief Token to be advertised by this server
+    /// @brief Connection token advertised by this server instance.
     std::string advertisement_token;
 
   public:
-    /// @brief Destroy a discovery interface.
+    /// @brief Destroy the discovery interface.
     virtual ~DiscoveryInterface() = default;
 
     /**
-     * @brief Start advertising and discovering server tokens.
+     * @brief Start advertising this server's token and discovering remote server tokens.
      * @param token Connection token advertised by this server.
-     * @param delay Delay in milliseconds between advertisements or filesystem scans.
+     * @param delay Interval in milliseconds between advertisements, directory scans, or status
+     * polls.
      */
     virtual void start(const std::string &token, unsigned int delay) = 0;
 
-    /// @brief Stop all work performed by the discovery interface.
+    /// @brief Signal and join all background threads owned by this discovery interface.
     virtual void stop() = 0;
 };
 
 /**
- * @brief Coordinates local instance protection and remote server discovery.
+ * @brief Coordinates local-node instance uniqueness and peer server discovery.
  *
- * The shared-memory canary prevents two CAPIO servers with the same workflow name from running on
- * one node. The selected discovery interface finds other server instances and passes their
- * connection tokens to the active communication interface.
+ * Owns a `CapioShmCanary` shared-memory guard that prevents two CAPIO servers with the same
+ * workflow name from running on the same node, together with the selected `DiscoveryInterface`
+ * (`MulticastDiscoveryInterface`, `FSDiscoveryInterface`, or `HeadscaleDiscoveryInterface`) that
+ * discovers peer endpoints and forwards their tokens to `Backend::connect_to()`.
  */
 class DiscoveryService {
 
-    /// @brief Canary variable to detect other server instances running locally that are logically
-    /// equivalent to the one starting up
+    /// @brief Shared-memory canary preventing duplicate local servers for the same workflow.
     std::unique_ptr<CapioShmCanary> shm_canary;
 
-    /// @brief Selected multicast or filesystem discovery interface.
+    /// @brief Active discovery strategy (multicast, shared filesystem, or Headscale).
     std::unique_ptr<DiscoveryInterface> discovery_interface;
 
   public:
     /**
-     * @brief Create the discovery service selected by the server configuration.
-     * @param configuration Resolved server settings.
+     * @brief Create the configured `DiscoveryService` and assign it to the global
+     * `discovery_service`.
+     * @param configuration Resolved server settings choosing the discovery strategy and options.
      */
     static void make(const RuntimeConfiguration &configuration);
 
     /**
-     * @param discovery_interface interface that will execute the actual discovery of other running
-     * instances
-     * @throws std::runtime_error If @p protocol is unsupported or the selected interface cannot be
-     * initialized.
+     * @brief Construct a discovery service wrapping @p discovery_interface and acquire the
+     * workflow's `CapioShmCanary`.
+     * @param discovery_interface Concrete discovery implementation that locates peer servers.
+     * @throws std::runtime_error If the local shared-memory canary cannot be acquired.
      */
     explicit DiscoveryService(std::unique_ptr<DiscoveryInterface> discovery_interface);
 
-    /// @brief Stop discovery and destroy the selected interface and shared-memory canary.
+    /// @brief Stop discovery threads and destroy the discovery interface and shared-memory canary.
     ~DiscoveryService();
 
     /**
      * @brief Start the selected discovery interface.
      *
-     * Multicast discovery broadcasts and listens for tokens. Filesystem discovery writes the local
-     * token file and scans the configured directory for tokens from other servers.
-     * @param token Connection token provided by the communication backend.
-     * @param adv_delay Delay in milliseconds between advertisements or filesystem scans.
-     * @throws std::runtime_error If @p token is empty.
+     * Multicast discovery broadcasts and receives tokens over UDP; filesystem discovery publishes
+     * `<host>.capio` atomically and scans the shared directory; Headscale discovery polls
+     * `Backend::status()` for online tailnet peers.
+     *
+     * @param token Connection token provided by the active communication backend.
+     * @param adv_delay Delay in milliseconds between advertisements, directory scans, or polls.
+     * @throws std::runtime_error If @p token is empty or the underlying interface cannot start.
      */
     void start(const std::string &token, unsigned int adv_delay) const;
 
@@ -94,6 +110,7 @@ class DiscoveryService {
 
 #include "discovery/include.hpp"
 
+/// @brief Initialize the global `discovery_service` using `RuntimeConfiguration::get()`.
 inline void select_discovery_service() { DiscoveryService::make(RuntimeConfiguration::get()); }
 
 #endif // CAPIO_DISCOVERY_HPP

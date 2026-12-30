@@ -1,3 +1,7 @@
+/**
+ * @file tailnet_identity.cpp
+ * @brief Implementation of `tailnet_hostname_from()` and `TailnetIdentity` directory locking.
+ */
 #include "remote/backend/tailnet/identity.hpp"
 
 #include <algorithm>

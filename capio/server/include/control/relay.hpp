@@ -1,3 +1,7 @@
+/**
+ * @file relay.hpp
+ * @brief Server-to-server relay for control requests and replies over the backend.
+ */
 #ifndef CAPIO_SERVER_CONTROL_RELAY_HPP
 #define CAPIO_SERVER_CONTROL_RELAY_HPP
 
@@ -13,14 +17,18 @@ class ControlDispatcher;
 class ThreadManager;
 
 /**
- * @brief Carries control requests to other servers over the backend, and their replies back.
+ * @brief Carries control requests to peer servers over the backend and correlates replies back.
  *
- * A request goes as CAPIO_SERVER_REQUEST_CONTROL "<id> <payload bytes> <request>", followed by the
- * payload if there is one. The other server runs it and answers with
- * CAPIO_SERVER_REQUEST_CONTROL_REPLY "<id> <bytes>", followed by the JSON reply. Request ids are
- * allocated under _mutex. ask() waits on _changed with the configured timeout; answer() completes
- * exactly one waiter, and stop() wakes every waiter with an error. The backend is borrowed and must
- * outlive the relay. The remote listener only calls answer(); it never waits for a reply itself.
+ * Outbound requests are sent as `CAPIO_SERVER_REQUEST_CONTROL` with format
+ * `<id> <payload bytes> <request>`, optionally followed by a zeroed payload of `payload_bytes`
+ * bytes (used by `PROBE`). The receiving server executes the request on a ThreadManager task via
+ * serve() without re-checking the monitor token (servers trust one another) and replies with
+ * `CAPIO_SERVER_REQUEST_CONTROL_REPLY` formatted as `<id> <bytes>` followed by the JSON reply.
+ *
+ * Request identifiers are allocated under `_mutex`. ask() blocks on `_changed` until answer()
+ * delivers the matching reply, the timeout elapses, or stop() wakes every waiting caller with an
+ * error. The backend is borrowed and must outlive the relay. The remote listener thread only calls
+ * answer() or spawns a task through serve(); it never blocks waiting for a reply itself.
  */
 class ControlRelay {
     Backend &_backend;                        ///< backend used to send requests and payloads
@@ -45,14 +53,15 @@ class ControlRelay {
     ControlRelay &operator=(const ControlRelay &) = delete;
 
     /**
-     * @brief Run a request on another server, and wait for its reply
-     * @param node the node name of the server
-     * @param request the request, "<code> . <arguments>"
-     * @param payload_bytes how many bytes to send with it, which the other server only counts. The
-     * reply may then take 1 ms more for each KiB, so that a slow link can be measured.
-     * @return the JSON of the reply
+     * @brief Run a request on another server and wait for its reply.
+     * @param node Node name of the target server.
+     * @param request Relayed request formatted as `<code> . <arguments>`.
+     * @param payload_bytes Number of probe payload bytes to send with the request, which the
+     * target server only counts. The effective timeout increases by 1 ms per KiB so slow links can
+     * still be measured.
+     * @return The JSON reply returned by @p node.
      * @throws std::runtime_error If @p node is not connected or does not answer in time, if the
-     * request is too long, or if the service stops.
+     * serialized request exceeds `CAPIO_SERVER_REQUEST_MAX_SIZE`, or if the relay is stopping.
      */
     std::string ask(const std::string &node, const std::string &request, long payload_bytes = 0);
 

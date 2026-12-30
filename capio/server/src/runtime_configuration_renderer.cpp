@@ -1,3 +1,7 @@
+/**
+ * @file runtime_configuration_renderer.cpp
+ * @brief Implementation of RuntimeConfigurationRenderer YAML template and value formatting.
+ */
 #include "utils/runtime_configuration/renderer.hpp"
 
 #include "common/constants.hpp"

@@ -1,3 +1,8 @@
+/**
+ * @file capio_remote_file.cpp
+ * @brief Implementation of CapioRemoteFile home-node request forwarding.
+ */
+
 #include <algorithm>
 
 #include "calf/StlLogger.h"

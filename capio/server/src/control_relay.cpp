@@ -1,3 +1,7 @@
+/**
+ * @file control_relay.cpp
+ * @brief Implementation of ControlRelay server-to-server control request forwarding.
+ */
 #include "control/relay.hpp"
 
 #include <stdexcept>

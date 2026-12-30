@@ -1,3 +1,7 @@
+/**
+ * @file signals.hpp
+ * @brief Server signal installation and single-winner graceful shutdown handler.
+ */
 #ifndef CAPIO_SERVER_HANDLERS_SIGNALS_HPP
 #define CAPIO_SERVER_HANDLERS_SIGNALS_HPP
 
@@ -23,9 +27,28 @@
 extern "C" void __gcov_dump(void);
 #endif
 
-/// Thread running the server teardown, or 0 while no teardown has started.
+/// @brief Thread identifier currently running server teardown, or `0` before shutdown starts.
 inline std::atomic<pid_t> shutdown_thread{0};
 
+/**
+ * @brief Signal handler performing coordinated, single-winner CAPIO server shutdown.
+ *
+ * Uses an atomic compare-exchange on `shutdown_thread` so global teardown runs exactly once even
+ * when multiple termination signals arrive or a worker faults during shutdown:
+ * - A re-entrant fault on the teardown thread itself exits immediately with `_exit(EXIT_FAILURE)`.
+ * - Duplicate termination signals (`SIGTERM`, `SIGINT`, `SIGQUIT`) on other threads simply return.
+ * - Faults on other threads during teardown park via `pause()` until `exit()` terminates the
+ *   process.
+ *
+ * The winning thread stops subsystems in dependency order: ControlService, ClientRequestManager,
+ * ThreadManager (cancelling waiters and waiting for tasks), DiscoveryService, and RemoteListener,
+ * then deletes the global managers and backend (or flushes coverage via `__gcov_dump()` and exits
+ * immediately when `CAPIO_COVERAGE` is defined).
+ *
+ * @param signum Signal number received.
+ * @param info Extended signal metadata (`siginfo_t`), or `nullptr`.
+ * @param ptr Opaque `ucontext_t` pointer supplied by the kernel (unused).
+ */
 inline void sig_term_handler(int signum, siginfo_t *info, void *ptr) {
     // The teardown below frees the global managers, so it must run exactly once. Signals are
     // delivered to any thread that does not block them: a second SIGTERM (e.g. a launcher and a
@@ -92,8 +115,14 @@ inline void sig_term_handler(int signum, siginfo_t *info, void *ptr) {
     exit(EXIT_SUCCESS);
 }
 
-/// @brief Install sig_term_handler() for the termination signals and the faults, and ignore
-/// SIGPIPE.
+/**
+ * @brief Install sig_term_handler() for termination/fault signals and ignore `SIGPIPE`.
+ *
+ * Registers sig_term_handler() with `SA_SIGINFO` for `SIGTERM`, `SIGILL`, `SIGABRT`, `SIGFPE`,
+ * `SIGSEGV`, `SIGQUIT`, and `SIGINT`, and sets `SIGPIPE` to `SIG_IGN` so writes to a peer server
+ * connection that closed unexpectedly fail with `EPIPE` instead of terminating the server. Exits
+ * via `ERR_EXIT` if signal installation fails.
+ */
 inline void setup_signal_handlers() {
     START_LOG(gettid(), "call()");
     static struct sigaction sigact;

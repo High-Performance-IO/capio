@@ -1,3 +1,8 @@
+/**
+ * @file capio_uring.hpp
+ * @brief Handler declarations for io_uring system calls (setup, enter, register).
+ */
+
 #ifndef CAPIO_POSIX_HANDLERS_CAPIO_URING_HPP
 #define CAPIO_POSIX_HANDLERS_CAPIO_URING_HPP
 
@@ -39,150 +44,206 @@
 #endif
 
 /**
- * What CAPIO does for io_uring in the memory variant: io_uring_setup, io_uring_enter and
- * io_uring_register. The ring is the kernel's own, and the kernel runs the SQEs of the files it
- * knows. A CAPIO file is only a placeholder descriptor to the kernel, so the SQE of a CAPIO file is
- * run by CAPIO instead, at io_uring_enter and before the kernel takes it, with the functions of the
- * system calls (CapioRead::readv, CapioWrite::writev, ...). Then CAPIO overwrites the SQE in the
- * queue with an IORING_OP_MSG_RING to the same ring, that carries the result and the user_data of
- * the original: the kernel only posts the CQE, and the data are where CAPIO put them. A read that
- * must wait for a producer waits in CapioRead, so the streaming of the memory variant is kept.
+ * @brief Handler for io_uring system calls: io_uring_setup, io_uring_enter, and io_uring_register.
  *
- * What CAPIO does not implement on a CAPIO file throws CapioUnimplementedException, as the system
- * calls do: an opcode, or an SQE flag (links, drain, skipped CQEs), that it does not serve, and a
- * chain that mixes CAPIO files with other files. What would let an SQE reach the kernel without
- * going through io_uring_enter is refused: SQPOLL, and the registration of the ring or of files
- * (EINVAL, EOPNOTSUPP). The FS variant leaves the ring to the kernel, where CAPIO files are real
- * files.
+ * Invoked by CapioSyscallAdapter after extracting raw syscall arguments (only compiled when
+ * CAPIO_HAS_IO_URING is defined). In the FS variant, CAPIO files are real host files and all
+ * io_uring syscalls return CAPIO_TO_KERNEL.
  *
- * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
+ * In the memory variant, the ring itself belongs to the kernel and handles non-CAPIO SQEs
+ * normally. CAPIO tracks the ring in FileDescriptorTable via CapioRing (which maps the submission
+ * queue), intercepts SQEs targeting CAPIO files during io_uring_enter before the kernel consumes
+ * them, executes supported operations through CapioRead, CapioWrite, CapioSeek, CapioClose, and
+ * the write cache, and overwrites each handled SQE with an IORING_OP_MSG_RING message targeting
+ * the same ring so the kernel posts the resulting CQE with the original `user_data`.
+ *
+ * Setup flags and registration opcodes that would let SQEs bypass io_uring_enter or prevent SQ
+ * mapping are refused with -EINVAL or -EOPNOTSUPP. Unsupported opcodes, SQE flags (links, drain,
+ * skipped CQEs), mixed CAPIO/kernel chains, polled rings, and kernels lacking IORING_OP_MSG_RING
+ * throw CapioUnimplementedException.
  */
 class CapioUring {
   private:
-    /// The flags of io_uring_setup that CAPIO cannot serve: SQPOLL (a kernel thread takes the SQEs
-    /// without io_uring_enter), SQE128 (the SQEs are twice as large), NO_MMAP and
-    /// REGISTERED_FD_ONLY (the memory of the ring is not mapped from its descriptor)
+    /**
+     * @brief Bitmask of io_uring_setup flags refused by CAPIO in the memory variant.
+     *
+     * Refuses IORING_SETUP_SQPOLL (kernel thread consumes SQEs without io_uring_enter),
+     * IORING_SETUP_SQE128 (double-sized SQEs), and IORING_SETUP_NO_MMAP /
+     * IORING_SETUP_REGISTERED_FD_ONLY (ring memory cannot be mapped from the ring descriptor).
+     */
     static constexpr unsigned refusedSetupFlags = IORING_SETUP_SQPOLL | IORING_SETUP_SQE128 |
                                                   IORING_SETUP_NO_MMAP |
                                                   IORING_SETUP_REGISTERED_FD_ONLY;
 
-    /// IORING_REGISTER_USE_REGISTERED_RING: the first argument of io_uring_register is an index of
-    /// registered rings. An enumerator of Linux 6.3, which cannot be tested for: the value is the
-    /// same in every kernel, and an older one never sets it
+    /**
+     * @brief Flag bit corresponding to Linux 6.3's IORING_REGISTER_USE_REGISTERED_RING.
+     *
+     * Indicates that the first argument of io_uring_register is a registered-ring index rather
+     * than a file descriptor. Defined explicitly because kernel enum values cannot be tested with
+     * `#ifdef`.
+     */
     static constexpr unsigned registerRegisteredRing = 1U << 31;
 
-    /// What the kernel would use a CAPIO descriptor for (the registration of files), or what would
-    /// take the ring out of io_uring_enter (the registration of the ring)
+    /**
+     * @brief io_uring_register opcodes refused on tracked rings with -EOPNOTSUPP.
+     *
+     * Rejects fixed-file registration (which would expose /dev/null placeholder descriptors to the
+     * kernel) and ring-fd registration (which would bypass fd-based io_uring_enter interception).
+     */
     static constexpr unsigned refusedRegisterOpcodes[] = {
         IORING_REGISTER_FILES,         IORING_REGISTER_FILES_UPDATE, IORING_REGISTER_FILES2,
         IORING_REGISTER_FILES_UPDATE2, IORING_REGISTER_RING_FDS,     IORING_UNREGISTER_RING_FDS};
 
   protected:
     /**
-     * @param fd a descriptor
-     * @return the ring of @p fd, or nullptr if @p fd is not the descriptor of a ring
+     * @brief Look up the CapioRing associated with descriptor @p fd in FileDescriptorTable.
+     *
+     * @param fd A file descriptor number.
+     * @return Shared pointer to the CapioRing, or nullptr if @p fd does not refer to one.
      */
     static std::shared_ptr<CapioRing> findRing(int fd);
 
     /**
-     * The res of a CQE from what a CAPIO function returns: the value, or the negated error. A
-     * descriptor that another thread closed after the routing is no longer CAPIO's: EBADF.
+     * @brief Convert a CPResult_t returned by a CAPIO handler into a CQE `res` value.
      *
-     * @param res what the function returned
-     * @return the res of the CQE
+     * Maps CAPIO_TO_KERNEL (which occurs if another thread closed the descriptor after routing)
+     * to -EBADF.
+     *
+     * @param res The CPResult_t returned by a handler.
+     * @return The signed 32-bit CQE result value or negated errno.
      */
     static int32_t result(const CPResult_t &res);
 
     /**
-     * @param ring the ring the SQE is in
-     * @param sqe an SQE
-     * @return whether CAPIO runs it: it is on a CAPIO file
+     * @brief Determine whether @p sqe targets a CAPIO file and must be executed by CAPIO.
+     *
+     * Returns false for IORING_OP_NOP, fixed files (IOSQE_FIXED_FILE), negative descriptors,
+     * operations targeting @p ring itself, direct-descriptor IORING_OP_CLOSE (`file_index != 0`),
+     * and non-CAPIO descriptors.
+     *
+     * @param ring The CapioRing containing @p sqe.
+     * @param sqe The submission queue entry to inspect.
+     * @return True if CAPIO should execute @p sqe, false if the kernel should run it.
      */
     static bool isForCapio(const CapioRing &ring, const io_uring_sqe &sqe);
 
     /**
-     * A read or a write of a CAPIO file. An SQE with an offset seeks there (which flushes the
-     * caches and tells the server), transfers, and seeks back; an offset of -1 is the offset of the
-     * descriptor, as in the kernel.
+     * @brief Execute a read or write SQE on a CAPIO file via CapioRead::readv() or
+     * CapioWrite::writev().
      *
-     * @param sqe the SQE
-     * @param iov the buffers
-     * @param iovcnt how many buffers there are
-     * @param isWrite whether it writes
-     * @return the res of the CQE
+     * When `sqe.off` is `static_cast<uint64_t>(-1)`, transfers at the current descriptor offset.
+     * Otherwise saves the descriptor offset, seeks to `sqe.off` via CapioSeek::lseek(), performs
+     * the transfer, and restores the saved offset.
+     *
+     * @param sqe The submission queue entry specifying descriptor and offset.
+     * @param iov Array of scatter/gather buffers.
+     * @param iovcnt Number of entries in @p iov.
+     * @param isWrite True for write/writev operations, false for read/readv operations.
+     * @return The CQE result (bytes transferred or negated errno).
      */
     static int32_t transfer(const io_uring_sqe &sqe, const iovec *iov, int iovcnt, bool isWrite);
 
     /**
-     * Run @p sqe, an SQE of a CAPIO file, as the system call it stands for: read, readv, write,
-     * writev, fsync and close. An opcode or a flag that CAPIO does not serve throws
-     * CapioUnimplementedException.
+     * @brief Execute a single CAPIO submission queue entry synchronously.
      *
-     * @param sqe the SQE
-     * @return the res of its CQE
+     * Supports IORING_OP_READ, IORING_OP_READ_FIXED, IORING_OP_WRITE, IORING_OP_WRITE_FIXED,
+     * IORING_OP_READV, IORING_OP_WRITEV, IORING_OP_FSYNC (flushes the write cache and returns 0),
+     * and IORING_OP_CLOSE. Only IOSQE_ASYNC is accepted among SQE flags.
+     *
+     * @param sqe The submission queue entry targeting a CAPIO file.
+     * @return The CQE result (operation return value or negated errno).
+     * @throws CapioUnimplementedException If @p sqe sets unsupported SQE flags or uses an
+     * unsupported opcode on a CAPIO file.
      */
     static int32_t execute(const io_uring_sqe &sqe);
 
     /**
-     * @param ringFd the descriptor of the ring
-     * @param sqe the SQE that CAPIO has run
-     * @param res what it returned
-     * @return the SQE that takes its place in the queue: it posts @p res, with the user_data of
-     * @p sqe, to the CQ of the ring, and nothing else
+     * @brief Construct an IORING_OP_MSG_RING SQE that delivers a CAPIO result as a CQE.
+     *
+     * Sets IOSQE_CQE_SKIP_SUCCESS so the delivery message itself does not emit an extra CQE, and
+     * forwards @p res and `sqe.user_data` to the completion queue of @p ringFd.
+     *
+     * @param ringFd The file descriptor of the target io_uring instance.
+     * @param sqe The original SQE already executed by CAPIO.
+     * @param res The CQE result produced by execute().
+     * @return A replacement `io_uring_sqe` that posts the completion to @p ringFd.
      */
     static io_uring_sqe delivery(int ringFd, const io_uring_sqe &sqe, int32_t res);
 
     /**
-     * Run the SQEs for CAPIO among the first @p toSubmit of the SQ, and put a delivery in their
-     * place. The caller holds the lock of the ring, so that no other thread submits meanwhile.
+     * @brief Inspect up to @p toSubmit queued SQEs, execute CAPIO ones, and rewrite them as
+     * delivery messages.
      *
-     * @param ring the ring
-     * @param toSubmit how many SQEs the call submits
+     * Must be called with `ring.lock()` held so no concurrent submitter mutates the SQ window.
+     *
+     * @param ring The CapioRing whose submission queue is inspected.
+     * @param toSubmit Maximum number of queued SQEs to process.
+     * @throws CapioUnimplementedException If a CAPIO SQE appears in a linked chain, if the ring
+     * is polled (IORING_SETUP_IOPOLL), if the kernel lacks IORING_OP_MSG_RING, or if execute()
+     * rejects the SQE.
      */
     static void gate(const CapioRing &ring, unsigned toSubmit);
 
     /**
-     * @param ringFd the descriptor of a ring just made by the kernel
-     * @return whether the kernel has IORING_OP_MSG_RING
+     * @brief Probe whether the running kernel supports IORING_OP_MSG_RING.
+     *
+     * Issues IORING_REGISTER_PROBE on @p ringFd via Kernel::ioUringRegister().
+     *
+     * @param ringFd Descriptor of a newly created io_uring instance.
+     * @return True if IORING_OP_MSG_RING is supported, false otherwise.
      */
     static bool hasMsgRing(int ringFd);
 
   public:
     /**
-     * io_uring_setup: the ring of the kernel, which CAPIO keeps in the table of descriptors.
+     * @brief Handle io_uring_setup(2).
      *
-     * @param entries the entries of the SQ
-     * @param params the parameters, which the kernel fills
-     * @return the descriptor of the ring, -EINVAL for a flag CAPIO cannot serve, the negated error
-     * of the kernel, or CAPIO_TO_KERNEL in the FS variant
+     * In the FS variant, always returns CAPIO_TO_KERNEL. In the memory variant, rejects refused
+     * setup flags with -EINVAL, creates the kernel ring via Kernel::ioUringSetup(), maps its SQ
+     * in a CapioRing (returning -ENOMEM on mapping failure), and registers it in
+     * FileDescriptorTable.
+     *
+     * @param entries Requested number of submission queue entries.
+     * @param params Pointer to `io_uring_params` filled by the kernel (null is left to the kernel
+     * for -EFAULT).
+     * @return The ring descriptor on success, a negated errno (-EINVAL, -ENOMEM, or kernel error),
+     * or CAPIO_TO_KERNEL in the FS variant or when @p params is null.
      */
     static CPResult_t ioUringSetup(unsigned entries, io_uring_params *params);
 
     /**
-     * io_uring_enter of a ring of CAPIO: run the SQEs for CAPIO, then make the kernel call. The
-     * thread holds the lock of the ring only until the kernel has taken the SQEs, not while it
-     * waits for completions: a read that waits for data does not stop another thread from
-     * submitting.
+     * @brief Handle io_uring_enter(2) on a CAPIO-tracked ring.
      *
-     * @param ringFd the descriptor of the ring
-     * @param toSubmit how many SQEs to submit
-     * @param minComplete how many CQEs to wait for
-     * @param flags the IORING_ENTER_* flags
-     * @param arg the argument of IORING_ENTER_EXT_ARG, or the set of signals
-     * @param argSize its size
-     * @return what the kernel returns, or CAPIO_TO_KERNEL if @p ringFd is not a ring of CAPIO or
-     * there is nothing to submit
+     * In the memory variant, locks `ring->lock()`, runs gate() over @p toSubmit entries, and
+     * submits them via Kernel::ioUringEnter(). When IORING_ENTER_GETEVENTS is set, submits without
+     * waiting while holding the lock, releases the lock, and then waits for @p minComplete
+     * completions so concurrent threads are not blocked from submitting.
+     *
+     * @param ringFd The file descriptor of the io_uring instance.
+     * @param toSubmit Number of SQEs to submit.
+     * @param minComplete Minimum number of CQEs to wait for when IORING_ENTER_GETEVENTS is set.
+     * @param flags IORING_ENTER_* flags.
+     * @param arg Pointer to `io_uring_getevents_arg` (with IORING_ENTER_EXT_ARG) or signal mask.
+     * @param argSize Size of @p arg in bytes.
+     * @return The number of submitted entries (or kernel error) on handled calls, or
+     * CAPIO_TO_KERNEL in the FS variant, when @p toSubmit is 0, when IORING_ENTER_REGISTERED_RING
+     * is set, or when @p ringFd is not a tracked CapioRing.
+     * @throws CapioUnimplementedException Propagated from gate() for unsupported CAPIO SQEs.
      */
     static CPResult_t ioUringEnter(int ringFd, unsigned toSubmit, unsigned minComplete,
                                    unsigned flags, long arg, long argSize);
 
     /**
-     * io_uring_register of a ring of CAPIO: the kernel does it, except what lets an SQE reach the
-     * kernel without going through io_uring_enter.
+     * @brief Handle io_uring_register(2) on a CAPIO-tracked ring.
      *
-     * @param ringFd the descriptor of the ring
-     * @param opcode the IORING_REGISTER_* or IORING_UNREGISTER_* operation
-     * @return -EOPNOTSUPP for the registration of files or of the ring, else CAPIO_TO_KERNEL
+     * In the memory variant, refuses fixed-file and ring-fd registration opcodes in
+     * refusedRegisterOpcodes with -EOPNOTSUPP and leaves all other opcodes to the kernel.
+     *
+     * @param ringFd The file descriptor of the io_uring instance.
+     * @param opcode The IORING_REGISTER_* or IORING_UNREGISTER_* opcode (optionally combined with
+     * registerRegisteredRing).
+     * @return -EOPNOTSUPP for refused registration opcodes on a tracked ring in the memory
+     * variant, or CAPIO_TO_KERNEL otherwise.
      */
     static CPResult_t ioUringRegister(int ringFd, unsigned opcode);
 };

@@ -1,3 +1,8 @@
+/**
+ * @file capio_stat.cpp
+ * @brief Implementation of CapioStat for file-status and accessibility system calls.
+ */
+
 #include "handlers/capio_stat.hpp"
 
 #include <filesystem>

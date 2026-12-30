@@ -1,3 +1,7 @@
+/**
+ * @file none_backend.cpp
+ * @brief Single-node no-op `NoneBackend` implementation.
+ */
 #include <thread>
 
 #include "remote/backend/none.hpp"

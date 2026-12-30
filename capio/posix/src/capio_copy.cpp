@@ -1,3 +1,8 @@
+/**
+ * @file capio_copy.cpp
+ * @brief Implementation of CapioCopy for copy_file_range, splice, and sendfile system calls.
+ */
+
 #include "handlers/capio_copy.hpp"
 
 #include <algorithm>

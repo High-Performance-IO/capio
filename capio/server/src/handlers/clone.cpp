@@ -1,3 +1,7 @@
+/**
+ * @file clone.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_CLONE` client request handler.
+ */
 #include "handlers.hpp"
 
 #include <cstdio>

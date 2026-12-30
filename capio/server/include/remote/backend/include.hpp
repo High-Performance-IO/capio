@@ -1,8 +1,13 @@
+/**
+ * @file remote/backend/include.hpp
+ * @brief Umbrella header including all compiled `Backend` implementations.
+ *
+ * Always includes `NoneBackend` and `MTCLBackend`, and conditionally includes `MPIBackend` /
+ * `MPISYNCBackend` (when `CAPIO_HAS_MPI` is defined) and `TailnetBackend` (when
+ * `CAPIO_HAS_TAILNET` is defined).
+ */
 #ifndef CAPIO_SERVER_REMOTE_BACKEND_INCLUDE_HPP
 #define CAPIO_SERVER_REMOTE_BACKEND_INCLUDE_HPP
-/*
- * Include here all backend classes
- */
 
 #ifdef CAPIO_HAS_MPI
 #include "mpi.hpp"

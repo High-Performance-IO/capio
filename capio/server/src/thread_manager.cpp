@@ -1,3 +1,7 @@
+/**
+ * @file thread_manager.cpp
+ * @brief Implementation of ThreadManager waiter/task lifecycle and release arbitration.
+ */
 #include "utils/thread_manager.hpp"
 
 #include <stdexcept>

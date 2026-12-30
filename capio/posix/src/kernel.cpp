@@ -1,3 +1,7 @@
+/**
+ * @file kernel.cpp
+ * @brief Linux implementation of `Kernel` invoking raw system calls via `syscall_no_intercept`.
+ */
 #include "utils/kernel.hpp"
 
 #include <cerrno>

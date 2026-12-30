@@ -1,3 +1,7 @@
+/**
+ * @file multicast_discovery_service.cpp
+ * @brief `MulticastDiscoveryInterface` implementation and UDP multicast worker threads.
+ */
 
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -12,9 +16,17 @@
 #include "utils/common.hpp"
 #include "utils/server_state.hpp"
 
-// constant required by setsockopt()
+/// @brief Option value enabling `SO_REUSEADDR` on the multicast listener socket.
 int REUSE_MCAST_SOCKET = 1;
 
+/**
+ * @brief Background thread periodically sending @p advertisement_token to the UDP multicast group.
+ * @param terminate Atomic stop flag checked before each datagram send.
+ * @param delay_ms Sleep interval in milliseconds between multicast announcements.
+ * @param advertisement_token Connection token broadcast to peers.
+ * @param adv_addr IPv4 multicast group address.
+ * @param adv_port UDP multicast port number.
+ */
 void advertise(const std::atomic_bool *terminate, const unsigned int delay_ms,
                const std::string &advertisement_token, const std::string &adv_addr,
                const unsigned int adv_port) {
@@ -33,6 +45,13 @@ void advertise(const std::atomic_bool *terminate, const unsigned int delay_ms,
     close(advert_sock_fd);
 }
 
+/**
+ * @brief Background thread joining the IPv4 multicast group and forwarding received tokens to
+ * `Backend::connect_to()`.
+ * @param terminate Atomic stop flag checked after each 100 ms receive timeout.
+ * @param adv_addr IPv4 multicast group address to join.
+ * @param adv_port UDP port to bind for incoming discovery datagrams.
+ */
 void mcast_thread_discovery_service(const std::atomic_bool *terminate, const std::string &adv_addr,
                                     const unsigned int adv_port) {
     START_LOG(gettid(), "call()");

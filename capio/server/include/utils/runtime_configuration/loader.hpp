@@ -1,3 +1,7 @@
+/**
+ * @file loader.hpp
+ * @brief Multi-source configuration loader (defaults, environment, YAML, and CLI overrides).
+ */
 #ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIG_LOADER_HPP
 #define CAPIO_SERVER_UTILS_RUNTIME_CONFIG_LOADER_HPP
 
@@ -14,10 +18,18 @@ class Node;
 } // namespace YAML
 
 /**
- * @brief Loads configuration values from defaults, environment, YAML and CLI overrides.
+ * @brief Loads configuration values from defaults, environment, YAML, and CLI overrides.
  *
- * The loader applies sources in increasing precedence and delegates every assignment to the
- * validator. It does not own the option schema or render the resulting values.
+ * Applies sources in strictly increasing precedence:
+ * 1. Built-in defaults from RuntimeConfigurationSchema (for `capio.*` keys; `capiocl.*` defaults
+ *    are left to CAPIO-CL unless explicitly set).
+ * 2. Non-empty `CAPIO_*` environment variables mapped in the schema.
+ * 3. Optional YAML configuration file (supporting nested mappings and `config:` sequence-of-map
+ *    entries).
+ * 4. `-o`/`--set` `key=value` CLI overrides, applied in order.
+ *
+ * Every external assignment is parsed and validated through RuntimeConfigurationValidator. The
+ * loader borrows both dependencies and does not access server globals.
  */
 class RuntimeConfigurationLoader {
     const RuntimeConfigurationSchema &_schema;       ///< Option metadata and defaults.

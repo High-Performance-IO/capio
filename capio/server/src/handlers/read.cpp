@@ -1,3 +1,8 @@
+/**
+ * @file read.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_READ` and `CAPIO_REQUEST_READ_FS` client request
+ * handlers and local read helper.
+ */
 #include "handlers.hpp"
 
 #include <algorithm>
@@ -29,17 +34,23 @@
 #include "utils/thread_manager.hpp"
 
 namespace {
-/// @brief One local read at a time: they move the offsets of descriptors
+/// @brief Serializes local memory-variant reads so descriptor offset updates stay consistent.
 std::mutex local_read_mutex;
 
-/// @brief Serve a local read, zero-filling any holes in its range.
-///
-/// @param tid the client thread
-/// @param fd the client descriptor
-/// @param process_offset the current file offset
-/// @param count the requested byte count
-/// @param file_complete whether the file is committed or read by its producer
-/// @param c_file the file being read
+/**
+ * @brief Serve a local memory-variant read, zero-filling any sparse holes in its range.
+ *
+ * Clamps `read_end` to the file size when @p file_complete is `true`, updates the descriptor
+ * offset before sending the reply (so an immediate client `close()` cannot race), and streams the
+ * payload on `capio_read_tid_<tid>`.
+ *
+ * @param tid client thread ID
+ * @param fd client file descriptor
+ * @param process_offset starting byte offset of the read
+ * @param count requested byte count
+ * @param file_complete `true` if the file is committed or read by its producer
+ * @param c_file local `CapioFile` being read
+ */
 void serve_read(const int tid, const int fd, const off64_t process_offset, const off64_t count,
                 const bool file_complete, CapioFile &c_file) {
     const off64_t end_of_read = process_offset + count;

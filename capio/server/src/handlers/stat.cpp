@@ -1,3 +1,7 @@
+/**
+ * @file stat.cpp
+ * @brief Implementation of `stat`, `fstat`, `setattr`, and FS `consent` client request handlers.
+ */
 #include "common/requests.hpp"
 #include "handlers.hpp"
 

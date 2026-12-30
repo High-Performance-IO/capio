@@ -1,3 +1,7 @@
+/**
+ * @file commands.hpp
+ * @brief Mutating control-service command handlers (`COMMIT` and `RELEASE`).
+ */
 #ifndef CAPIO_SERVER_CONTROL_COMMANDS_HPP
 #define CAPIO_SERVER_CONTROL_COMMANDS_HPP
 
@@ -15,13 +19,15 @@ class StorageManager;
 class ThreadManager;
 
 /**
- * @brief Serves the mutating control requests COMMIT and RELEASE.
+ * @brief Serves the mutating control requests `COMMIT` and `RELEASE`.
  *
- * COMMIT resolves an in-memory file or a path beneath capio.root, then commits it through the
- * appropriate storage manager or CAPIO-CL engine. RELEASE parses the waiter id and delegates to
- * ThreadManager. These are the only control operations that mutate server state; all other request
- * handling is read-only or protocol routing. Errors are returned as JSON error replies by the
- * dispatcher.
+ * `COMMIT` resolves an in-memory file in StorageManager and commits it via
+ * `CapioFile::commitOnTermination()`, or resolves an on-disk path beneath `capio.root` and marks
+ * it committed through the CAPIO-CL engine. `RELEASE` parses the waiter identifier and delegates
+ * to ThreadManager::release(). These are the only control operations that mutate server state;
+ * all other local requests are handled by ControlQueries, and remote targets are routed by
+ * ControlDispatcher via ControlRelay. On failure, methods throw `std::runtime_error`, which
+ * ControlDispatcher::execute() converts into JSON error replies.
  *
  * The storage manager, thread manager, file-system root, engine, and serializer are borrowed for
  * the command object's lifetime and must outlive it.
@@ -54,16 +60,20 @@ class ControlCommands {
                     const capiocl::engine::Engine &engine, ControlSerializer &serializer);
 
     /**
-     * @brief Commit a file and wake clients waiting for its commit
-     * @param path virtual path of the file
-     * @return the JSON reply
+     * @brief Commit a file and wake clients waiting for its commit.
+     * @param path Virtual path of the file in `CAPIO_DIR`.
+     * @return The JSON reply confirming the committed path.
+     * @throws std::runtime_error If @p path is neither in memory nor beneath `capio.root`, or
+     * escapes `capio.root`.
      */
     [[nodiscard]] std::string commit(const std::string &path);
 
     /**
-     * @brief Answer the client of a waiter now
-     * @param args number of the waiter
-     * @return the JSON reply
+     * @brief Answer the client of a releasable waiter immediately.
+     * @param args Textual waiter identifier to release.
+     * @return The JSON reply confirming the released waiter identifier.
+     * @throws std::runtime_error If @p args is not a valid waiter identifier or the waiter cannot
+     * be released.
      */
     [[nodiscard]] std::string release(const std::string &args);
 };

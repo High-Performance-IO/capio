@@ -1,3 +1,8 @@
+/**
+ * @file semaphore.hpp
+ * @brief Lock and POSIX semaphore wrappers (`NoLock`, `NamedSemaphore`, `Semaphore`) used to
+ * synchronize shared-memory queues and intra-process operations.
+ */
 #ifndef CAPIO_SEMS_HPP
 #define CAPIO_SEMS_HPP
 
@@ -14,6 +19,9 @@
 #include "calf/StlLogger.h"
 #endif
 
+/**
+ * @brief No-op BasicLockable policy for single-producer/single-consumer `Queue` instantiations.
+ */
 class NoLock {
   public:
     /**
@@ -33,15 +41,24 @@ class NoLock {
     NoLock &operator=(const NoLock &) = delete;
     ~NoLock()                         = default;
 
+    /// @brief No-op lock operation.
     static inline void lock() { START_LOG(capio_syscall(SYS_gettid), "call()"); };
 
+    /// @brief No-op unlock operation.
     static inline void unlock() { START_LOG(capio_syscall(SYS_gettid), "call()"); };
 };
 
+/**
+ * @brief RAII wrapper around a POSIX named semaphore (`sem_open`) shared across processes.
+ *
+ * Implements `lock()` / `unlock()` so it can be used with `std::lock_guard` or as a counting
+ * semaphore inside `Queue`. Only the thread that created the wrapper unlinks `_name` on
+ * destruction, preventing forked children from deleting parent IPC objects.
+ */
 class NamedSemaphore {
   private:
-    const std::string _name;
-    sem_t *_sem;
+    const std::string _name;       ///< POSIX semaphore name in `/dev/shm`.
+    sem_t *_sem;                   ///< Handle returned by `sem_open`.
     const bool _unlink_on_destroy; ///< Whether this object may unlink _name on destruction.
     const long _owner_tid;         ///< Thread that created this object; fork children skip unlink.
 
@@ -67,6 +84,10 @@ class NamedSemaphore {
 
     NamedSemaphore(const NamedSemaphore &)            = delete;
     NamedSemaphore &operator=(const NamedSemaphore &) = delete;
+
+    /**
+     * @brief Close the semaphore handle and unlink `_name` when owned by this thread.
+     */
     ~NamedSemaphore() {
         START_LOG(capio_syscall(SYS_gettid), "call()");
         // A named semaphore is closed, not destroyed: sem_destroy is for unnamed ones
@@ -84,6 +105,9 @@ class NamedSemaphore {
         }
     }
 
+    /**
+     * @brief Decrement (wait on) the named semaphore, retrying automatically on `EINTR`.
+     */
     inline void lock() {
         START_LOG(capio_syscall(SYS_gettid), "call(name=%s)", _name.c_str());
 
@@ -95,6 +119,9 @@ class NamedSemaphore {
         }
     }
 
+    /**
+     * @brief Increment (post) the named semaphore, waking a waiting process or thread.
+     */
     inline void unlock() {
         START_LOG(capio_syscall(SYS_gettid), "call(name=%s)", _name.c_str());
 
@@ -104,11 +131,20 @@ class NamedSemaphore {
     }
 };
 
+/**
+ * @brief RAII wrapper around an intra-process unnamed POSIX semaphore (`sem_init`).
+ *
+ * Used on Linux only (macOS does not support POSIX unnamed semaphores, so the server avoids it).
+ */
 class Semaphore {
   private:
-    sem_t _sem{};
+    sem_t _sem{}; ///< Underlying unnamed POSIX semaphore object.
 
   public:
+    /**
+     * @brief Initialize an unnamed intra-process semaphore with @p init_value.
+     * @param init_value Initial semaphore count.
+     */
     explicit Semaphore(unsigned int init_value) {
         START_LOG(capio_syscall(SYS_gettid), "call(init_value=%d)", init_value);
 
@@ -119,6 +155,10 @@ class Semaphore {
 
     Semaphore(const Semaphore &)            = delete;
     Semaphore &operator=(const Semaphore &) = delete;
+
+    /**
+     * @brief Destroy the unnamed POSIX semaphore.
+     */
     ~Semaphore() {
         START_LOG(capio_syscall(SYS_gettid), "call()");
         if (sem_destroy(&_sem) != 0) {
@@ -126,6 +166,9 @@ class Semaphore {
         }
     }
 
+    /**
+     * @brief Decrement (wait on) the semaphore, retrying automatically on `EINTR`.
+     */
     inline void lock() {
         START_LOG(capio_syscall(SYS_gettid), "call()");
         // A signal handler interrupts sem_wait, SA_RESTART or not: wait again
@@ -136,6 +179,9 @@ class Semaphore {
         }
     }
 
+    /**
+     * @brief Increment (post) the semaphore.
+     */
     inline void unlock() {
         START_LOG(capio_syscall(SYS_gettid), "call()");
         if (sem_post(&_sem) == -1) {

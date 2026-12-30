@@ -1,3 +1,8 @@
+/**
+ * @file commit_tracker.cpp
+ * @brief Implementation of CommitTracker.
+ */
+
 #include "storage/file/commit_tracker.hpp"
 
 CommitTracker::CommitTracker() = default;

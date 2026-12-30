@@ -1,3 +1,7 @@
+/**
+ * @file path_resolver.cpp
+ * @brief Implementation of `PathResolver`.
+ */
 #include "utils/path_resolver.hpp"
 
 #include <cerrno>

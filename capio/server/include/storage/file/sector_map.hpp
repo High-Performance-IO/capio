@@ -1,3 +1,8 @@
+/**
+ * @file sector_map.hpp
+ * @brief Sparse half-open data interval map and synchronization primitives for CapioFile.
+ */
+
 #ifndef CAPIO_SERVER_STORAGE_FILE_SECTOR_MAP_HPP
 #define CAPIO_SERVER_STORAGE_FILE_SECTOR_MAP_HPP
 
@@ -37,13 +42,12 @@ class SectorMap {
                         const std::pair<off64_t, off64_t> &rhs) const;
     };
 
-    /// @brief The valid data ranges, each stored as [start, end).
+    /** @brief Valid data ranges stored as disjoint, merged half-open `[start, end)` intervals. */
     std::set<std::pair<off64_t, off64_t>, CompareSectors> _sectors;
 
-    mutable std::shared_mutex _mutex; ///< Protects _sectors and compound sector operations
+    mutable std::shared_mutex _mutex; ///< Protects _sectors and compound sector operations.
 
-    /// @brief CapioFile uses the callback critical sections for compound buffer operations.
-    friend class CapioFile;
+    friend class CapioFile; ///< Grants access to unlocked helpers and callback-based locking.
 
     /**
      * @brief Insert a range without locking; the caller holds _mutex exclusively.
@@ -102,37 +106,49 @@ class SectorMap {
     /** @brief Remove every data range. */
     void clear();
 
-    /** @return true if there is no data range. */
+    /**
+     * @brief Check whether any data range is recorded.
+     * @return True if no sectors are stored.
+     */
     [[nodiscard]] bool empty() const;
 
-    /** @return The end of the last sector, or zero if there is no sector. */
+    /**
+     * @brief Get the end offset of the furthest recorded sector.
+     * @return End offset of the last sector, or 0 if no sectors exist.
+     */
     [[nodiscard]] off64_t fileSize() const;
 
     /**
-     * @brief Copy the data ranges.
-     * @return The sectors in order of starting offset.
-     * @throws std::bad_alloc If the snapshot cannot be allocated.
+     * @brief Copy all stored data ranges.
+     * @return Sectors ordered by starting offset.
+     * @throws std::bad_alloc If the snapshot vector cannot be allocated.
      */
     [[nodiscard]] std::vector<std::pair<off64_t, off64_t>> sectors() const;
 
     /**
-     * @brief Find the end of the sector containing an offset.
-     * @param offset Position to check.
-     * @return End offset of the sector, or CAPIO_SECTOR_NOT_FOUND if the offset is in a hole.
+     * @brief Find the end offset of the sector containing (or ending at) @p offset.
+     * @param offset Byte position to check.
+     * @return End offset of the matching sector, or `CAPIO_SECTOR_NOT_FOUND` if @p offset lies in
+     * a hole or beyond all sectors.
      */
     [[nodiscard]] off64_t sectorEnd(off64_t offset) const;
 
     /**
-     * @brief Find the first data at or after an offset, as Linux seekData does.
-     * @param offset Start searching from here.
-     * @return The data offset, or -1 when there is none.
+     * @brief Find the first data byte at or after @p offset (Linux `SEEK_DATA` semantics).
+     * @param offset Starting byte offset.
+     * @return Offset of the first data byte at or after @p offset, or -1 if @p offset is negative
+     * or no data exists at or beyond @p offset.
      */
     [[nodiscard]] off64_t seekData(off64_t offset) const;
 
     /**
-     * @brief Find the first hole at or after an offset, as Linux seekHole does.
-     * @param offset Start searching from here.
-     * @return The hole offset, or -1 when there is none.
+     * @brief Find the first hole at or after @p offset (Linux `SEEK_HOLE` semantics).
+     *
+     * Treats the end of the furthest sector as a virtual hole.
+     *
+     * @param offset Starting byte offset.
+     * @return Offset of the first hole at or after @p offset, or -1 if @p offset is negative, the
+     * map is empty, or @p offset is at or past the end of the file.
      */
     [[nodiscard]] off64_t seekHole(off64_t offset) const;
 };

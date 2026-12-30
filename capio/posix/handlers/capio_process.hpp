@@ -1,3 +1,8 @@
+/**
+ * @file capio_process.hpp
+ * @brief Handler declarations for process-lifecycle and miscellaneous control system calls.
+ */
+
 #ifndef CAPIO_POSIX_HANDLERS_CAPIO_PROCESS_HPP
 #define CAPIO_POSIX_HANDLERS_CAPIO_PROCESS_HPP
 
@@ -6,117 +11,163 @@
 #include "utils/types.hpp"
 
 /**
- * What CAPIO does for the system calls on the process: fork, execve, exit, exit_group, umask, ioctl
- * and sync_file_range. Each member returns CAPIO_TO_KERNEL when the kernel must run the call;
- * otherwise it returns what the call returns, or the negated errno.
+ * @brief Handler for process-lifecycle and miscellaneous control syscalls: fork, clone, clone3,
+ * vfork, execve, exit, exit_group, umask, ioctl, and sync_file_range.
  *
- * At an exit, the server removes the shared memory of the thread (its response and data queues).
- * A client killed by a signal never tells it, so its queues stay until the server exits (#319).
+ * Invoked by CapioSyscallAdapter after extracting raw syscall arguments (and by Interceptor::hook
+ * to classify process-creation calls via createsProcess()). Coordinates ThreadContext,
+ * ProcessState, FileDescriptorTable, ClientRequests, and Kernel across process boundaries.
  *
- * The members do not read the arguments of a system call: CapioSyscallAdapter does that.
+ * On normal thread or process exit, ClientRequests::exitGroup() tells the server to release the
+ * thread's shared-memory queues (clients killed by an uncaught signal cannot notify the server, so
+ * their queues persist until the server exits). Each syscall handler returns a CPResult_t: the
+ * syscall result, a negated errno, or CAPIO_TO_KERNEL when the kernel must execute the call.
  */
 class CapioProcess {
     /**
-     * What exit and exit_group share: flush the caches and tell the server.
+     * @brief Shared cleanup performed for exit(2) and exit_group(2).
      *
-     * @param whole_process exit_group, or exit of what may be the last thread
+     * Returns immediately if thread-local CAPIO state is not initialized. In the memory variant,
+     * flushes read and write caches; in the FS variant, flushes and closes all CAPIO descriptors
+     * via closeAllFs() when @p whole_process is true or isLastThreadFs() holds. Notifies the
+     * server via ClientRequests::exitGroup() and destroys ThreadContext for single-thread exits.
+     *
+     * @param whole_process True for exit_group(2), false for a single thread's exit(2).
      */
     static void exitThread(const bool whole_process);
 
   protected:
     /**
-     * FS variant: at the exit of the process the kernel closes every descriptor, after CAPIO can
-     * tell the server. Each CAPIO descriptor is flushed first, so that its data is on the file
-     * system before the server commits the file, then its close is announced.
+     * @brief Flush and announce close of every tracked CAPIO descriptor on FS-variant exit.
      *
+     * Ensures buffered data reaches the host filesystem via ProcessState::flushFd() before the
+     * server commits each file on ClientRequests::close(), since the kernel closes descriptors
+     * only after CAPIO loses control at process exit.
      */
     static void closeAllFs();
 
     /**
-     * @return whether the calling thread is the last one of the process
+     * @brief Check whether the calling thread is the last remaining thread in the process.
+     *
+     * Inspects the link count of /proc/self/task via Kernel::fstatAt() (a directory with at most
+     * one task subdirectory has st_nlink <= 3).
+     *
+     * @return True if the calling thread is the last thread of the process, false otherwise.
      */
     static bool isLastThreadFs();
 
   public:
     /**
-     * fork. The child becomes a CAPIO client at its first system call that CAPIO handles.
+     * @brief Handle fork(2) on architectures that provide SYS_fork.
      *
-     * @return the result of the fork, or CAPIO_TO_KERNEL where there is no SYS_fork
+     * Invokes Kernel::fork(). In the child process, resets the cached thread ID and defers
+     * ThreadContext setup via ThreadContext::deferSetup(false) without allocating (glibc holds
+     * its malloc lock across fork), so the child connects as a CAPIO client on its first handled
+     * system call.
+     *
+     * @return The child PID in the parent, 0 in the child, a negated errno on failure, or
+     * CAPIO_TO_KERNEL on architectures without SYS_fork.
      */
     static CPResult_t fork();
 
     /**
-     * clone, clone3 and vfork. The kernel runs them: this only notes a child that will run in the
-     * memory of the caller until it execs (a vfork or posix_spawn child), which is no client.
+     * @brief Handle clone(2), clone3(2), and vfork(2) before the kernel runs them.
      *
-     * @param flags the flags of the clone (CLONE_VM for a vfork)
-     * @return CAPIO_TO_KERNEL
+     * Records @p flags via ThreadContext::noteClone() (without allocating or logging) so a child
+     * sharing its parent's address space (CLONE_VM without CLONE_THREAD, such as vfork or
+     * posix_spawn) bypasses CAPIO until exec.
+     *
+     * @param flags The clone flags (CLONE_VM for vfork).
+     * @return Always CAPIO_TO_KERNEL so the kernel executes the call.
      */
     static CPResult_t clone(unsigned long flags);
 
     /**
-     * @param syscall_number a system call
-     * @param arg0 its first argument: the flags of a clone, the arguments of a clone3
-     * @return whether it creates a thread: a clone or clone3 with CLONE_THREAD
+     * @brief Determine whether a system call creates a thread rather than a new process.
+     *
+     * Inspects CLONE_THREAD in @p arg0 for SYS_clone or in `clone_args::flags` for SYS_clone3.
+     *
+     * @param syscall_number The kernel system call number.
+     * @param arg0 The first raw argument (flags for clone, pointer to struct clone_args for
+     * clone3).
+     * @return True if the syscall is clone or clone3 with CLONE_THREAD set, false otherwise.
      */
     static bool isThread(long syscall_number, long arg0);
 
     /**
-     * @param syscall_number a system call
-     * @param arg0 its first argument: the flags of a clone, the arguments of a clone3
-     * @return whether it creates a process: fork, vfork, or a clone or clone3 that is no thread
+     * @brief Determine whether a system call creates a new process.
+     *
+     * Matches SYS_fork, SYS_vfork, and SYS_clone/SYS_clone3 calls without CLONE_THREAD.
+     *
+     * @param syscall_number The kernel system call number.
+     * @param arg0 The first raw argument (flags for clone, pointer to struct clone_args for
+     * clone3).
+     * @return True if the syscall creates a new process, false otherwise.
      */
     static bool createsProcess(long syscall_number, long arg0);
 
     /**
-     * execve. The descriptors and caches are saved for the program that follows.
+     * @brief Handle execve(2) before the kernel replaces the process image.
      *
-     * @return CAPIO_TO_KERNEL: the kernel runs the exec
+     * Refreshes FD_CLOEXEC flags in FileDescriptorTable (removing descriptors closed outside
+     * CAPIO), flushes write and read caches in the memory variant, and writes a descriptor
+     * snapshot keyed by PID via FileDescriptorTable::createSnapshot() for the new program to
+     * restore on startup.
+     *
+     * @return Always CAPIO_TO_KERNEL so the kernel executes execve.
      */
     static CPResult_t execve();
 
     /**
-     * exit, the end of a thread.
+     * @brief Handle exit(2) for a single thread via exitThread(false).
      *
-     * @return CAPIO_TO_KERNEL: the kernel runs the exit
+     * @return Always CAPIO_TO_KERNEL so the kernel terminates the thread.
      */
     static CPResult_t exit();
 
     /**
-     * exit_group, the end of the process.
+     * @brief Handle exit_group(2) for the entire process via exitThread(true).
      *
-     * @return CAPIO_TO_KERNEL: the kernel runs the exit
+     * @return Always CAPIO_TO_KERNEL so the kernel terminates the process.
      */
     static CPResult_t exitGroup();
 
     /**
-     * umask. The kernel runs it, and CAPIO keeps the mask for the files it creates.
+     * @brief Handle umask(2).
      *
-     * @param mask the new mask
-     * @return the previous mask
+     * Updates the kernel umask via Kernel::umask() and records @p mask in ProcessState so files
+     * and directories created in the memory variant apply the current umask.
+     *
+     * @param mask The new file mode creation mask.
+     * @return The previous umask value returned by the kernel.
      */
     static CPResult_t umask(const mode_t mask);
 
     /**
-     * ioctl. The memory variant has none on CAPIO files. The FS variant waits for the commit of the
-     * source of a clone.
+     * @brief Handle ioctl(2).
      *
-     * @param fd the descriptor
-     * @param request the request
-     * @param arg the argument of the request
-     * @return -ENOTTY, or CAPIO_TO_KERNEL
+     * In the FS variant, intercepts FICLONE and FICLONERANGE to wait until the source descriptor
+     * is committed via CapioRead::waitForDataFs() before delegating to the kernel. In the memory
+     * variant, returns -ENOTTY for CAPIO files and CAPIO_TO_KERNEL for non-CAPIO descriptors.
+     *
+     * @param fd The target file descriptor.
+     * @param request The ioctl request code (e.g., FICLONE, FICLONERANGE).
+     * @param arg The raw third argument of ioctl (source fd for FICLONE, pointer to struct
+     * file_clone_range for FICLONERANGE).
+     * @return -ENOTTY for a CAPIO file in the memory variant, or CAPIO_TO_KERNEL otherwise.
      */
     static CPResult_t ioctl(const int fd, const unsigned long request, const long arg);
 
     /**
-     * sync_file_range and sync_file_range2, which only differ in the order of their arguments after
-     * the descriptor. The memory variant does not implement them: its descriptors are of /dev/null,
-     * and the kernel would sync nothing. The FS variant lets the kernel run them, as its
-     * descriptors are real.
+     * @brief Handle sync_file_range(2) and sync_file_range2(2).
      *
-     * @param fd the descriptor
-     * @return CAPIO_TO_KERNEL
-     * @throws CapioUnimplementedException in the memory variant, for a CAPIO descriptor
+     * In the memory variant, CAPIO files back /dev/null and cannot be synced by the kernel, so
+     * this throws CapioUnimplementedException. In the FS variant, descriptors are real files and
+     * the call is delegated to the kernel.
+     *
+     * @param fd The file descriptor to synchronize.
+     * @return CAPIO_TO_KERNEL for non-CAPIO descriptors or in the FS variant.
+     * @throws CapioUnimplementedException In the memory variant when @p fd is a CAPIO file.
      */
     static CPResult_t syncFileRange(const int fd);
 };

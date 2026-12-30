@@ -1,3 +1,8 @@
+/**
+ * @file fd_table.cpp
+ * @brief Implementation of FdTable for StorageManager.
+ */
+
 #include "storage/fd/table.hpp"
 
 #include "calf/StlLogger.h"

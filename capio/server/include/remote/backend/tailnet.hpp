@@ -1,3 +1,13 @@
+/**
+ * @file tailnet.hpp
+ * @brief Private virtual-network server backend (`TailnetBackend`) over Headscale and userspace
+ * WireGuard (`libtailscale`).
+ *
+ * Built only when `CAPIO_ENABLE_TAILNET` is enabled (`CAPIO_HAS_TAILNET`). The underlying
+ * transport (`TailnetNode`, `TailnetIdentity`, and `tailnet_status`) is isolated from server
+ * globals so `capio-tools` can compile and join the same tailnet, while unit tests inject a fake
+ * `TailnetBackend::Transport` without needing a network or `libtailscale`.
+ */
 #ifndef CAPIO_SERVER_REMOTE_BACKEND_TAILNET_HPP
 #define CAPIO_SERVER_REMOTE_BACKEND_TAILNET_HPP
 
@@ -24,172 +34,268 @@
 /**
  * @brief CAPIO remote backend over a private virtual network (Headscale + userspace WireGuard).
  *
- * One thread, the one that calls read_next_request(), polls the listener and every peer. Sends
- * never block: each peer has a queue of frames, so two servers that send each other large files at
- * once cannot deadlock.
+ * One thread—the `RemoteListener` thread calling `read_next_request()`—polls the listener,
+ * wake-up `eventfd`, and every peer connection descriptor with `poll(2)`. Sends never block: each
+ * peer owns an outgoing queue of framed messages (`17-byte header + request + optional file`, up
+ * to 4 GiB per file payload), so two servers sending each other large files simultaneously cannot
+ * deadlock.
  *
- * Each side first sends a hello with its node name and its workflow: a server of another workflow
- * is refused. A peer that stays silent for too long is removed, as a machine that crashes does not
- * close its connections. The frames are described in tailnet_backend.cpp.
+ * Connection establishment follows a deterministic tie-break rule: of any two tailnet servers,
+ * only the one with the lexicographically smaller `tailnet_hostname` keeps an outgoing connection.
+ * The larger-named server waits for the peer to connect, and makes at most one short throwaway
+ * dial (`must_knock()`) once the peer stays online past `Liveness::knock` so WireGuard opens the
+ * tunnel in both directions without waiting for its 5-second retry timer.
+ *
+ * Each side exchanges a hello frame carrying `<node_name>\0<workflow_name>`; peers from a
+ * different workflow are rejected. A dedicated heartbeat thread sends periodic heartbeat frames,
+ * and silent peers exceeding `Liveness::timeout` are removed and reported via
+ * `RemoteReplies::serverLost()`. The backend also exposes `hasNetwork()` / `listenService()` /
+ * `acceptService()` so `ControlService` listens exclusively inside the tailnet.
  */
 class TailnetBackend : public Backend {
   protected:
     /**
-     * @brief Opens the connections that the backend sends its frames on.
+     * @brief Abstract stream transport providing listener, accept, dial, and status operations.
      *
-     * It is a class of its own so that only its implementation depends on libtailscale, and the
-     * tests can use one that needs no network.
+     * Separated from `TailnetBackend` so only `LibtailscaleTransport` (in
+     * `tailnet_libtailscale.cpp`) depends on `TailnetNode` / `libtailscale`, allowing unit tests
+     * to inject an in-process transport without network access.
      *
-     * Every connection is a file descriptor for read(2), write(2) and poll(2), which the backend
-     * closes. listen() is called once; accept(), status() and any number of dial() may run at the
-     * same time. The backend never waits for a dial(), which may still run after leave().
+     * Every returned connection is a file descriptor supporting `read(2)`, `write(2)`, and
+     * `poll(2)`, owned and closed by `TailnetBackend`. `listen()` is called once; `accept()`,
+     * `status()`, and concurrent `dial()` calls may run simultaneously. The backend does not wait
+     * for in-flight `dial()` calls, which may finish after `leave()`.
      */
     class Transport {
       public:
+        /// @brief Destroy the transport.
         virtual ~Transport() = default;
 
-        /// @param port Port that every server of the tailnet listens on
-        /// @return A listener that is readable when a connection can be accepted, or -1
+        /**
+         * @brief Open a listening descriptor on @p port inside the virtual network.
+         * @param port Port that every server of the tailnet listens on.
+         * @return Listener descriptor readable when a connection can be accepted, or `-1`.
+         */
         virtual int listen(unsigned int port) = 0;
 
-        /// @return The connection accepted on @p listener, or -1
+        /**
+         * @brief Accept an incoming connection on @p listener.
+         * @param listener Listener descriptor returned by `listen()`.
+         * @return Accepted connection descriptor, or `-1` on error.
+         */
         virtual int accept(int listener) = 0;
 
-        /// @param host Name of the peer in the tailnet
-        /// @param port Port that @p host listens on
-        /// @return A connection to @p host on @p port, or -1
+        /**
+         * @brief Dial a peer node inside the virtual network.
+         * @param host Name of the peer in the tailnet.
+         * @param port Port that @p host listens on.
+         * @return Connected descriptor to @p host on @p port, or `-1` on failure.
+         */
         virtual int dial(const std::string &host, unsigned int port) = 0;
 
-        /// Leave the network, when the backend stops
+        /// @brief Leave the virtual network when the backend stops.
         virtual void leave() {}
 
         /**
-         * @return The status of the node of this server, see Backend::status()
-         * @throws std::runtime_error If it cannot be read, or the transport has none (the default).
+         * @brief Read the virtual-network status JSON (see `Backend::status()`).
+         * @return Status JSON payload for peer discovery.
+         * @throws std::runtime_error If status cannot be read or the transport has none.
          */
         virtual std::string status() { throw std::runtime_error("this transport has no status"); }
     };
 
-    /// @brief How a peer that is gone without closing its connection is found out
+    /// @brief Timing thresholds used to detect silently vanished peers and open tunnels.
     struct Liveness {
-        /// A peer that got nothing for this long is sent a heartbeat
+        /// @brief Idle send interval after which a heartbeat frame is queued for a peer.
         std::chrono::milliseconds heartbeat{3000};
-        /// A peer that sent nothing, not even heartbeats, for this long is removed
+        /// @brief Idle receive duration after which a silent peer is dropped as dead.
         std::chrono::milliseconds timeout{15000};
-        /// How long to wait for a peer to connect before must_knock() returns true
+        /// @brief Delay before `must_knock()` authorizes one short dial to open a WireGuard
+        /// tunnel.
         std::chrono::milliseconds knock{1500};
     };
 
-    /// Workflow of this server: only the servers of the same one are peers
+    /// @brief Workflow name of this server; peers advertising a different workflow are refused.
     std::string workflow_name;
 
   private:
-    /// The Transport of the server, over a TailnetNode (defined in tailnet_libtailscale.cpp)
+    /// @brief Production `Transport` backed by `TailnetNode` (defined in
+    /// `tailnet_libtailscale.cpp`).
     class LibtailscaleTransport;
 
-    /// @brief A connection to a peer, with the state of the frame being read and the frames to
-    /// write
+    /**
+     * @brief State of a single non-blocking peer connection, including partial frame buffers and
+     * liveness timestamps.
+     */
     struct Connection {
-        int fd = -1;
-        /// Name of the peer in the tailnet, when this side dialed it
+        int fd = -1; ///< Non-blocking connection file descriptor.
+        /// @brief Tailnet host dialed when this server initiated the connection (empty if
+        /// incoming).
         std::string dialed_host;
-        /// CAPIO node name of the peer, known after its hello frame
+        /// @brief CAPIO node name learned from the peer's hello frame (empty until verified).
         std::string peer;
-        std::vector<unsigned char> rx;
-        size_t rx_have = 0;
-        std::deque<std::vector<unsigned char>> tx;
+        std::vector<unsigned char> rx; ///< Receive buffer sized for the current header or frame.
+        size_t rx_have = 0;            ///< Number of valid bytes currently buffered in `rx`.
+        std::deque<std::vector<unsigned char>> tx; ///< Outgoing queue of complete wire frames.
+        /// @brief Bytes already written from `tx.front()`.
         size_t tx_offset                            = 0;
-        /// When something was last received from the peer, and last written to it
+        /// @brief Monotonic timestamp of the most recent successful read from the peer.
         std::chrono::steady_clock::time_point heard = std::chrono::steady_clock::now();
+        /// @brief Monotonic timestamp of the most recent successful write to the peer.
         std::chrono::steady_clock::time_point told  = std::chrono::steady_clock::now();
     };
 
-    /// @brief A frame that was received and not yet returned by read_next_request()
+    /// @brief Decoded request frame (with optional attached file payload) awaiting dispatch.
     struct ReadyFrame {
-        std::string source;
-        std::string request;
-        std::vector<unsigned char> file;
+        std::string source;              ///< CAPIO node name of the peer that sent the frame.
+        std::string request;             ///< Textual request string (`<code> <content>`).
+        std::vector<unsigned char> file; ///< Attached file payload (empty for request-only).
     };
 
-    /// @brief What a thread that dials shares with the backend, which may be gone when the dial
-    /// ends
+    /// @brief Shared lifetime handle allowing detached dial threads to report results safely after
+    /// backend destruction.
     struct Dials {
-        std::mutex lock;
-        TailnetBackend *owner; ///< the backend, nullptr once it is gone
+        std::mutex lock;       ///< Protects `owner` against destruction races.
+        TailnetBackend *owner; ///< Owning backend, reset to `nullptr` in `~TailnetBackend()`.
     };
 
-    /// Shared with the threads that dial
-    std::shared_ptr<Transport> transport;
-    std::shared_ptr<Dials> dials;
-    const unsigned int port;
-    const std::string tailnet_hostname;
-    const std::string advertisement_token;
-    const Liveness liveness;
+    std::shared_ptr<Transport> transport;  ///< Underlying virtual-network transport shared with
+                                           ///< detached dial threads.
+    std::shared_ptr<Dials> dials;          ///< Lifetime coordination block for dial threads.
+    const unsigned int port;               ///< Tailnet port on which every CAPIO server listens.
+    const std::string tailnet_hostname;    ///< This server's DNS name inside the tailnet.
+    const std::string advertisement_token; ///< Discovery token (`"tailnet:<host>:<port>"`).
+    const Liveness liveness;               ///< Heartbeat, timeout, and knock timing configuration.
 
-    std::atomic_bool continue_execution{true};
-    int listener = -1;
-    int wake_fd  = -1;
+    std::atomic_bool continue_execution{true}; ///< Cleared on `shutdown()`/`interrupt()`.
+    int listener = -1;                         ///< Tailnet listener descriptor.
+    int wake_fd  = -1;                         ///< Non-blocking `eventfd` waking `poll(2)`.
 
-    /// Protects the connections and everything below
-    std::mutex lock;
-    std::vector<std::unique_ptr<Connection>> connections;
-    /// Hosts that a thread is dialing
-    std::set<std::string> dialing;
-    /// @brief A host that should connect to this server, and has not done so yet
+    std::mutex lock;                                      ///< Protects all mutable state below.
+    std::vector<std::unique_ptr<Connection>> connections; ///< Active peer connections.
+    std::set<std::string> dialing;                        ///< Tailnet hosts currently being dialed.
+
+    /// @brief Tracking record for a smaller-named peer expected to initiate a connection to us.
     struct Awaited {
-        std::chrono::steady_clock::time_point first; ///< When it was first seen online
-        std::chrono::steady_clock::time_point last;  ///< When it was last seen online
-        bool knocked;                                ///< Whether must_knock() returned true
+        std::chrono::steady_clock::time_point first; ///< When the peer was first seen online.
+        std::chrono::steady_clock::time_point last;  ///< When the peer was most recently seen.
+        bool knocked;                                ///< Whether `must_knock()` already fired.
     };
-    /// The hosts that should connect to this server, by name
+    /// @brief Smaller-named peers awaited to connect to this server, keyed by tailnet host.
     std::map<std::string, Awaited> awaited;
-    /// Hosts that do not answer, and servers of other workflows, that the user was told of
+    /// @brief Unresponsive hosts and foreign-workflow peers already logged once to avoid spam.
     std::set<std::string> reported;
+    /// @brief FIFO queue of decoded frames ready for `read_next_request()`.
     std::deque<ReadyFrame> ready;
-    /// Peers whose connection was removed, until read_next_request() tells the server
+    /// @brief Removed peer names awaiting `RemoteReplies::serverLost()` on the listener thread.
     std::vector<std::string> lost;
+    /// @brief Frame currently being handled on the listener thread (owns any file payload for
+    /// `recv_file()`).
     std::optional<ReadyFrame> pending_file;
 
-    /// Sends the heartbeats: the listening thread may be busy with a request for a while
+    /// @brief Background thread sending periodic heartbeats while the listener may be busy.
     std::thread heartbeat_thread;
+    /// @brief Condition variable waking `heartbeat_thread` immediately on `shutdown()`.
     std::condition_variable stopping;
 
+    /// @brief Periodically enqueue heartbeat frames on idle connections until `shutdown()`.
     void send_heartbeats();
+
+    /**
+     * @brief Build a framed message and enqueue it on @p target's transmit queue.
+     * @param type Wire frame type (`TYPE_REQUEST`, `TYPE_REQUEST_WITH_FILE`, etc.).
+     * @param message Request bytes.
+     * @param message_len Byte count of @p message.
+     * @param file Optional file payload buffer (or `nullptr`).
+     * @param file_len Byte count of @p file.
+     * @param target Destination CAPIO node name.
+     */
     void send_frame(unsigned char type, const char *message, size_t message_len, const char *file,
                     size_t file_len, const std::string &target);
-    Connection *find_peer(const std::string &peer);
-    /// A dial of @p host ended, with the connection @p fd, or -1
-    /// @param host Name of the host
-    /// @param fd The connection
-    /// @param connects false if the dial was only made to open the tunnel, see must_knock()
-    void dialed(const std::string &host, int fd, bool connects);
+
     /**
-     * @brief Whether to open a short connection to a host that should connect to this server.
+     * @brief Locate a verified peer connection by CAPIO node name (caller holds `lock`).
+     * @param peer CAPIO node name to find.
+     * @return Pointer to the matching `Connection`, or `nullptr` if not connected.
+     */
+    Connection *find_peer(const std::string &peer);
+
+    /**
+     * @brief Complete an asynchronous dial attempt initiated by `connect_to()`.
+     * @param host Tailnet name of the peer that was dialed.
+     * @param fd Connected file descriptor, or `-1` if dialing failed or was a knock-only dial.
+     * @param connects `true` for a real outgoing connection, `false` for a tunnel-opening knock
+     * (see `must_knock()`).
+     */
+    void dialed(const std::string &host, int fd, bool connects);
+
+    /**
+     * @brief Decide whether to perform one short throwaway dial to open a WireGuard tunnel to a
+     * peer that is supposed to connect to this server.
      *
-     * The first packets between two new nodes are often lost, and WireGuard then waits 5 seconds
-     * before it tries again. An attempt from this side opens the tunnel for both.
+     * Initial UDP packets between two newly joined nodes can be dropped, causing WireGuard to wait
+     * 5 seconds before retrying. A single outbound knock after `Liveness::knock` opens the tunnel
+     * in both directions.
      *
-     * @param host Name of the host, which the discovery has just reported as online
-     * @return true once each time the host comes online, if it has not connected within
-     * Liveness::knock
+     * @param host Tailnet hostname just reported as online by discovery.
+     * @return `true` once per online episode once @p host has remained unconnected for
+     * `Liveness::knock`.
      */
     bool must_knock(const std::string &host);
+
+    /**
+     * @brief Wrap a newly accepted or dialed descriptor in a `Connection`, queue our hello frame,
+     * and wake the listener loop (caller holds `lock`).
+     * @param fd Connected descriptor.
+     * @param dialed_host Tailnet hostname if dialed by this server, or empty if accepted.
+     */
     void add_connection(int fd, std::string dialed_host);
-    /// Only the listening thread may call it
-    /// @param connection The connection, which is destroyed
-    /// @param reason Why, for the user
+
+    /**
+     * @brief Close and destroy a peer connection and record its node name in `lost`.
+     *
+     * Must be called only on the listener thread while holding `lock`.
+     *
+     * @param connection Connection to remove and destroy.
+     * @param reason Human-readable reason logged for the user.
+     */
     void remove_connection(Connection *connection, const std::string &reason);
+
+    /// @brief Signal `wake_fd` so `poll(2)` in `read_next_request()` returns immediately.
     void wake();
-    /// @return false if the connection must be removed
+
+    /**
+     * @brief Drain available bytes from @p connection and decode any complete frames (caller holds
+     * `lock`).
+     * @param connection Connection to read from.
+     * @return `true` if the connection stays healthy, or `false` if closed or invalid.
+     */
     bool read_from(Connection &connection);
+
+    /**
+     * @brief Flush queued transmit frames on @p connection without blocking (caller holds `lock`).
+     * @param connection Connection to write to.
+     * @return `true` if the connection stays healthy, or `false` on a fatal write error.
+     */
     bool write_to(Connection &connection);
+
+    /**
+     * @brief Validate and process all complete wire frames currently buffered in @p connection's
+     * receive buffer (caller holds `lock`).
+     * @param connection Connection whose `rx` buffer was updated.
+     * @return `true` on success, or `false` on protocol/workflow mismatch or duplicate peer.
+     */
     bool decode_frames(Connection &connection);
 
     /**
-     * @brief Join a Headscale tailnet with libtailscale, without root and without a TUN device.
-     * @return The transport of the node, which leaves the tailnet when it is destroyed
-     * @throws std::runtime_error If the node cannot join, or libtailscale is not compiled in.
-     * @see the constructor for the parameters
+     * @brief Join a Headscale tailnet via `libtailscale` without root or a TUN device.
+     * @param control_url URL of the Headscale coordination server.
+     * @param auth_key Pre-auth key, or empty string for interactive login URL authentication.
+     * @param hostname Name of this server node in the tailnet.
+     * @param state_dir Base directory for persistent per-server identity state.
+     * @return `Transport` owning the `TailnetNode`, which leaves the tailnet on destruction.
+     * @throws std::runtime_error If joining fails or `CAPIO_TAILNET_LIBTAILSCALE` is not compiled
+     * in.
      */
     static std::unique_ptr<Transport> joinTailnet(const std::string &control_url,
                                                   const std::string &auth_key,
@@ -198,74 +304,152 @@ class TailnetBackend : public Backend {
 
   protected:
     /**
-     * @brief A backend over the connections of @p transport, for the tests.
-     * @param transport Source of the connections
-     * @param tailnet_hostname Name of this server in the tailnet, which peers dial
-     * @param port Port on which every server listens
-     * @param liveness When a silent peer is removed
-     * @throws std::runtime_error If the listener cannot be created.
+     * @brief Construct a backend over an injected @p transport (used by unit tests and delegating
+     * production constructor).
+     * @param transport Source of virtual-network connections and status.
+     * @param tailnet_hostname Name of this server in the tailnet, which peers dial.
+     * @param port Port on which every server listens.
+     * @param liveness Heartbeat, timeout, and knock timing parameters.
+     * @throws std::runtime_error If the listener or wake-up `eventfd` cannot be created.
      */
     TailnetBackend(std::unique_ptr<Transport> transport, std::string tailnet_hostname,
                    unsigned int port, Liveness liveness);
 
   public:
     /**
-     * @brief Create the backend of the server, which exits if the node cannot join the tailnet.
+     * @brief Create the global `TailnetBackend` from server configuration and assign it to
+     * `backend`, exiting on configuration or join failure.
      * @param configuration Resolved server settings.
      */
     static void make(const RuntimeConfiguration &configuration);
 
     /**
-     * @brief A backend over a node that joins a Headscale tailnet with libtailscale.
-     * @param control_url URL of Headscale
-     * @param auth_key Pre-auth key. Empty: the node logs in by a URL, which is printed, and keeps
-     * its identity for the next start.
-     * @param tailnet_hostname Name of this server in the tailnet, which peers dial
-     * @param state_dir Directory where the node keeps its identity, see TailnetIdentity
-     * @param port Port on which every server listens
-     * @throws std::runtime_error If the node cannot join, or libtailscale is not compiled in.
+     * @brief Join a Headscale tailnet with `libtailscale` and start listening for CAPIO peers.
+     * @param control_url URL of the Headscale coordination server.
+     * @param auth_key Pre-auth key (ephemeral node), or empty string to authenticate via a
+     * printed login URL and keep the identity across restarts.
+     * @param tailnet_hostname Name of this server in the tailnet, which peers dial.
+     * @param state_dir Base directory where the node keeps its identity (see `TailnetIdentity`).
+     * @param port Port on which every server listens.
+     * @throws std::runtime_error If the node cannot join or `libtailscale` is not compiled in.
      */
     TailnetBackend(const std::string &control_url, const std::string &auth_key,
                    const std::string &tailnet_hostname, const std::string &state_dir,
                    unsigned int port);
 
+    /// @brief Stop heartbeats and polling, detach pending dials, close sockets, and leave the
+    /// tailnet.
     ~TailnetBackend() override;
 
-    /// Make read_next_request() return an empty request; it can be called from any thread
+    /// @brief Stop the listener loop and wake `read_next_request()` from any thread.
     void shutdown();
 
+    /**
+     * @brief Interrupt `read_next_request()` by calling `shutdown()`.
+     * @return Always `true`.
+     */
     bool interrupt() override;
 
+    /**
+     * @brief Poll the listener and peer sockets until a request frame is ready or shutdown occurs.
+     *
+     * Also drains `lost` via `RemoteReplies::serverLost()` outside `lock`, accepts incoming
+     * connections, expires silent peers beyond `Liveness::timeout`, and flushes queued writes.
+     *
+     * @return Decoded `RemoteRequest`, or an empty request once stopped.
+     */
     RemoteRequest read_next_request() override;
 
-    /// Peers are found by the discovery service, which calls connect_to()
+    /// @brief Start `DiscoveryService` to discover tailnet peers and feed them to `connect_to()`.
     void handshake_servers() override;
 
+    /**
+     * @brief Return a snapshot of this server's node name and all verified peer node names.
+     * @return Set of connected CAPIO server node names.
+     */
     const std::set<std::string> get_nodes() override;
 
+    /**
+     * @brief Check whether @p server is this node or has a verified active connection.
+     * @param server CAPIO node name to check.
+     * @return `true` if @p server is connected.
+     */
     bool isConnected(const std::string &server) override;
 
+    /**
+     * @brief Return the tailnet node status JSON from the underlying transport.
+     * @return JSON string from Tailscale's local status API.
+     * @throws std::runtime_error If the transport cannot provide status.
+     */
     std::string status() override { return transport->status(); }
 
+    /**
+     * @brief Report that `TailnetBackend` runs on its own virtual network.
+     * @return Always `true`.
+     */
     [[nodiscard]] bool hasNetwork() const override { return true; }
 
-    /// @brief Listen on @p port of the tailnet, with the transport of the backend
+    /**
+     * @brief Listen on @p port inside the tailnet using the backend's transport.
+     * @param port Service port inside the tailnet.
+     * @return Listener descriptor, or `-1` on error.
+     */
     int listenService(unsigned int port) override { return transport->listen(port); }
 
-    /// @brief Accept a connection on a listener of listenService()
+    /**
+     * @brief Accept a connection on a listener returned by `listenService()`.
+     * @param listener Listener descriptor returned by `listenService()`.
+     * @return Accepted connection descriptor, or `-1` on error.
+     */
     int acceptService(int listener) override { return transport->accept(listener); }
 
+    /**
+     * @brief Validate and enqueue a request-only frame for @p target.
+     * @param message Non-null serialized request buffer.
+     * @param message_len Byte length in `[1, CAPIO_SERVER_REQUEST_MAX_SIZE]`.
+     * @param target Destination CAPIO node name.
+     * @throws std::invalid_argument If @p message is null or @p message_len is out of range.
+     */
     void send_request(const char *message, int message_len, const std::string &target) override;
 
+    /**
+     * @brief Validate and enqueue a combined request-and-file frame for @p target.
+     * @param message Non-null serialized request buffer.
+     * @param message_len Byte length in `[1, CAPIO_SERVER_REQUEST_MAX_SIZE]`.
+     * @param shm Payload buffer (must be non-null when @p nbytes is positive).
+     * @param nbytes Payload size in `[0, max_file_transfer_size()]`.
+     * @param target Destination CAPIO node name.
+     * @throws std::invalid_argument If arguments are null or exceed transfer limits.
+     */
     void send_file(const char *message, int message_len, char *shm, long int nbytes,
                    const std::string &target) override;
 
+    /**
+     * @brief Copy the file payload associated with the current `read_next_request()` frame into
+     * @p shm.
+     * @param shm Writable destination buffer of at least @p bytes_expected bytes.
+     * @param bytes_expected Exact expected payload byte count.
+     * @param source Expected CAPIO node name of the sender.
+     * @throws std::invalid_argument If @p shm is null or @p bytes_expected is negative.
+     * @throws std::runtime_error If no matching pending file payload is available.
+     */
     void recv_file(char *shm, long int bytes_expected, const std::string &source) override;
 
+    /**
+     * @brief Return the maximum file payload accepted in a single tailnet frame (4 GiB).
+     * @return Maximum payload size in bytes.
+     */
     long int max_file_transfer_size() const override;
 
-    /// Starts the connection, and does not wait for it
-    /// @param target_token "tailnet:<tailnet host>:<port>"
+    /**
+     * @brief Initiate a non-blocking background dial (or tunnel-opening knock) to a discovered
+     * peer.
+     *
+     * Only the peer with the smaller `tailnet_hostname` establishes a persistent connection; the
+     * larger-named peer waits and performs at most one throwaway knock via `must_knock()`.
+     *
+     * @param target_token Peer token formatted as `"tailnet:<tailnet host>:<port>"`.
+     */
     void connect_to(const std::string &target_token) override;
 };
 

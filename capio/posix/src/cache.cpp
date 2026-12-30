@@ -1,3 +1,8 @@
+/**
+ * @file cache.cpp
+ * @brief Implementation of `WriteCache`, `ReadCache`, `ConsentRequestCache`, `ReadCacheFS`, and
+ * `Cache`.
+ */
 #include "utils/cache.hpp"
 
 #include <algorithm>

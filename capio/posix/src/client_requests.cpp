@@ -1,3 +1,7 @@
+/**
+ * @file client_requests.cpp
+ * @brief Implementation of `ClientRequests` IPC serialization and shared-memory transport.
+ */
 #include "utils/client_requests.hpp"
 
 #include <cstdarg>

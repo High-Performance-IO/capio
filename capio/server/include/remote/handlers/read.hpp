@@ -1,3 +1,16 @@
+/**
+ * @file read.hpp
+ * @brief Server-to-server handlers for remote `read` and `getdents` requests and replies.
+ *
+ * On the home node, `remote_read_handler()` dispatches to `handle_remote_read()` on the
+ * `RemoteListener` thread: if the requested data is ready (file committed, or firable and bytes
+ * already stored), it replies immediately via `serve_remote_read()` (capped at
+ * `Backend::max_file_transfer_size()`); otherwise it acquires a `CapioFileGuard` and spawns a
+ * `ThreadManager` waiter running `wait_for_data()`. On the requesting server,
+ * `remote_read_reply_handler()` runs on the `RemoteListener` thread, resolves the `RemoteReplies`
+ * ID, stores the received bytes in the local replica, advances the file offset, and wakes the
+ * blocked client.
+ */
 #ifndef CAPIO_SERVER_REMOTE_HANDLERS_READ_HPP
 #define CAPIO_SERVER_REMOTE_HANDLERS_READ_HPP
 
@@ -16,15 +29,16 @@
 #include "utils/thread_manager.hpp"
 
 /**
- * @brief Serve a read using a file kept alive by the caller
- * @param c_file file to read
- * @param dest destination server
- * @param tid client thread
- * @param fd client descriptor
- * @param count requested byte count
- * @param offset requested file offset
- * @param complete whether the file is committed
- * @param is_getdents whether this is a directory listing
+ * @brief Serve a remote read from a `CapioFile` kept alive by the caller, capping payload size at
+ * `Backend::max_file_transfer_size()`.
+ * @param c_file File to read on its home node.
+ * @param dest Node name of the requesting peer server.
+ * @param tid `RemoteReplies` correlation ID echoed back to @p dest.
+ * @param fd Client file descriptor echoed back to @p dest.
+ * @param count Byte count originally requested by the client.
+ * @param offset Byte offset to read from.
+ * @param complete `true` if @p c_file is committed.
+ * @param is_getdents `true` if serving a directory listing (`getdents`).
  */
 inline void serve_remote_read(const CapioFile &c_file, const std::string &dest, int tid, int fd,
                               off64_t count, off64_t offset, bool complete, bool is_getdents) {
@@ -47,15 +61,15 @@ inline void serve_remote_read(const CapioFile &c_file, const std::string &dest, 
 }
 
 /**
- * @brief Resolve a path and serve a remote read
- * @param path virtual path of the file
- * @param dest destination server
- * @param tid client thread
- * @param fd client descriptor
- * @param count requested byte count
- * @param offset requested file offset
- * @param complete whether the file is committed
- * @param is_getdents whether this is a directory listing
+ * @brief Resolve @p path in `StorageManager` and serve a remote read via `serve_remote_read()`.
+ * @param path Virtual path of the file on this home node.
+ * @param dest Node name of the requesting peer server.
+ * @param tid `RemoteReplies` correlation ID echoed back to @p dest.
+ * @param fd Client file descriptor echoed back to @p dest.
+ * @param count Byte count originally requested by the client.
+ * @param offset Byte offset to read from.
+ * @param complete `true` if the file is committed.
+ * @param is_getdents `true` if serving a directory listing (`getdents`).
  */
 inline void serve_remote_read(const std::filesystem::path &path, const std::string &dest, int tid,
                               int fd, off64_t count, off64_t offset, bool complete,
@@ -64,6 +78,22 @@ inline void serve_remote_read(const std::filesystem::path &path, const std::stri
                       is_getdents);
 }
 
+/**
+ * @brief Deliver newly received read or `getdents` data from the local replica to the blocked
+ * local client.
+ *
+ * Runs on the `RemoteListener` thread after `handle_remote_read_reply()` populates the local
+ * `CapioFile` buffer. Updates the descriptor offset before replying so the client cannot close
+ * @p fd before the new offset is persisted.
+ *
+ * @param tid Thread ID of the blocked local client.
+ * @param fd Client file descriptor.
+ * @param count Byte count requested by the client.
+ * @param file_size Total stored size reported by the home node.
+ * @param nbytes Number of bytes received from the home node.
+ * @param complete `true` if the home node reported the file as committed.
+ * @param is_getdents `true` to format and send `linux_dirent64` entries, `false` for raw data.
+ */
 inline void handle_read_reply(int tid, int fd, long count, off64_t file_size, off64_t nbytes,
                               bool complete, bool is_getdents) {
     START_LOG(
@@ -100,17 +130,21 @@ inline void handle_read_reply(int tid, int fd, long count, off64_t file_size, of
     }
 }
 
-/// @brief Wait with a guard, then serve a read by path
-/// @param path virtual path of the file
-/// @param dest destination server
-/// @param tid client thread
-/// @param fd client descriptor
-/// @param count requested byte count
-/// @param offset requested file offset
-/// @param wanted bytes needed from a streaming read
-/// @param is_getdents whether this is a directory listing
-/// @param streams whether to wait for data instead of commit
-/// @param guarded_file guard that keeps the file alive during the wait
+/**
+ * @brief Block on a `ThreadManager` waiter using @p guarded_file until data or commit is ready,
+ * then reset the guard, re-resolve @p path, and reply to @p dest.
+ * @param path Virtual path of the file on this home node.
+ * @param dest Node name of the requesting peer server.
+ * @param tid `RemoteReplies` correlation ID echoed back to @p dest.
+ * @param fd Client file descriptor echoed back to @p dest.
+ * @param count Byte count originally requested by the client.
+ * @param offset Byte offset to read from.
+ * @param wanted Minimum byte count required before a streaming read wakes.
+ * @param is_getdents `true` if serving a directory listing (`getdents`).
+ * @param streams `true` to wait for `offset + wanted` bytes (`waitForData()`), `false` to wait
+ * for full commit (`waitForCommit()`).
+ * @param guarded_file Guard keeping the `CapioFile` alive during the wait; reset before lookup.
+ */
 inline void wait_for_data(const std::filesystem::path &path, const std::string &dest, int tid,
                           int fd, off64_t count, off64_t offset, off64_t wanted, bool is_getdents,
                           bool streams, CapioFileGuard &guarded_file) {
@@ -139,16 +173,17 @@ inline void wait_for_data(const std::filesystem::path &path, const std::string &
 }
 
 /**
- * @brief Blocking compatibility wrapper for wait_for_data()
- * @param path virtual path of the file
- * @param dest destination server
- * @param tid client thread
- * @param fd client descriptor
- * @param count requested byte count
- * @param offset requested file offset
- * @param wanted bytes needed from a streaming read
- * @param is_getdents whether this is a directory listing
- * @param streams whether to wait for data instead of commit
+ * @brief Blocking compatibility wrapper that creates a `CapioFileGuard` and delegates to
+ * `wait_for_data()`.
+ * @param path Virtual path of the file on this home node.
+ * @param dest Node name of the requesting peer server.
+ * @param tid `RemoteReplies` correlation ID echoed back to @p dest.
+ * @param fd Client file descriptor echoed back to @p dest.
+ * @param count Byte count originally requested by the client.
+ * @param offset Byte offset to read from.
+ * @param wanted Minimum byte count required before a streaming read wakes.
+ * @param is_getdents `true` if serving a directory listing (`getdents`).
+ * @param streams `true` to wait for data instead of commit.
  */
 inline void wait_for_data(const std::filesystem::path &path, const std::string &dest, int tid,
                           int fd, off64_t count, off64_t offset, off64_t wanted, bool is_getdents,
@@ -162,17 +197,19 @@ inline void wait_for_data(const std::filesystem::path &path, const std::string &
 }
 
 /**
- * @brief Serve a read of another server, at once or when the file allows it
- * @param path virtual path of the file
- * @param source source server
- * @param tid client thread
- * @param fd client descriptor
- * @param count requested byte count
- * @param offset requested file offset
- * @param flags remote read flags
+ * @brief Serve a peer's `CAPIO_SERVER_REQUEST_READ` immediately on the `RemoteListener` thread or
+ * offload blocking waits to a `ThreadManager` waiter.
  *
- * A file that is not firable is held until its commit, except from its producers and from
- * directory listings.
+ * A non-firable file is held until commit, except when requested by one of its producers
+ * (`REMOTE_READ_BY_PRODUCER`) or as a directory listing (`REMOTE_READ_GETDENTS`).
+ *
+ * @param path Virtual path of the file on this home node.
+ * @param source Node name of the requesting peer server.
+ * @param tid `RemoteReplies` correlation ID echoed back in the reply.
+ * @param fd Client file descriptor echoed back in the reply.
+ * @param count Requested byte count.
+ * @param offset Starting byte offset.
+ * @param flags Bitmask of `REMOTE_READ_GETDENTS` and `REMOTE_READ_BY_PRODUCER`.
  */
 inline void handle_remote_read(const std::filesystem::path &path, const std::string &source,
                                int tid, int fd, off64_t count, off64_t offset, int flags) {
@@ -207,6 +244,22 @@ inline void handle_remote_read(const std::filesystem::path &path, const std::str
     }
 }
 
+/**
+ * @brief Receive the binary payload of a `CAPIO_SERVER_REQUEST_READ_REPLY` into the local replica
+ * and answer the waiting client via `handle_read_reply()`.
+ *
+ * Runs on the `RemoteListener` thread immediately after `remote_read_reply_handler()` resolves
+ * the client thread ID from `RemoteReplies`.
+ *
+ * @param source Home node name that sent the payload.
+ * @param tid Thread ID of the blocked local client.
+ * @param fd Client file descriptor.
+ * @param count Requested byte count.
+ * @param nbytes Number of payload bytes attached by @p source.
+ * @param file_size Total stored file size on @p source.
+ * @param complete `true` if the file is committed on @p source.
+ * @param is_getdents `true` if this reply answers a directory listing.
+ */
 inline void handle_remote_read_reply(const std::string &source, int tid, int fd, off64_t count,
                                      off64_t nbytes, off64_t file_size, bool complete,
                                      bool is_getdents) {
@@ -226,7 +279,14 @@ inline void handle_remote_read_reply(const std::string &source, int tid, int fd,
     handle_read_reply(tid, fd, count, file_size, nbytes, complete, is_getdents);
 }
 
-/// "<id> <fd> <count> <offset> <REMOTE_READ_* flags> <path>", where the id is for the reply
+/**
+ * @brief Parse and dispatch `CAPIO_SERVER_REQUEST_READ` on the `RemoteListener` thread.
+ *
+ * Wire content: `"<id> <fd> <count> <offset> <flags> <path>"`, where `<id>` is the requester's
+ * `RemoteReplies` correlation ID and `<flags>` combines `REMOTE_READ_*` bits.
+ *
+ * @param request Decoded remote read request from a peer server.
+ */
 inline void remote_read_handler(const RemoteRequest &request) {
     int tid, fd, flags, path_start = 0;
     off64_t count, offset;
@@ -239,7 +299,15 @@ inline void remote_read_handler(const RemoteRequest &request) {
                        offset, flags);
 }
 
-/// "<id> <fd> <count> <bytes sent> <file size> <complete> <is getdents>", and the bytes
+/**
+ * @brief Parse and dispatch `CAPIO_SERVER_REQUEST_READ_REPLY` on the `RemoteListener` thread.
+ *
+ * Wire content: `"<id> <fd> <count> <nbytes> <file_size> <complete> <is_getdents>"`, followed by
+ * `<nbytes>` of binary payload. If `<id>` is no longer registered in `RemoteReplies` (for example
+ * after a server-loss error or client exit), drains the payload with `discard_file()`.
+ *
+ * @param request Decoded remote read reply from the file's home node.
+ */
 inline void remote_read_reply_handler(const RemoteRequest &request) {
     const std::string &dest = request.get_source();
     off64_t count, nbytes, file_size;

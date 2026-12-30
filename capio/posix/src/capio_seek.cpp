@@ -1,3 +1,8 @@
+/**
+ * @file capio_seek.cpp
+ * @brief Implementation of CapioSeek for the lseek system call.
+ */
+
 #include "handlers/capio_seek.hpp"
 
 #include <fcntl.h>

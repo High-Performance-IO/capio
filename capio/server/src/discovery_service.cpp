@@ -1,3 +1,7 @@
+/**
+ * @file discovery_service.cpp
+ * @brief `DiscoveryService` factory and lifecycle coordination implementation.
+ */
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
@@ -35,7 +39,7 @@ DiscoveryService::DiscoveryService(std::unique_ptr<DiscoveryInterface> discovery
       discovery_interface(std::move(discovery_backend)) {}
 
 DiscoveryService::~DiscoveryService() {
-    // if destructor is called before stop(), then stop the the service first.
+    // If destructor is called before stop(), stop the discovery interface first.
     discovery_interface->stop();
 }
 

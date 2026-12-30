@@ -1,3 +1,8 @@
+/**
+ * @file client_request_manager.cpp
+ * @brief Implementation of ClientRequestManager's static dispatch table and serialized request
+ * loop.
+ */
 #include "client-manager/request.hpp"
 
 #include <array>
@@ -18,6 +23,10 @@
 
 namespace {
 
+/**
+ * @brief Build the compile-time dispatch table mapping each `CAPIO_REQUEST_*` code to its handler.
+ * @return array of `CAPIO_NR_REQUESTS` handler function pointers indexed by request code
+ */
 constexpr std::array<CSHandler_t, CAPIO_NR_REQUESTS> build_request_handlers_table() {
     std::array<CSHandler_t, CAPIO_NR_REQUESTS> _request_handlers{0};
 
@@ -57,12 +66,13 @@ constexpr std::array<CSHandler_t, CAPIO_NR_REQUESTS> build_request_handlers_tabl
     return _request_handlers;
 }
 
+/// @brief Compile-time dispatch table mapping each `CAPIO_REQUEST_*` code to its handler.
 constexpr std::array<CSHandler_t, CAPIO_NR_REQUESTS> request_handlers =
     build_request_handlers_table();
 
-/// @brief Held while a request is handled, and for good once the server stops (see stop())
+/// @brief Held while a request is being handled, and acquired permanently by `stop()` on teardown.
 std::timed_mutex handling;
-/// @brief The thread handling a request, 0 if none
+/// @brief Thread ID currently executing a client request handler, or `0` when idle.
 std::atomic<pid_t> handler_thread{0};
 
 } // namespace

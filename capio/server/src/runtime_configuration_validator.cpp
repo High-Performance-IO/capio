@@ -1,3 +1,7 @@
+/**
+ * @file runtime_configuration_validator.cpp
+ * @brief Implementation of RuntimeConfigurationValidator type/range checks and secret masking.
+ */
 #include "utils/runtime_configuration/validator.hpp"
 
 #include "calf/StdOutLogger.h"

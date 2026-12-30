@@ -1,74 +1,109 @@
+/**
+ * @file descriptor_object.hpp
+ * @brief Polymorphic base class for descriptors tracked in `FileDescriptorTable`.
+ */
 #ifndef CAPIO_POSIX_UTILS_DESCRIPTOR_OBJECT_HPP
 #define CAPIO_POSIX_UTILS_DESCRIPTOR_OBJECT_HPP
 
 #include <memory>
 
 /**
- * What a descriptor of the FileDescriptorTable stands for: a CAPIO file (FileObject), or something
- * else that CAPIO serves (e.g. an io_uring ring). The table keeps the object with the descriptor,
- * so that close, close_range, dup, fork and exec treat every descriptor alike, and whoever needs
- * what only one kind has asks the table (see FileDescriptorTable::isFile) or casts the object.
+ * @brief Base class for an entry stored in `FileDescriptorTable`.
  *
- * Each descriptor has an object of its own, also a copy made by dup: its number, its status flags
- * and whether it closes on exec are properties of the descriptor, and are kept here. What the
- * copies share (the offset of a file, the state of a ring) is up to the class: see duplicate.
+ * Represents either a CAPIO file (`FileObject`) or another CAPIO-tracked resource such as an
+ * `io_uring` instance (`CapioRing`). Storing all tracked descriptors under a common base allows
+ * descriptor-level operations (`close`, `close_range`, `dup`, `fcntl`, `fork`, and `exec`) to
+ * handle every entry uniformly, while file-specific handlers query `FileDescriptorTable::isFile()`
+ * or cast the retrieved object to its concrete subtype.
  *
- * The table holds the objects as DescriptorObject, and gets back to the kind with
- * std::dynamic_pointer_cast (to FileObject, in the table's source file). This is on purpose:
- * - the base class stays free of what only one kind has (a path, an offset, a ring), and a new kind
- *   needs no change here;
- * - the cast is checked at run time, so an object of another kind gives nullptr, which is how
- *   isFile and findPath tell it, and never a wrong file;
- * - it needs run-time type information and a virtual base (the destructor is), and costs one type
- *   comparison per call, which is nothing next to the lock the table takes.
- * Whoever outside the table needs a kind asks object and casts it the same way, e.g. the ring PR
- * for its ring; a file is always asked through the table (path, offset, size, isFile).
+ * Each descriptor—including duplicates created by `dup`—owns its own `DescriptorObject` storing
+ * per-descriptor attributes (descriptor number, status flags, and close-on-exec flag). Any state
+ * shared among duplicated descriptors (such as a file's shared offset or an `io_uring` mapping) is
+ * managed by the concrete subclass via `duplicate()`.
+ *
+ * `FileDescriptorTable` narrows entries to `FileObject` with `std::dynamic_pointer_cast`. This
+ * keeps `DescriptorObject` free of subtype-specific fields, ensures checked runtime downcasts so
+ * non-file descriptors are never mistaken for files, and lets external subsystems (such as
+ * `CapioUring` casting to `CapioRing`) inspect their own subtypes via
+ * `FileDescriptorTable::object()`.
  */
 class DescriptorObject {
   private:
-    int _fd = -1;
-    int _flags;
-    bool _cloexec;
+    int _fd = -1;  ///< Descriptor number assigned by `FileDescriptorTable`, or `-1` until inserted.
+    int _flags;    ///< Descriptor status flags and access mode as returned by `F_GETFL`.
+    bool _cloexec; ///< Whether the descriptor is marked close-on-exec (`FD_CLOEXEC`).
 
   public:
     /**
-     * @param flags the status flags and the access mode, as F_GETFL returns them
-     * @param cloexec whether the descriptor closes on exec
+     * @brief Construct a descriptor entry with initial status flags and close-on-exec state.
+     *
+     * @param flags Status flags and access mode, as returned by `F_GETFL`.
+     * @param cloexec Whether the descriptor closes on `exec`.
      */
     DescriptorObject(const int flags, const bool cloexec) : _flags(flags), _cloexec(cloexec) {}
 
+    /// @brief Virtual destructor enabling polymorphic deletion and RTTI downcasts.
     virtual ~DescriptorObject() = default;
 
     /**
-     * Called in the child of a fork, where the threads that held the locks of the object are gone:
-     * the object makes its locks new. It does nothing by default.
+     * @brief Reinitialize internal synchronization primitives in a forked child process.
+     *
+     * Invoked from `FileDescriptorTable::afterFork()` after `fork()`, when threads that may have
+     * held locks in the parent no longer exist in the child. Does nothing by default.
      */
     virtual void afterFork() {}
 
     /**
-     * The object of the copy that dup makes of the descriptor: an object of its own, that shares
-     * with this one what the copies of a descriptor share. The table gives the copy its number.
+     * @brief Create a duplicated descriptor entry for `dup`, `dup2`, `dup3`, or `F_DUPFD`.
      *
-     * @return the object of the copy
+     * Returns a distinct `DescriptorObject` instance that shares any underlying open-file or
+     * resource state with this instance. `FileDescriptorTable::dup()` assigns the new descriptor
+     * number and `cloexec` flag on the returned copy.
+     *
+     * @return Newly allocated `DescriptorObject` for the duplicated descriptor.
      */
     virtual std::shared_ptr<DescriptorObject> duplicate() = 0;
 
-    /// @return the number of the descriptor, -1 until the table has it
+    /**
+     * @brief Return the descriptor number associated with this entry.
+     *
+     * @return Descriptor number, or `-1` until inserted into `FileDescriptorTable`.
+     */
     [[nodiscard]] int fd() const { return _fd; }
 
-    /// @param fd the number of the descriptor: the table sets it, when it adds the object
+    /**
+     * @brief Set the descriptor number associated with this entry.
+     *
+     * @param fd Descriptor number assigned when the object is inserted into `FileDescriptorTable`.
+     */
     void setFd(const int fd) { _fd = fd; }
 
-    /// @return the status flags and the access mode
+    /**
+     * @brief Return the descriptor's status flags and access mode.
+     *
+     * @return Status flags and access mode bitmask.
+     */
     [[nodiscard]] int flags() const { return _flags; }
 
-    /// @param flags the new status flags and access mode
+    /**
+     * @brief Update the descriptor's status flags and access mode.
+     *
+     * @param flags New status flags and access mode bitmask.
+     */
     void setFlags(const int flags) { _flags = flags; }
 
-    /// @return whether the descriptor closes on exec
+    /**
+     * @brief Check whether the descriptor is marked close-on-exec.
+     *
+     * @return `true` if `FD_CLOEXEC` is set, `false` otherwise.
+     */
     [[nodiscard]] bool cloexec() const { return _cloexec; }
 
-    /// @param cloexec whether the descriptor closes on exec
+    /**
+     * @brief Update the descriptor's close-on-exec flag.
+     *
+     * @param cloexec `true` to mark the descriptor close-on-exec, `false` otherwise.
+     */
     void setCloexec(const bool cloexec) { _cloexec = cloexec; }
 };
 

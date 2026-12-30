@@ -1,3 +1,8 @@
+/**
+ * @file cache.hpp
+ * @brief Per-thread data and FS-coordination caches (`WriteCache`, `ReadCache`,
+ * `ConsentRequestCache`, `ReadCacheFS`, and their facade `Cache`) owned by `ThreadContext`.
+ */
 #ifndef CAPIO_POSIX_UTILS_CACHE_HPP
 #define CAPIO_POSIX_UTILS_CACHE_HPP
 
@@ -12,324 +17,400 @@
 #include "common/queue.hpp"
 
 /**
- * What a thread writes to CAPIO files goes through this cache: small writes are collected in a line
- * of the queue to the server, which is told of them when the line is sent. A write larger than a
- * line goes to the server at once.
+ * @brief Per-thread write-coalescing cache for memory-variant CAPIO files.
+ *
+ * Small sequential writes to the same descriptor are accumulated in a single reserved slot of the
+ * thread's client-to-server `SPSCQueue` and sent to the server once the line fills, when the
+ * target descriptor changes, or when `flush()` is called. Writes larger than a cache line flush
+ * any pending buffered bytes first and stream directly through the queue.
  */
 class WriteCache {
     friend class Cache;
     friend class ReadCache; // flushes the writes before it asks the server for data
 
   private:
-    char *_cache; ///< the line being filled, nullptr if none is reserved
-    int _fd;      ///< the descriptor the data of the line is for, -1 before the first write
-    off64_t _max_line_size; ///< the bytes of a line
-    off64_t _actual_size;   ///< the bytes of the line filled so far
-    SPSCQueue _queue;       ///< the lines of data to the server
+    char *_cache;           ///< Reserved SPSC queue slot currently being filled, or `nullptr`.
+    int _fd;                ///< Descriptor that `_cache` buffers writes for, or `-1` initially.
+    off64_t _max_line_size; ///< Capacity of one cache line in bytes (`get_cache_line_size()`).
+    off64_t _actual_size;   ///< Number of buffered bytes currently accumulated in `_cache`.
+    SPSCQueue _queue;       ///< Shared-memory SPSC queue carrying written data to the server.
 
     /**
-     * Append to the line being filled, and send it once it is full.
+     * @brief Copy @p count bytes from @p buffer into the active queue slot and flush if full.
      *
-     * @param count bytes, which must fit in what is left of the line
-     * @param buffer
+     * @param count Number of bytes to append; must fit in `_max_line_size - _actual_size`.
+     * @param buffer Source buffer containing the bytes to copy.
      */
     void _write(off64_t count, const void *buffer);
 
   protected:
     /**
-     * The queue has the number and the size of lines, and the workflow name, of the configuration.
+     * @brief Construct the write cache and open the thread's SPSC write queue.
      *
-     * @param tid the thread, which the queue of the data is for
+     * Queue depth, line size, and workflow name are read from the runtime environment.
+     *
+     * @param tid Thread ID owning this write data queue.
      */
     explicit WriteCache(long tid);
 
     /**
-     * Send the server the data of the line being filled, if any.
+     * @brief Send any buffered bytes in `_cache` to the server via `CAPIO_REQUEST_WRITE`.
      */
     void flush();
 
     /**
-     * Write at the file offset of @p fd, which moves past the data. The data is sent once a line is
-     * full, or a write to another descriptor or one that does not fit comes.
+     * @brief Write @p count bytes to @p fd at its current file offset and advance that offset.
      *
-     * @param fd
-     * @param buffer
-     * @param count
+     * Flushes any pending data when switching descriptors or when @p count does not fit in the
+     * remaining space of the current line. Writes exceeding `_max_line_size` are streamed directly
+     * through `_queue.write()` after notifying the server. Updates `fd_table`'s offset by
+     * @p count.
+     *
+     * @param fd CAPIO file descriptor to write to.
+     * @param buffer Source buffer containing the bytes to write.
+     * @param count Number of bytes to write.
      */
     void write(int fd, const void *buffer, off64_t count);
 };
 
 /**
- * What a thread reads of CAPIO files goes through this cache: a small read asks the server for a
- * whole line, and the following ones are served from it.
+ * @brief Per-thread read-ahead cache for memory-variant CAPIO files.
  *
- * It keeps a line for each of up to MAX_LINES descriptors, so that a thread that reads several
- * files in turn does not lose a line at every switch. A line is not copied: it stays in the slot of
- * the queue where the server wrote it, until the server reuses the slot.
+ * Small file reads request a full cache line (`_max_line_size`) from the server so subsequent
+ * reads can be served without additional IPC. Up to `MAX_LINES` descriptors can hold active lines
+ * simultaneously to avoid thrashing when a thread interleaves reads across multiple files.
  *
- * The server's offset of a descriptor with a line is ahead of the client's by what was not read
- * yet: dropping the line sends the server the client's offset.
+ * Cached data is not copied out of shared memory: each `Line` points directly into the slot of
+ * `_queue` written by the server until the server wraps around and reuses that slot. Because the
+ * server's file offset advances by the full prefetched line while the client's offset in
+ * `fd_table` advances only by bytes delivered to the caller, dropping a line sends
+ * `ClientRequests::seek()` to resynchronize the server to the client's actual offset.
  */
 class ReadCache {
     friend class Cache;
 
   private:
-    /// The bytes data[offset, size) were prefetched for fd and not read yet. Free if fd is -1.
+    /// @brief Prefetch slot holding unread bytes `data[offset, size)` for `fd` (`-1` if free).
     struct Line {
-        int fd           = -1;      ///< the descriptor the line is of, -1 if the line is free
-        const char *data = nullptr; ///< the slot of the queue that holds the bytes
-        off64_t size     = 0;       ///< the bytes of the line
-        off64_t offset   = 0;       ///< the bytes already read
-        uint64_t slot    = 0;       ///< which of the slots received from the server holds it
+        int fd           = -1;      ///< Descriptor owning this line, or `-1` if free.
+        const char *data = nullptr; ///< SPSC queue slot holding the prefetched bytes.
+        off64_t size     = 0;       ///< Total number of valid bytes prefetched in this slot.
+        off64_t offset   = 0;       ///< Number of bytes already consumed from this slot.
+        uint64_t slot    = 0;       ///< Monotonic receive index identifying the slot in `_queue`.
     };
 
-    static constexpr std::size_t MAX_LINES = 8; ///< the descriptors that can have a line
+    static constexpr std::size_t MAX_LINES = 8; ///< Maximum descriptors cached simultaneously.
 
-    off64_t _slots;                       ///< the lines of the queue
-    off64_t _max_line_size;               ///< the bytes of a line
-    uint64_t _received = 0;               ///< slots of the queue received from the server so far
-    int _last_fd       = -1;              ///< the descriptor of the last read
-    std::array<Line, MAX_LINES> _lines{}; ///< the lines, in no order
-    SPSCQueue _queue;                     ///< the lines of data from the server
-    WriteCache &_writes;                  ///< the write cache of the same thread
+    off64_t _slots;                       ///< Number of slots in `_queue` (`get_cache_lines()`).
+    off64_t _max_line_size;               ///< Capacity of one cache line in bytes.
+    uint64_t _received = 0;               ///< Total SPSC slots received from the server so far.
+    int _last_fd       = -1;              ///< Descriptor used by the previous `read()` call.
+    std::array<Line, MAX_LINES> _lines{}; ///< Unordered pool of active prefetch lines.
+    SPSCQueue _queue;                     ///< Shared-memory SPSC read queue from the server.
+    WriteCache &_writes;                  ///< Sibling write cache flushed before server reads.
 
     /**
-     * @param line
-     * @return whether the slot of @p line still holds it: the server fills the slots in turn
+     * @brief Check whether the server has not yet overwritten the SPSC slot backing @p line.
+     *
+     * @param line Cached line to validate.
+     * @return `true` if `_received - line.slot <= _slots`, `false` if the slot has wrapped around.
      */
     [[nodiscard]] bool _isInQueue(const Line &line) const;
 
     /**
-     * @param fd
-     * @return the line of @p fd, or nullptr if it has none
+     * @brief Find the active cache line belonging to descriptor @p fd.
+     *
+     * @param fd File descriptor to look up.
+     * @return Pointer to the matching `Line`, or `nullptr` if @p fd has no cached line.
      */
     [[nodiscard]] Line *_find(const int fd);
 
     /**
-     * Free a line, and send the server the offset of its descriptor, if it is still open.
+     * @brief Invalidate @p line and resynchronize the server's offset if `line.fd` is still open.
      *
-     * @param line
+     * @param line Cached line to drop.
      */
     void _drop(Line &line) const;
 
     /**
-     * @return a free line. If there is none, the oldest one is dropped: its slot is reused first.
+     * @brief Obtain a free `Line` entry, evicting the oldest line if all `MAX_LINES` are occupied.
+     *
+     * @return Reference to an available `Line` slot.
      */
     Line &_freeLine();
 
     /**
-     * Copy bytes of a line, and free the line once it is all read.
+     * @brief Copy @p count bytes from @p line into @p buffer and free @p line if fully consumed.
      *
-     * @param line
-     * @param buffer
-     * @param count
+     * @param line Active cache line with at least @p count unread bytes.
+     * @param buffer Destination buffer in application memory.
+     * @param count Number of bytes to copy.
      */
     static void _read(Line &line, void *buffer, const off64_t count);
 
     /**
-     * Complete a read that the server could not serve, because the server that stores the file is
-     * not connected.
+     * @brief Complete a read after the server reports `CAPIO_REPLY_SERVER_LOST`.
      *
-     * If part of the data was already copied from the cache, the call succeeds with a short read,
-     * and the file offset is moved after that data. The next read then fails.
+     * If bytes were already copied from the local read cache before contacting the server,
+     * returns a short read of @p copied bytes and advances @p fd's offset accordingly so the
+     * following read fails with `-EIO`.
      *
-     * @param fd File descriptor being read
-     * @param offset Offset of @p fd before the read
-     * @param copied Number of bytes already copied to the buffer of the application
-     * @return @p copied, or -EIO if no byte was copied
+     * @param fd File descriptor being read.
+     * @param offset File offset of @p fd before the read started.
+     * @param copied Number of bytes already copied into the caller's buffer.
+     * @return @p copied if non-zero, or `-EIO` if no bytes were copied.
      */
     static off64_t _serverLost(const int fd, const off64_t offset, const off64_t copied);
 
   protected:
     /**
-     * The queue has the number and the size of lines, and the workflow name, of the configuration.
+     * @brief Construct the read cache and open the thread's SPSC read queue.
      *
-     * @param tid the thread, which the queue of the data is for
-     * @param writes the write cache of the same thread
+     * Queue depth, line size, and workflow name are read from the runtime environment.
+     *
+     * @param tid Thread ID owning this read data queue.
+     * @param writes Sibling `WriteCache` of the same thread, flushed before server reads.
      */
     ReadCache(long tid, WriteCache &writes);
 
     /**
-     * Drop the lines of the file of @p fd, whichever descriptor read them: a write makes them
-     * stale.
+     * @brief Drop cached lines whose data may be stale and resynchronize their server offsets.
      *
-     * @param fd with no descriptor (-1), drop every line
+     * When @p fd is `-1`, drops every cached line; otherwise drops lines for @p fd and any other
+     * descriptor currently open on the same file path.
+     *
+     * @param fd Target descriptor whose file's lines should be invalidated, or `-1` for all lines.
      */
     void flush(const int fd = -1);
 
     /**
-     * Read at the file offset of @p fd, which moves past the data.
+     * @brief Read up to @p count bytes from @p fd at its current offset and advance that offset.
      *
-     * @param fd
-     * @param buffer
-     * @param count
-     * @param is_getdents whether to read entries of a directory, in whole records
-     * @param is64bit for getdents: whether the records are linux_dirent64 (getdents64)
-     * @return the number of bytes read, 0 at the end of the file
+     * Drops cached lines of duplicated descriptors sharing @p fd's offset, flushes `_writes`
+     * before issuing a server request, and prefetches a full cache line for small regular-file
+     * reads. For `getdents`/`getdents64`, rounds @p count down to whole `linux_dirent64` records
+     * and requests the exact remaining size without prefetching.
+     *
+     * @param fd CAPIO file or directory descriptor to read from.
+     * @param buffer Destination buffer for the read bytes.
+     * @param count Maximum number of bytes to read.
+     * @param is_getdents Whether to issue a directory-entry read (`getdents`/`getdents64`).
+     * @param is64bit For directory reads, `true` for `getdents64` (`linux_dirent64`) or `false`
+     * for `getdents` (`linux_dirent`).
+     * @return Number of bytes read (`0` at EOF), `-EBADF` if the server does not know @p fd, or
+     * `-EIO` if the remote home server disconnected before any bytes were read.
      */
     off64_t read(int fd, void *buffer, off64_t count, bool is_getdents, bool is64bit);
 };
 
-/// @brief FS variant: block until the server lets a call on a path go on, as stat waits in the
-/// memory variant
+/**
+ * @brief FS-variant cache of paths for which the server has already granted consent to proceed.
+ *
+ * Avoids repeating `CAPIO_REQUEST_CONSENT` round trips once a path is committed or requires no
+ * further waiting, mirroring how `stat` waits for producers in the memory variant.
+ */
 class ConsentRequestCache {
     friend class Cache;
 
-    std::unordered_set<std::string> received_consents; ///< the paths that have nothing to wait for
+    /// @brief Paths already cleared by the server with no further waiting needed.
+    std::unordered_set<std::string> received_consents;
 
   protected:
     /**
-     * Ask the server to let a call on a path go on, unless it already let one.
+     * @brief Request server consent before operating on @p path, unless already cached.
      *
-     * @param path
-     * @param source_func the function that asks, for the logs
+     * Sends `ClientRequests::consentToProceed()` when @p path is not cached. If the server
+     * returns a non-zero reply (meaning the path requires no future waiting), forces an NFS
+     * attribute refresh via `Kernel::statx()` (`AT_STATX_FORCE_SYNC`, when `SYS_statx` is
+     * available) and caches @p path.
+     *
+     * @param path Normalized CAPIO path to request consent for.
+     * @param source_func Calling handler name, recorded in debug logs.
      */
     void consent_request(const std::filesystem::path &path, const std::string &source_func);
 };
 
-/// @brief FS variant: block a read until the server says its bytes are on the file system
+/**
+ * @brief FS-variant cache tracking how many bytes of each CAPIO file are confirmed readable on
+ * the underlying file system, as well as directories the kernel may list directly.
+ */
 class ReadCacheFS {
     friend class Cache;
 
-    /// path -> bytes known to be readable, -1 for all of them: committed, or nothing to wait for
+    /// @brief Normalized path mapped to confirmed readable byte limit, or `-1` if fully readable /
+    /// committed (or kernel-listed for directories).
     std::unordered_map<std::string, off64_t> available_read_cache;
 
   protected:
     /**
-     * Block until the first @p end_of_read bytes of the file of @p fd can be read.
+     * @brief Block until at least the first @p end_of_read bytes of @p fd's file are readable.
      *
-     * @param fd
-     * @param end_of_read
+     * Returns immediately if `covers(fd, end_of_read)` is already true; otherwise queries
+     * `ClientRequests::readFs()`, updates `available_read_cache`, and forces an NFS size refresh
+     * via `Kernel::statx()` (`AT_EMPTY_PATH | AT_STATX_FORCE_SYNC`, when `SYS_statx` is
+     * available).
+     *
+     * @param fd Open CAPIO file descriptor.
+     * @param end_of_read Exclusive end offset (in bytes) required to be visible on disk.
+     * @throws std::out_of_range If @p fd is not a tracked `FileObject` in `fd_table`.
      */
     void read(const int fd, const off64_t end_of_read);
 
     /**
-     * @param fd
-     * @param end_of_read
-     * @return whether the first @p end_of_read bytes of the file of @p fd are known to be readable
+     * @brief Check whether @p end_of_read is already known to be readable without contacting the
+     * server.
+     *
+     * @param fd Open CAPIO file descriptor.
+     * @param end_of_read Exclusive end offset (in bytes) to check.
+     * @return `true` if @p fd's file is cached as fully readable (`-1`) or readable up to at least
+     * @p end_of_read, `false` otherwise.
+     * @throws std::out_of_range If @p fd is not a tracked `FileObject` in `fd_table`.
      */
     [[nodiscard]] bool covers(const int fd, const off64_t end_of_read) const;
 
     /**
-     * @param fd a descriptor of a directory
-     * @return whether the server lets the kernel list it (see getdents): it is kept as a file with
-     * nothing to wait for
+     * @brief Check whether the server has permitted the kernel to list directory @p fd directly.
+     *
+     * Stored as a `-1` entry in `available_read_cache` for @p fd's path.
+     *
+     * @param fd Open CAPIO directory descriptor.
+     * @return `true` if directory @p fd is cached as kernel-listed, `false` otherwise.
+     * @throws std::out_of_range If @p fd is not a tracked `FileObject` in `fd_table`.
      */
     [[nodiscard]] bool isListedByKernel(const int fd) const;
 
     /**
-     * @param fd a descriptor of a directory the server lets the kernel list
+     * @brief Mark directory @p fd as permanently listable directly by the kernel.
+     *
+     * @param fd Open CAPIO directory descriptor.
+     * @throws std::out_of_range If @p fd is not a tracked `FileObject` in `fd_table`.
      */
     void setListedByKernel(const int fd);
 };
 
 /**
- * What a thread caches of the files of CAPIO: the data it reads and writes, which have to stay
- * coherent, and in the FS variant what the server let it do. The caches are reached only through
- * this class, which also moves the file offset of a descriptor. A thread reaches its object through
- * cache.
+ * @brief Unified per-thread cache facade owned by `ThreadContext` and accessed via `cache`.
+ *
+ * Coordinates coherent memory-variant read/write streaming (`WriteCache` and `ReadCache`),
+ * synchronized offset updates (`setOffset()`), and FS-variant consent and readability caching
+ * (`ConsentRequestCache` and `ReadCacheFS`). All POSIX handlers interact with the underlying
+ * caches exclusively through this class.
  */
 class Cache {
   protected:
     // the unit tests look at the lines of the read cache
-    WriteCache _writes;            ///< declared first: the read cache holds a reference to it
-    ReadCache _reads;              ///< what the thread read ahead
-    ConsentRequestCache _consents; ///< FS variant: the paths the server let calls go on
-    ReadCacheFS _readable;         ///< FS variant: how much of each file can be read
+    WriteCache _writes;            ///< Declared first because `_reads` holds a reference to it.
+    ReadCache _reads;              ///< Memory-variant read-ahead cache.
+    ConsentRequestCache _consents; ///< FS-variant consent cache for path-level operations.
+    ReadCacheFS _readable;         ///< FS-variant readability and directory-listing cache.
 
   public:
     /**
-     * Create the caches of a thread.
+     * @brief Construct all caches for thread @p tid.
      *
-     * @param tid the thread, which the queues of the data are for
+     * @param tid Thread ID owning the underlying SPSC data queues.
      */
     explicit Cache(const long tid);
 
     /**
-     * Read up to @p count bytes of the CAPIO descriptor @p fd, at its file offset, through the read
-     * cache: the data of a file for read, or the entries of a directory for getdents.
+     * @brief Read up to @p count bytes from CAPIO descriptor @p fd at its current file offset.
      *
-     * @param fd
-     * @param buffer
-     * @param count
-     * @param is_getdents whether to read entries of a directory, in whole records
-     * @param is64bit for getdents: whether the records are linux_dirent64 (getdents64)
-     * @return the number of bytes read, 0 at the end of the file
+     * Terminates the process via `ERR_EXIT` if @p count is greater than or equal to `SSIZE_MAX`.
+     *
+     * @param fd Open CAPIO file or directory descriptor.
+     * @param buffer Destination buffer for the read bytes.
+     * @param count Maximum number of bytes to read.
+     * @param is_getdents Whether to read directory entries in whole records
+     * (`getdents`/`getdents64`).
+     * @param is64bit For directory reads, `true` for `getdents64` (`linux_dirent64`) or `false`
+     * for `getdents` (`linux_dirent`).
+     * @return Number of bytes read (`0` at EOF), `-EBADF` on unknown server descriptor, or `-EIO`
+     * if the remote server disconnected before any bytes were read.
      */
     off64_t read(const int fd, void *buffer, const off64_t count, const bool is_getdents = false,
                  const bool is64bit = false);
 
     /**
-     * Write @p count bytes to the CAPIO descriptor @p fd, at its file offset, through the write
-     * cache. The read cache drops what it holds of the same file, which the write makes stale.
+     * @brief Write @p count bytes to CAPIO descriptor @p fd at its current file offset.
      *
-     * @param fd
-     * @param buffer
-     * @param count
+     * Invalidates any read-cache lines belonging to @p fd's file before buffering or streaming the
+     * write through `_writes`.
+     *
+     * @param fd Open CAPIO file descriptor.
+     * @param buffer Source buffer containing the bytes to write.
+     * @param count Number of bytes to write.
      */
     void write(const int fd, const void *buffer, const off64_t count);
 
     /**
-     * Move the file offset of the CAPIO descriptor @p fd to @p offset, on the client and on the
-     * server, once the caches have given the server the data and offsets it does not know yet.
+     * @brief Move the file offset of CAPIO descriptor @p fd to @p offset on client and server.
      *
-     * @param fd
-     * @param offset
+     * Flushes read-cache lines for @p fd's file and pending writes first, updates `fd_table`, and
+     * notifies the server via `ClientRequests::seek()`.
+     *
+     * @param fd Open CAPIO file descriptor.
+     * @param offset New byte offset.
      */
     void setOffset(const int fd, const off64_t offset);
 
     /**
-     * Give the server the data that is still in the write cache.
+     * @brief Flush any buffered bytes still held in `_writes` to the server.
      */
     void flushWrites();
 
     /**
-     * Drop the lines of the read cache, and give the server the offsets of their descriptors.
+     * @brief Drop read-cache lines and synchronize their descriptors' offsets with the server.
      *
-     * @param fd drop only the lines of the file of this descriptor, or every line if -1
+     * @param fd Descriptor whose file's lines should be dropped, or `-1` to drop every cached line.
      */
     void flushReads(const int fd = -1);
 
     /**
-     * FS variant: block until the server lets a call on @p path go on.
+     * @brief FS variant: block until the server grants consent to proceed on @p path.
      *
-     * @param path
-     * @param source_func the function that asks, for the logs
+     * @param path Normalized CAPIO path to request consent for.
+     * @param source_func Calling handler name, recorded in debug logs.
      */
     void requestConsent(const std::filesystem::path &path, const std::string &source_func);
 
     /**
-     * FS variant: block until the first @p end_of_read bytes of the file of @p fd can be read.
+     * @brief FS variant: block until the first @p end_of_read bytes of @p fd's file are readable.
      *
-     * @param fd
-     * @param end_of_read
+     * @param fd Open CAPIO file descriptor.
+     * @param end_of_read Exclusive end offset (in bytes) required on disk.
      */
     void waitForData(const int fd, const off64_t end_of_read);
 
     /**
-     * FS variant.
+     * @brief FS variant: check whether `waitForData()` would return immediately without IPC.
      *
-     * @param fd
-     * @param end_of_read
-     * @return whether waitForData would return without asking the server
+     * @param fd Open CAPIO file descriptor.
+     * @param end_of_read Exclusive end offset (in bytes) to check.
+     * @return `true` if the range is already known to be readable, `false` otherwise.
      */
     [[nodiscard]] bool hasData(const int fd, const off64_t end_of_read) const;
 
     /**
-     * @param fd a descriptor of a directory
-     * @return whether the server lets the kernel list it (see getdents)
+     * @brief FS variant: check whether directory @p fd may be listed directly by the kernel.
+     *
+     * @param fd Open CAPIO directory descriptor.
+     * @return `true` if the server has marked @p fd as kernel-listed, `false` otherwise.
      */
     [[nodiscard]] bool isListedByKernel(const int fd) const;
 
     /**
-     * Remember that the server lets the kernel list the directory of @p fd.
+     * @brief FS variant: record that the server permits the kernel to list directory @p fd.
      *
-     * @param fd
+     * @param fd Open CAPIO directory descriptor.
      */
     void setListedByKernel(const int fd);
 };
 
-/// @brief The caches of the calling thread, nullptr until it makes them
+/**
+ * @brief Thread-local pointer to the calling thread's `Cache` instance.
+ *
+ * Points into `ThreadContext::_cache`; `nullptr` until `ThreadContext::initialize()` sets it up.
+ */
 inline thread_local Cache *cache = nullptr;
 
 #endif // CAPIO_POSIX_UTILS_CACHE_HPP

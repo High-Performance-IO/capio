@@ -1,3 +1,7 @@
+/**
+ * @file client_channels.cpp
+ * @brief Implementation of ClientChannels shared-memory request, response, and SPSC data queues.
+ */
 #include "client-manager/channel.hpp"
 
 #include <charconv>

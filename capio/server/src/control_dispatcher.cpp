@@ -1,3 +1,7 @@
+/**
+ * @file control_dispatcher.cpp
+ * @brief Implementation of ControlDispatcher envelope parsing and request routing.
+ */
 #include "control/dispatcher.hpp"
 
 #include <exception>

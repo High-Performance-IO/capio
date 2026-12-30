@@ -1,3 +1,8 @@
+/**
+ * @file capio_metadata.cpp
+ * @brief Implementation of CapioMetadata for file-attribute and extended-attribute syscalls.
+ */
+
 #include "handlers/capio_metadata.hpp"
 
 #include <cerrno>

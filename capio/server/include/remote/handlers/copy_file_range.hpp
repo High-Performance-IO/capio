@@ -1,13 +1,17 @@
+/**
+ * @file copy_file_range.hpp
+ * @brief Server-to-server handlers for `copy_file_range` when the input file lives on a remote
+ * home node.
+ *
+ * When a local client invokes `copy_file_range` on an input file whose home is another server,
+ * the client's server serves from its local cached copy if the requested range is already present;
+ * otherwise it sends `CAPIO_SERVER_REQUEST_COPY_FILE_RANGE` to the home node. The request carries
+ * the descriptors and offsets and echoes them back in `CAPIO_SERVER_REQUEST_COPY_FILE_RANGE_REPLY`
+ * along with the input bytes; `RemoteReplies` correlates the reply ID back to the blocked client
+ * thread.
+ */
 #ifndef CAPIO_SERVER_REMOTE_HANDLERS_COPY_FILE_RANGE_HPP
 #define CAPIO_SERVER_REMOTE_HANDLERS_COPY_FILE_RANGE_HPP
-
-/**
- * copy_file_range from an input stored on another node: the node of the client asks the node that
- * stores the input for its data, which goes from server to server, and then copies it to the
- * output as for an input stored on the node of the client. The request carries the descriptors
- * and the positions of the copy, and the reply sends them back with the data: the node of the
- * client only keeps track of which client the reply is for (see RemoteReplies).
- */
 
 #include <thread>
 #include <utility>
@@ -24,13 +28,14 @@
 #include "utils/types.hpp"
 
 /**
- * On the node of the client: copy from an input stored on another node. The copy of the input
- * kept on this node serves the copy when it already holds the data, as for a read. Otherwise the
- * node that stores the input is asked for its data, and handle_remote_copy_file_range_reply()
- * copies it when it arrives.
+ * @brief Serve a client `copy_file_range` whose input file's home node is @p home.
  *
- * @param copy
- * @param home the input's home node, which the data is asked from
+ * Copies immediately from the local replica if the requested sector (or full committed file) is
+ * already cached on this server; otherwise sends `CAPIO_SERVER_REQUEST_COPY_FILE_RANGE` to
+ * @p home so `handle_remote_copy_file_range_reply()` completes the copy when the bytes arrive.
+ *
+ * @param copy Copy descriptors, offsets, byte count, and resolved virtual paths.
+ * @param home Node name of the input file's home server.
  */
 inline void handle_remote_copy_file_range(const CSCopyFileRange_t &copy, const std::string &home) {
     START_LOG(gettid(), "call(tid=%d, path_in=%s, offset_in=%ld, count=%ld)", copy.tid,
@@ -53,18 +58,21 @@ inline void handle_remote_copy_file_range(const CSCopyFileRange_t &copy, const s
 }
 
 /**
- * On the node that stores the input: send to @p dest the data of the input from @p offset_in,
- * once a read would be served. As handle_remote_read does for a read, a separate thread waits for
- * the data of the input when it is not committed and the requested range is not all there yet.
+ * @brief Serve or defer a `CAPIO_SERVER_REQUEST_COPY_FILE_RANGE` on the input file's home node.
  *
- * @param path_in
- * @param dest node of the client
- * @param tid
- * @param fd_in
- * @param fd_out
- * @param offset_in
- * @param offset_out
- * @param count
+ * Runs initially on the `RemoteListener` thread: if the file is committed or firable with
+ * `offset_in + count` bytes already stored, replies immediately via
+ * `serve_remote_copy_file_range_request()`. Otherwise acquires a `CapioFileGuard` and spawns a
+ * `ThreadManager` waiter so the listener thread never blocks waiting for producer writes.
+ *
+ * @param path_in Virtual path of the input file stored on this home node.
+ * @param dest Node name of the peer server hosting the client.
+ * @param tid `RemoteReplies` correlation ID echoed back in the reply.
+ * @param fd_in Client input descriptor echoed back in the reply.
+ * @param fd_out Client output descriptor echoed back in the reply.
+ * @param offset_in Input byte offset to read from.
+ * @param offset_out Output byte offset echoed back in the reply.
+ * @param count Requested byte count to copy.
  */
 inline void handle_remote_copy_file_range_data(const std::filesystem::path &path_in,
                                                const std::string &dest, const int tid,
@@ -114,19 +122,22 @@ inline void handle_remote_copy_file_range_data(const std::filesystem::path &path
 }
 
 /**
- * On the node of the client: store the data of the input sent by @p source in the copy of the
- * input kept on this node, as a read reply does, and copy it to the output.
+ * @brief Receive the remote input bytes into the local cache and finish copying to the output
+ * file, waking the waiting client.
  *
- * @param source node that stores the input
- * @param tid
- * @param fd_in
- * @param fd_out
- * @param offset_in
- * @param offset_out
- * @param count
- * @param nbytes number of bytes of the input received from @p source
- * @param file_size size of the input on @p source
- * @param complete whether the input is committed
+ * Runs on the `RemoteListener` thread after `remote_replies->arrived()` maps the reply ID back
+ * to the local client @p tid.
+ *
+ * @param source Home node name that sent the input bytes.
+ * @param tid Thread ID of the blocked local client.
+ * @param fd_in Client input file descriptor.
+ * @param fd_out Client output file descriptor.
+ * @param offset_in Starting byte offset in the input file.
+ * @param offset_out Starting byte offset in the output file.
+ * @param count Requested number of bytes to copy.
+ * @param nbytes Number of input bytes attached to the reply from @p source.
+ * @param file_size Total stored size of the input file on @p source.
+ * @param complete `true` if the input file is committed on @p source.
  */
 inline void handle_remote_copy_file_range_reply(const std::string &source, const int tid,
                                                 const int fd_in, const int fd_out,
@@ -154,7 +165,13 @@ inline void handle_remote_copy_file_range_reply(const std::string &source, const
     copy_file_range_data(copy);
 }
 
-/// "<id> <fd in> <fd out> <offset in> <offset out> <count> <path in>"
+/**
+ * @brief Parse and dispatch `CAPIO_SERVER_REQUEST_COPY_FILE_RANGE` on the `RemoteListener` thread.
+ *
+ * Wire content: `"<id> <fd_in> <fd_out> <offset_in> <offset_out> <count> <path_in>"`.
+ *
+ * @param request Decoded remote request from the client's server.
+ */
 inline void remote_copy_file_range_handler(const RemoteRequest &request) {
     int tid, fd_in, fd_out, path_start = 0;
     off64_t offset_in, offset_out, count;
@@ -167,6 +184,17 @@ inline void remote_copy_file_range_handler(const RemoteRequest &request) {
                                        tid, fd_in, fd_out, offset_in, offset_out, count);
 }
 
+/**
+ * @brief Parse and dispatch `CAPIO_SERVER_REQUEST_COPY_FILE_RANGE_REPLY` on the `RemoteListener`
+ * thread.
+ *
+ * Wire content:
+ * `"<id> <fd_in> <fd_out> <offset_in> <offset_out> <count> <nbytes> <file_size> <complete>"`,
+ * followed by `<nbytes>` of input file payload. If the request ID is no longer registered in
+ * `RemoteReplies`, discards the attached payload via `discard_file()`.
+ *
+ * @param request Decoded remote reply from the input file's home node.
+ */
 inline void remote_copy_file_range_reply_handler(const RemoteRequest &request) {
     int id, fd_in, fd_out, complete;
     off64_t offset_in, offset_out, count, nbytes, file_size;

@@ -1,3 +1,7 @@
+/**
+ * @file unlink.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_UNLINK` client request handler.
+ */
 #include "common/requests.hpp"
 #include "handlers.hpp"
 

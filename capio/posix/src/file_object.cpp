@@ -1,3 +1,7 @@
+/**
+ * @file file_object.cpp
+ * @brief Implementation of `FileObject`.
+ */
 #include "utils/file_object.hpp"
 
 FileObject::FileObject(std::string path, const off64_t offset, const off64_t size, const int flags,

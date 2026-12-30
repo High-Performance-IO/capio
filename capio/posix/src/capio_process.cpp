@@ -1,3 +1,8 @@
+/**
+ * @file capio_process.cpp
+ * @brief Implementation of CapioProcess for process-lifecycle and control system calls.
+ */
+
 #include "handlers/capio_process.hpp"
 
 #include <linux/sched.h>

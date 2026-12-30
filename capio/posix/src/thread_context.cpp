@@ -1,3 +1,7 @@
+/**
+ * @file thread_context.cpp
+ * @brief Implementation of `ThreadContext` and the fork/clone/vfork lifecycle hooks.
+ */
 #include "utils/thread_context.hpp"
 
 #include <libsyscall_intercept_hook_point.h>
@@ -29,9 +33,8 @@ long ThreadContext::resetTid() {
 void ThreadContext::initialize(const bool wait) {
     SET_CALF_SYSCALL_HANDLER(syscall_no_intercept);
 
-    // Its system calls (the shared memory and the semaphores of the queues) are on no CAPIO file,
-    // and must not reach CAPIO's handlers: in the child of a fork, this runs before the fork
-    // handlers, while the descriptor table is still locked (FileDescriptorTable::protectAcrossFork)
+    // Internal queue setup (shared memory and semaphores) operates on non-CAPIO resources and must
+    // not re-enter CAPIO's syscall hook while this thread has no active ThreadContext yet.
     const bool flag_was_set   = syscall_no_intercept_flag;
     syscall_no_intercept_flag = true;
 

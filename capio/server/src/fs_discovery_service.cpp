@@ -1,3 +1,8 @@
+/**
+ * @file fs_discovery_service.cpp
+ * @brief `FsTokenCache` and `FSDiscoveryInterface` implementations for shared-filesystem peer
+ * discovery.
+ */
 #include <fstream>
 
 #include <arpa/inet.h>
@@ -15,6 +20,12 @@
 #include "utils/server_state.hpp"
 
 namespace {
+/**
+ * @brief Compare two `timespec` values for exact equality.
+ * @param lhs First timestamp.
+ * @param rhs Second timestamp.
+ * @return `true` if both seconds and nanoseconds match.
+ */
 bool same_time(const timespec &lhs, const timespec &rhs) {
     return lhs.tv_sec == rhs.tv_sec && lhs.tv_nsec == rhs.tv_nsec;
 }
@@ -71,6 +82,13 @@ std::string FsTokenCache::token(const std::filesystem::path &token_file) const {
     return entry == _entries.end() ? std::string{} : entry->second.token;
 }
 
+/**
+ * @brief Background thread loop scanning @p token_directory_path with `FsTokenCache` and
+ * forwarding newly discovered or updated tokens to `Backend::connect_to()`.
+ * @param terminate Atomic stop flag checked between scans.
+ * @param token_directory_path Shared directory containing `<host>.capio` files.
+ * @param delay_ms Sleep interval in milliseconds between directory scans.
+ */
 void fs_discovery_service(const std::atomic_bool *terminate,
                           const std::filesystem::path &token_directory_path,
                           const unsigned int delay_ms) {

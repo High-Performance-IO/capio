@@ -1,3 +1,8 @@
+/**
+ * @file capio_file_guard.cpp
+ * @brief Implementation of CapioFileGuard.
+ */
+
 #include "storage/file/guard.hpp"
 
 #include <mutex>

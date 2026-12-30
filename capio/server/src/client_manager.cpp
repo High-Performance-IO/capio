@@ -1,3 +1,8 @@
+/**
+ * @file client_manager.cpp
+ * @brief Implementation of ClientManager client registration, IPC reply helpers, and producer
+ * tracking.
+ */
 #include <algorithm>
 
 #include "client-manager/manager.hpp"

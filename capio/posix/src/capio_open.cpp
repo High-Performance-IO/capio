@@ -1,3 +1,8 @@
+/**
+ * @file capio_open.cpp
+ * @brief Implementation of CapioOpen for creat, open, and openat system calls.
+ */
+
 #include "handlers/capio_open.hpp"
 
 #include <filesystem>

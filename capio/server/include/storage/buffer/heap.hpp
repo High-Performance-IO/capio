@@ -1,3 +1,8 @@
+/**
+ * @file heap.hpp
+ * @brief Heap-backed storage strategy for FileBuffer.
+ */
+
 #ifndef CAPIO_SERVER_STORAGE_BUFFER_HEAP_HPP
 #define CAPIO_SERVER_STORAGE_BUFFER_HEAP_HPP
 
@@ -6,13 +11,18 @@
 #include <utility>
 #include <vector>
 
-/// @brief Heap allocation strategy: allocates a new[]/delete[] buffer in the process heap.
+/**
+ * @brief Heap allocation strategy for FileBuffer.
+ *
+ * Allocates and manages in-memory byte arrays using `new[]`/`delete[]`. Used for non-permanent
+ * files, remote copies, and directory buffers.
+ */
 struct HeapStorageInterface {
     /**
-     * @brief Allocate the buffer in the heap, capped by available memory.
-     * @param data    Buffer base (updated).
-     * @param size    Buffer logical size (updated).
-     * @param requested Desired buffer size.
+     * @brief Allocate a heap buffer capped by available host/cgroup memory.
+     * @param data Buffer base pointer, updated to the newly allocated array.
+     * @param size Logical buffer size in bytes, updated to the capped allocation size.
+     * @param requested Desired buffer size in bytes.
      * @return True on success.
      */
     bool allocate(char *&data, off64_t &size, const off64_t requested) {
@@ -22,11 +32,15 @@ struct HeapStorageInterface {
     }
 
     /**
-     * @brief Move the buffer into a new heap block of @p new_size, copying only the sectors.
-     * @param data     Buffer base (updated).
-     * @param size     Buffer logical size (updated).
-     * @param new_size New buffer size.
-     * @param sectors  Sparse data regions [start, end) to copy into the new buffer.
+     * @brief Reallocate the buffer into a new heap block of @p new_size, copying valid sectors.
+     *
+     * Only byte ranges present in @p sectors and within both the old and new buffer bounds are
+     * copied; unrecorded holes are skipped.
+     *
+     * @param data Buffer base pointer, updated to the new allocation.
+     * @param size Logical buffer size in bytes, updated to @p new_size.
+     * @param new_size New buffer size in bytes.
+     * @param sectors Sparse `[start, end)` data regions to preserve in the new buffer.
      * @return True on success.
      */
     bool grow(char *&data, off64_t &size, const off64_t new_size,
@@ -45,10 +59,16 @@ struct HeapStorageInterface {
         return true;
     }
 
-    /** @brief Heap buffers cannot be committed to disk; always a no-op failure. */
+    /**
+     * @brief No-op commit handler for heap buffers.
+     * @return Always false, because heap buffers are not backed by a persistent file.
+     */
     bool commit(off64_t &, off64_t) { return false; }
 
-    /** @brief Release the heap buffer. */
+    /**
+     * @brief Release the heap buffer.
+     * @param data Pointer to the heap allocation to delete (may be nullptr).
+     */
     void freeBuffer(const char *data) { delete[] data; }
 };
 

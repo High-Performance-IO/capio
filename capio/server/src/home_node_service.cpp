@@ -1,3 +1,8 @@
+/**
+ * @file home_node_service.cpp
+ * @brief `HomeNodeService` implementation for file-location tracking, broadcasts, and peer
+ * queries.
+ */
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -19,7 +24,10 @@
 
 namespace {
 
-/// @brief The other servers this one knows of
+/**
+ * @brief Collect the node names of all connected peer servers, excluding this server.
+ * @return Vector of peer server node names from `Backend::get_nodes()`.
+ */
 std::vector<std::string> other_servers() {
     std::vector<std::string> servers;
     for (const auto &node : backend->get_nodes()) {

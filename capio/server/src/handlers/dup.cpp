@@ -1,3 +1,7 @@
+/**
+ * @file dup.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_DUP` client request handler.
+ */
 #include "handlers.hpp"
 
 #include <cstdio>

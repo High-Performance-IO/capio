@@ -1,3 +1,7 @@
+/**
+ * @file remote_request.cpp
+ * @brief `RemoteRequest` wire-buffer parsing and accessors.
+ */
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
 

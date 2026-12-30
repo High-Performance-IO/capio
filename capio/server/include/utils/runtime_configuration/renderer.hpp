@@ -1,3 +1,7 @@
+/**
+ * @file renderer.hpp
+ * @brief YAML template and resolved-configuration renderer.
+ */
 #ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIG_RENDERER_HPP
 #define CAPIO_SERVER_UTILS_RUNTIME_CONFIG_RENDERER_HPP
 
@@ -9,10 +13,13 @@
 #include "schema.hpp"
 
 /**
- * @brief Renders configuration templates and resolved values as YAML.
+ * @brief Renders configuration templates (`--genconf`) and resolved values (`--print-config`) as
+ * YAML.
  *
- * The renderer reads schema metadata and values supplied by its caller. Validation and secret
- * masking are deliberately handled by RuntimeConfigurationValidator.
+ * Reads option metadata, group headings, wrapped help text, and template comment rules from
+ * RuntimeConfigurationSchema, formatting nested keys and `config:` list items (`- <name>:`).
+ * Validation and secret masking are deliberately handled by RuntimeConfigurationValidator rather
+ * than by this class.
  */
 class RuntimeConfigurationRenderer {
     const RuntimeConfigurationSchema &_schema; ///< Option metadata used by the template.
