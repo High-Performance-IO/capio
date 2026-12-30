@@ -305,12 +305,41 @@ also differ.
 - A waiter that `RELEASE` can answer is started with `ThreadManager::startReleasable`: what it does before its
   answer changes nothing that the client sees, so that a released client gets one answer.
 
-## Comments
+## Comments and Doxygen
 
 - A comment is short and factual: what the code does or why, not what it might do. No long
   speculative explanations.
 - A comment is made of plain, grammatical sentences that a reader who does not know the change can
   follow. The comment of an enumerator says what the value is for, and not only what it holds.
+- Every non-test header and source file starts with a `/** @file <name> @brief ... */` block
+  explaining its role in its component. When two headers share a basename (such as
+  `remote/backend/include.hpp`, `remote/discovery/include.hpp`, `remote/handlers.hpp`,
+  `remote/handlers/control.hpp`, and `remote/requests.hpp`), use a disambiguating relative path in
+  `@file` so Doxygen does not emit duplicate-file warnings.
+- Put API documentation (class overview, member descriptions, `@param`, `@return`, `@throws`,
+  `@pre`) on the declaration in the header, not duplicated on the out-of-line definition in the
+  `.cpp` file (Doxygen concatenates both blocks). In `.cpp` files, document the `@file` header and
+  file-local (`static` or anonymous-namespace) helpers and types. Use plain `//` or `/* ... */`,
+  never `/** ... */`, for inline notes inside function bodies.
+- Write Doxygen comments so a reader can understand how the component fits into CAPIO, not just
+  repeat the signature: state ownership, locking order and thread-safety assumptions (for example
+  `FdTable` before `_mutex_storage`, or `RemoteListener` vs `ThreadManager` threads), `MEMORY_MODE`
+  vs `FS_MODE` differences, `CPResult_t` conventions (result, negated errno, or `CAPIO_TO_KERNEL`),
+  and exact wire formats and reply contracts for client and server request handlers.
+- Keep Doxygen markup strict and warning-free:
+  - Every `@param` name matches the declaration parameter name exactly and has a non-empty
+    description; never leave empty `@param` tags or placeholder `@return auto`.
+  - Wrap angle-bracket placeholders (such as `` `<path>` `` or `` `<code> <target> <args>` ``) in
+    backticks so Doxygen does not parse them as HTML tags.
+  - Refer to conditionally compiled symbols (`CAPIO_HAS_MPI`, `CAPIO_ENABLE_TAILNET`,
+    `CAPIO_TAILNET_LIBTAILSCALE`) in backticks rather than `@ref`/`@see`, so builds without those
+    flags produce no unresolved-reference warnings.
+  - Prefer `/// @brief` above a declaration over a long trailing `///<` comment that pushes the
+    declaration past 100 columns and causes `clang-format` to wrap the code line (which also makes
+    `scripts/code_changed.sh` treat a comment-only edit as a code change).
+- Before pushing documentation or comment changes, run `manual/build.py check capio <capio-dir>`
+  from `capio-tools`, run `scripts/conformance.sh pre-push` (`clang-format` and `codespell`), and
+  for comment-only PRs verify that `scripts/code_changed.sh master HEAD` prints `false`.
 
 ## Tests
 
@@ -347,10 +376,19 @@ also differ.
   `manual/capio/user` is the user guide (concepts and usage), and `manual/capio/developer` the
   developer guide (internals). This repository keeps the comments of the code, a short README and this
   file. Do not add other pages here.
-- A change of behaviour, of an option or of the configuration comes with a pull request to capio-tools
-  that updates the manual. The description of the CAPIO pull request links it
-  (`High-Performance-IO/capio-tools#N`), and it is merged after the CAPIO one. CI gives a
-  notice, never a failure, when the code changes without the link; the label `no-docs` removes it.
+- A change of behaviour, of an option, of an environment variable, of a known limitation, or of the
+  subsystem architecture (moving, splitting, or renaming classes or configuration files) comes with
+  a pull request to capio-tools that updates `manual/capio/user` and `manual/capio/developer` (and
+  `native/CMakeLists.txt` when server configuration or tailnet source files change). The description
+  of the CAPIO pull request links it (`High-Performance-IO/capio-tools#N`), and it is merged after
+  the CAPIO one. CI gives a notice, never a failure, when the code changes without the link; the
+  label `no-docs` removes it.
+- Keep user-space docs (`manual/capio/user`) and developer docs (`manual/capio/developer`) aligned
+  with the actual code: remove fixed limitations, deleted options or environment variables, and
+  stale file paths in the same update, and use exact C++ class names in `architecture.md` and
+  `reference.md` so Doxygen links them to the source reference. Verify manual updates locally with
+  `CAPIO_SOURCE_DIR=<capio-dir> python3 <capio-tools>/manual/build.py master` so the generated
+  options page, cross-links, and Doxygen output build with zero warnings.
 - The page of the server options is generated from `RuntimeConfigurationSchema` through
   `RuntimeConfigurationRenderer`: a new option needs no page, but its help string is what users read.
 - After a release, a pull request to capio-tools sets the new version in `manual/components.toml`.
