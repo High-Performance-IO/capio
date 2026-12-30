@@ -4,10 +4,10 @@
 #include <mutex>
 #include <optional>
 
-#include "capio_file.hpp"
-#include "capio_file_guard.hpp"
 #include "dto.hpp"
-#include "fd_table.hpp"
+#include "fd/table.hpp"
+#include "file/file.hpp"
+#include "file/guard.hpp"
 #include "utils/shared_mutex.hpp"
 
 #include <unordered_map>

@@ -11,15 +11,12 @@
 
 #include "storage/directory_entry_formatter.hpp"
 #include "storage/dto.hpp"
-#include "storage/fd_table.hpp"
-#include "storage/fs_fd_table.hpp"
-#include "storage/inspection.hpp"
+#include "storage/fd/fs_table.hpp"
+#include "storage/fd/table.hpp"
 #include "storage/manager.hpp"
 
 static_assert(std::is_same_v<StorageManager::FileInfo, DTO::FileInfo>);
 static_assert(std::is_same_v<StorageManager::FileBytes, DTO::FileBytes>);
-static_assert(std::is_same_v<inspection::FileInfo, DTO::FileInfo>);
-static_assert(std::is_same_v<inspection::FileBytes, DTO::FileBytes>);
 
 TEST(FdTableTest, DuplicatesShareTheFileOffsetAndCanBeRemoved) {
     CapioFile file(false, false, 0, 0);

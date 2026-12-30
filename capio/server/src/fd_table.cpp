@@ -1,8 +1,8 @@
-#include "storage/fd_table.hpp"
+#include "storage/fd/table.hpp"
 
 #include "calf/StlLogger.h"
 
-#include "storage/capio_file.hpp"
+#include "storage/file/file.hpp"
 #include "utils/shared_mutex.hpp"
 
 CapioFile &FdTable::_get(const pid_t pid, const int fd) const {

@@ -1,5 +1,5 @@
-#ifndef CAPIO_FILE_BUFFER_HPP
-#define CAPIO_FILE_BUFFER_HPP
+#ifndef CAPIO_SERVER_STORAGE_BUFFER_BUFFER_HPP
+#define CAPIO_SERVER_STORAGE_BUFFER_BUFFER_HPP
 
 #include <algorithm>
 #include <cstddef>
@@ -21,8 +21,8 @@
 /// defined in storage_allocator.cpp.
 off64_t computeAllocableMemQuota(off64_t requested_size);
 
-#include "interfaces/heap.hpp"
-#include "interfaces/mapped.hpp"
+#include "heap.hpp"
+#include "mapped.hpp"
 
 /// @brief Data buffer behind a CapioFile: owns a single buffer pointer/size and its RAII
 /// lifecycle, and forwards every storage-specific operation to the strategy template argument.
@@ -111,4 +111,4 @@ template <class StorageInterface> class FileBuffer {
     }
 };
 
-#endif // CAPIO_FILE_BUFFER_HPP
+#endif // CAPIO_SERVER_STORAGE_BUFFER_BUFFER_HPP

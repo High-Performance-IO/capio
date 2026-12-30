@@ -7,7 +7,7 @@
 #include "remote/discovery.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/remote_replies.hpp"
-#include "storage/fs_storage_manager.hpp"
+#include "storage/fs_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/runtime_configuration.hpp"

@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_CAPIO_FILE_HPP
-#define CAPIO_SERVER_CAPIO_FILE_HPP
+#ifndef CAPIO_SERVER_STORAGE_FILE_FILE_HPP
+#define CAPIO_SERVER_STORAGE_FILE_FILE_HPP
 #include <atomic>
 #include <condition_variable>
 #include <filesystem>
@@ -21,9 +21,9 @@
 #include "common/dirent.hpp"
 #include "common/queue.hpp"
 #include "common/requests.hpp"
-#include "file_buffer.hpp"
-#include "file_metadata.hpp"
+#include "metadata.hpp"
 #include "sector_map.hpp"
+#include "storage/buffer/buffer.hpp"
 #include "utils/types.hpp"
 
 class CapioFileGuard;
@@ -453,4 +453,4 @@ class CapioFile {
     [[nodiscard]] off64_t seekHole(off64_t offset) const;
 };
 
-#endif // CAPIO_SERVER_CAPIO_FILE_HPP
+#endif // CAPIO_SERVER_STORAGE_FILE_FILE_HPP

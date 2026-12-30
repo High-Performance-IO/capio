@@ -12,7 +12,7 @@
 
 #include "child.hpp"
 #include "remote/listener.hpp"
-#include "storage/file_buffer.hpp"
+#include "storage/buffer/buffer.hpp"
 #include "test_backend.hpp"
 #include "utils/signals.hpp"
 

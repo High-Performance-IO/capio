@@ -1,10 +1,10 @@
-#include "storage/capio_file_guard.hpp"
+#include "storage/file/guard.hpp"
 
 #include <mutex>
 #include <stdexcept>
 #include <utility>
 
-#include "storage/capio_file.hpp"
+#include "storage/file/file.hpp"
 
 CapioFileGuard::CapioFileGuard(const CapioFile &file) : _file(&file) {
     const std::lock_guard lock(_file->_mutex);

@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <vector>
 
-#include "server/include/storage/file_buffer.hpp"
+#include "storage/buffer/buffer.hpp"
 
 using Clock           = std::chrono::steady_clock;
 constexpr uint64_t MB = 1024 * 1024;

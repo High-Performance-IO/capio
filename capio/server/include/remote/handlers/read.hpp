@@ -8,7 +8,7 @@
 #include "remote/backend.hpp"
 #include "remote/remote_replies.hpp"
 #include "remote/requests.hpp"
-#include "storage/capio_file_guard.hpp"
+#include "storage/file/guard.hpp"
 #include "storage/manager.hpp"
 #include "utils/common.hpp"
 #include "utils/runtime_configuration.hpp"

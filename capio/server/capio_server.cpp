@@ -31,7 +31,7 @@
 #include "control/service.hpp"
 #include "remote/backend.hpp"
 #include "remote/discovery.hpp"
-#include "storage/capio_file.hpp"
+#include "storage/file/file.hpp"
 #include "utils/common.hpp"
 #include "utils/fs_root.hpp"
 #include "utils/thread_manager.hpp"

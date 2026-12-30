@@ -1,4 +1,5 @@
-#include "storage/fs_storage_manager.hpp"
+#include "storage/fs_manager.hpp"
+
 #include "storage/directory_entry_formatter.hpp"
 #include "utils/fs_root.hpp"
 

@@ -1,4 +1,4 @@
-#include "server/include/storage/capio_file.hpp"
+#include "storage/file/file.hpp"
 
 #include <cstring>
 
@@ -7,14 +7,14 @@
 #include "calf/StdOutLogger.h"
 #include "calf/StlLogger.h"
 
-#include "../include/storage/file_buffer.hpp"
 #include "client-manager/manager.hpp"
 #include "handlers.hpp"
 #include "remote/backend.hpp"
 #include "remote/home_node_service.hpp"
 #include "server/include/utils/common.hpp"
-#include "storage/capio_file_guard.hpp"
-#include "storage/capio_remote_file.hpp"
+#include "storage/buffer/buffer.hpp"
+#include "storage/file/guard.hpp"
+#include "storage/file/remote.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/filesystem.hpp"

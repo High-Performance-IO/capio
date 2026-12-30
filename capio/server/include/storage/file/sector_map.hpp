@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_STORAGE_SECTOR_MAP_HPP
-#define CAPIO_SERVER_STORAGE_SECTOR_MAP_HPP
+#ifndef CAPIO_SERVER_STORAGE_FILE_SECTOR_MAP_HPP
+#define CAPIO_SERVER_STORAGE_FILE_SECTOR_MAP_HPP
 
 #include <mutex>
 #include <new>
@@ -137,4 +137,4 @@ class SectorMap {
     [[nodiscard]] off64_t seekHole(off64_t offset) const;
 };
 
-#endif // CAPIO_SERVER_STORAGE_SECTOR_MAP_HPP
+#endif // CAPIO_SERVER_STORAGE_FILE_SECTOR_MAP_HPP

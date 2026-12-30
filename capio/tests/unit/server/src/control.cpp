@@ -32,7 +32,7 @@
 #include "handlers.hpp"
 #include "remote/handlers/control.hpp"
 #include "remote/home_node_service.hpp"
-#include "storage/fs_storage_manager.hpp"
+#include "storage/fs_manager.hpp"
 #include "storage/manager.hpp"
 #include "test_backend.hpp"
 #include "utils/capiocl_adapter.hpp"

@@ -187,17 +187,21 @@ also differ.
   attribute updates. `CommitTracker` owns the atomic open, close, and directory-entry counts and the
   commit/removal threshold predicates. `CapioFile` retains its public API and delegates to these
   classes; it does not own a waiter registry or a waiter state machine. `CapioFileGuard` is a
-  separate class in `storage/capio_file_guard.hpp` and `capio_file_guard.cpp`; it accesses the
+  separate class in `storage/file/guard.hpp` and `capio_file_guard.cpp`; it accesses the
   registration through `CapioFile`'s friend declaration.
 - `StorageManager` owns the in-memory path registry and delegates descriptor state to `FdTable`;
   `FsStorageManager` owns file-system commit/listing state and delegates its process/descriptor
   paths to `FsFdTable`. The two tables are separate single-map implementations with no shared base.
   They do not access server globals. When a compound operation holds both the descriptor and storage
   locks, it takes the descriptor lock first, as the original managers did. `DTO::FileInfo` and
-  `DTO::FileBytes` are immutable inspection DTOs in `storage/dto.hpp`; `inspection` and
-  `StorageManager` keep compatibility aliases. `DirectoryEntryFormatter` owns `linux_dirent64`
-  construction and slicing, including real-directory reads through an explicit real path; registry
-  lookup and commit decisions stay in the managers.
+  `DTO::FileBytes` are immutable inspection DTOs in `storage/dto.hpp`; `StorageManager` keeps
+  compatibility aliases. `DirectoryEntryFormatter` owns `linux_dirent64` construction and slicing,
+  including real-directory reads through an explicit real path; registry lookup and commit decisions
+  stay in the managers. Headers under `capio/server/include/storage/` keep the top-level managers
+  and shared types at the root (`manager.hpp`, `fs_manager.hpp`, `dto.hpp`,
+  `directory_entry_formatter.hpp`) and group internals into `fd/` (`table.hpp`, `fs_table.hpp`),
+  `file/` (`file.hpp`, `guard.hpp`, `remote.hpp`, `commit_tracker.hpp`, `metadata.hpp`,
+  `sector_map.hpp`), and `buffer/` (`buffer.hpp`, `heap.hpp`, `mapped.hpp`).
 - `ThreadManager` owns the thread/waiter registry and the `Active -> Completed | Released |
   Cancelled` lifecycle. A terminal transition is synchronized and wins exactly once. `RELEASE`
   answers through its registered callback without terminating the thread; completion and release

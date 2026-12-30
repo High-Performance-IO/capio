@@ -1,4 +1,4 @@
-#include "storage/sector_map.hpp"
+#include "storage/file/sector_map.hpp"
 
 #include <algorithm>
 #include <climits>

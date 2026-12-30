@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_STORAGE_FS_FD_TABLE_HPP
-#define CAPIO_SERVER_STORAGE_FS_FD_TABLE_HPP
+#ifndef CAPIO_SERVER_STORAGE_FD_FS_TABLE_HPP
+#define CAPIO_SERVER_STORAGE_FD_FS_TABLE_HPP
 
 #include <filesystem>
 #include <optional>
@@ -86,4 +86,4 @@ class FsFdTable {
     void moveAtOrBelow(const std::string &from, const std::string &to);
 };
 
-#endif // CAPIO_SERVER_STORAGE_FS_FD_TABLE_HPP
+#endif // CAPIO_SERVER_STORAGE_FD_FS_TABLE_HPP

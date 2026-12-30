@@ -1,5 +1,5 @@
-#ifndef CAPIO_FS_STORAGE_MANAGER_HPP
-#define CAPIO_FS_STORAGE_MANAGER_HPP
+#ifndef CAPIO_SERVER_STORAGE_FS_MANAGER_HPP
+#define CAPIO_SERVER_STORAGE_FS_MANAGER_HPP
 
 #include <filesystem>
 #include <map>
@@ -13,7 +13,7 @@
 #include <sys/types.h>
 
 #include "common/dirent.hpp"
-#include "fs_fd_table.hpp"
+#include "fd/fs_table.hpp"
 
 /**
  * @brief Manages the files of the file system variant (libcapio_posix_fs.so).
@@ -190,4 +190,4 @@ class FsStorageManager {
     [[nodiscard]] off64_t waitForConsent(const std::filesystem::path &path) const;
 };
 
-#endif // CAPIO_FS_STORAGE_MANAGER_HPP
+#endif // CAPIO_SERVER_STORAGE_FS_MANAGER_HPP
