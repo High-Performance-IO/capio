@@ -8,7 +8,7 @@
  * root-removal, `EXDEV`, and `fsync` rules needed outside syscall interception.
  */
 
-#include "capio/client.hpp"
+#include "libcapio.hpp"
 
 #include <cerrno>
 #include <climits>

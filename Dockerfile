@@ -81,11 +81,8 @@ COPY --from=builder                                         \
     "/usr/local/include/gmoc[k]"                            \
     "/usr/local/include/gtes[t]"                            \
     "/usr/local/include/libsyscall_intercept_hook_point.h"  \
-    "/usr/local/include/libcapio.h"                         \
+    "/usr/local/include/libcapio.hpp"                       \
     /usr/local/include/
-COPY --from=builder                                         \
-    "/usr/local/include/capio"                              \
-    /usr/local/include/capio
 
 # Libraries
 COPY --from=builder                                         \

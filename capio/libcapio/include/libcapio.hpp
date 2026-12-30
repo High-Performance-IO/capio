@@ -1,5 +1,5 @@
 /**
- * @file client.hpp
+ * @file libcapio.hpp
  * @brief Public C++ API of `libcapio` / `libcapio_fs` for using CAPIO without syscall interception.
  *
  * Applications link against `libcapio` (memory streaming) or `libcapio_fs` (file-system streaming)
@@ -8,8 +8,8 @@
  * or a negated `errno` value on failure.
  */
 
-#ifndef CAPIO_LIBCAPIO_CLIENT_HPP
-#define CAPIO_LIBCAPIO_CLIENT_HPP
+#ifndef CAPIO_LIBCAPIO_HPP
+#define CAPIO_LIBCAPIO_HPP
 
 #include <cstddef>
 #include <filesystem>
@@ -696,4 +696,4 @@ class CapioClient {
     static long execve(const char *pathname, char *const argv[], char *const envp[]);
 };
 
-#endif // CAPIO_LIBCAPIO_CLIENT_HPP
+#endif // CAPIO_LIBCAPIO_HPP

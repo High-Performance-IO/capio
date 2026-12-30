@@ -71,10 +71,7 @@ endfunction()
 capio_libcapio_add_variant(capio    1) # libcapio.so    -> memory streaming
 capio_libcapio_add_variant(capio_fs 0) # libcapio_fs.so -> file-system streaming
 
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/include/libcapio.h"
-        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
-)
-install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/capio"
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/include/libcapio.hpp"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 )
 

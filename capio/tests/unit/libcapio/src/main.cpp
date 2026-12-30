@@ -20,7 +20,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "libcapio.h"
+#include "libcapio.hpp"
 #include "common/constants.hpp"
 #include "common/dirent.hpp"
 

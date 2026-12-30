@@ -13,7 +13,7 @@ when it writes or changes code. The file is a work in progress: it grows as more
   variant, which streams through the server) and `capio_posix_fs` (the FS variant, which works on the
   files). `capio/libcapio` compiles those same `capio/posix/src/*.cpp` handler classes (replacing
   `src/kernel.cpp` with `capio/libcapio/src/kernel_libc.cpp`, with no `libsyscall_intercept`
-  dependency) into `libcapio` and `libcapio_fs` behind `CapioClient` (`capio/client.hpp`). A change
+  dependency) into `libcapio` and `libcapio_fs` behind `CapioClient` (`libcapio.hpp`). A change
   to a handler is checked in both variants.
 - CAPIO uses C++17 and builds with `-Wall -pedantic -Werror` in Debug and `-O3 -Werror` in Release.
   CI builds with GCC 12-16 and Clang 14, 17-18, and 20-23 on both x86_64 and aarch64: code cannot
