@@ -243,6 +243,7 @@ long CapioClient::disconnect() {
     if (!ThreadContext::isCreatingProcess()) {
         tid = ThreadContext::currentTid();
         CapioProcess::exitGroup();
+        ThreadContext::destroy();
     }
     State::client = nullptr;
     State::useClient();

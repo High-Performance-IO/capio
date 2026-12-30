@@ -5,6 +5,7 @@ function(capio_add_libcapio_unit_test TARGET_NAME CLIENT_LIB)
     add_executable(${TARGET_NAME} ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
     target_include_directories(${TARGET_NAME} PRIVATE "${PROJECT_SOURCE_DIR}/capio")
     target_link_libraries(${TARGET_NAME} PRIVATE ${CLIENT_LIB} GTest::gtest_main)
+    capio_enable_sanitizers(${TARGET_NAME})
     target_compile_definitions(${TARGET_NAME} PRIVATE
             CAPIO_SERVER_EXECUTABLE="$<TARGET_FILE:capio_server>"
     )

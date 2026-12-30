@@ -1,0 +1,24 @@
+@PACKAGE_INIT@
+
+set_and_check(CAPIO_INCLUDE_DIR "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
+set_and_check(CAPIO_LIBRARY_DIR "@PACKAGE_CMAKE_INSTALL_LIBDIR@")
+
+foreach(_capio_target IN ITEMS capio capio_fs)
+    if(NOT TARGET CAPIO::${_capio_target})
+        find_library(_capio_${_capio_target}_lib
+                NAMES ${_capio_target}
+                PATHS "${CAPIO_LIBRARY_DIR}"
+                NO_DEFAULT_PATH
+        )
+        if(_capio_${_capio_target}_lib)
+            add_library(CAPIO::${_capio_target} SHARED IMPORTED)
+            set_target_properties(CAPIO::${_capio_target} PROPERTIES
+                    IMPORTED_LOCATION "${_capio_${_capio_target}_lib}"
+                    INTERFACE_INCLUDE_DIRECTORIES "${CAPIO_INCLUDE_DIR}"
+            )
+        endif()
+        unset(_capio_${_capio_target}_lib CACHE)
+    endif()
+endforeach()
+
+check_required_components(CAPIO)

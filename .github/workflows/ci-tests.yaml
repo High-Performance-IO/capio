@@ -197,6 +197,16 @@ jobs:
           capio_fs_streaming_tests \
             --gtest_print_time=1
 
+          echo "Run CAPIO libcapio Unit tests"
+          capio_libcapio_unit_tests \
+            --gtest_break_on_failure \
+            --gtest_print_time=1
+
+          echo "Run CAPIO libcapio Unit tests, FS variant"
+          capio_libcapio_fs_unit_tests \
+            --gtest_break_on_failure \
+            --gtest_print_time=1
+
       # note: use always() to force log upload also on test failure
       - name: "Compute valid artifact name"
         if: ${{ always() && matrix.build_type == 'Debug' }}
@@ -366,6 +376,24 @@ jobs:
             capio_fs_streaming_tests              \
               --gtest_print_time=1
 
+          echo "Run CAPIO libcapio Unit tests"
+          docker run --rm                         \
+              --env CAPIO_LOG_LEVEL=-1            \
+              --name capio-docker                 \
+              alphaunito/capio:latest             \
+            capio_libcapio_unit_tests             \
+              --gtest_break_on_failure            \
+              --gtest_print_time=1
+
+          echo "Run CAPIO libcapio Unit tests, FS variant"
+          docker run --rm                         \
+              --env CAPIO_LOG_LEVEL=-1            \
+              --name capio-docker                 \
+              alphaunito/capio:latest             \
+            capio_libcapio_fs_unit_tests          \
+              --gtest_break_on_failure            \
+              --gtest_print_time=1
+
   multinode-tests:
     name: "Backend multinode test with MTCL"
     needs: changes
@@ -486,6 +514,7 @@ jobs:
           cmake -S . -B ../build \
             -DCMAKE_BUILD_TYPE=Release \
             -DCAPIO_BUILD_POSIX=OFF \
+            -DCAPIO_BUILD_LIBCAPIO=OFF \
             -DCAPIO_BUILD_SERVER=OFF \
             -DCAPIO_BUILD_TESTS=OFF
           cmake --build ../build --target pre-push
@@ -552,9 +581,9 @@ jobs:
           retry_wait_seconds: 10
           timeout_minutes: 10
 
-      # The server and the unit tests are built with the sanitizers. The client libraries are not:
-      # they are preloaded, and a sanitizer runtime must be loaded first. The syscall and FS
-      # streaming tests still run their requests through a sanitized server.
+      # The server, the non-interception client libraries and the unit tests are built with the
+      # sanitizers. The preloaded client libraries still need their sanitizer runtime to be loaded
+      # first. The syscall and FS streaming tests run their requests through a sanitized server.
       - name: "Build with ${{ matrix.sanitizers }}"
         run: |
           cmake -DCMAKE_BUILD_TYPE=Debug \
@@ -607,6 +636,8 @@ jobs:
           done
 
           capio_fs_streaming_tests --gtest_print_time=1 || status=1
+          capio_libcapio_unit_tests --gtest_print_time=1 || status=1
+          capio_libcapio_fs_unit_tests --gtest_print_time=1 || status=1
 
           if compgen -G "sanitizers/report.*" > /dev/null; then
             echo "::error::The sanitizers found errors"

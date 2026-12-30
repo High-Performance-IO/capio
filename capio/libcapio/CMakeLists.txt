@@ -46,6 +46,7 @@ function(capio_libcapio_add_variant TARGET_NAME MEM_STREAM)
     )
 
     target_link_libraries(${TARGET_NAME} PRIVATE rt)
+    capio_enable_sanitizers(${TARGET_NAME})
 
     install(TARGETS ${TARGET_NAME}
             LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
@@ -70,6 +71,57 @@ endfunction()
 capio_libcapio_add_variant(capio    1) # libcapio.so    -> memory streaming
 capio_libcapio_add_variant(capio_fs 0) # libcapio_fs.so -> file-system streaming
 
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/include/libcapio.h"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/capio"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+)
+
+#####################################
+# pkg-config and CMake package files
+#####################################
+set(CAPIO_PC_LIBDIR "${CMAKE_INSTALL_FULL_LIBDIR}")
+set(CAPIO_PC_INCLUDEDIR "${CMAKE_INSTALL_FULL_INCLUDEDIR}")
+
+set(CAPIO_PC_NAME "libcapio")
+set(CAPIO_PC_DESCRIPTION "CAPIO non-interception client library (memory streaming)")
+set(CAPIO_PC_LIB "capio")
+configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/libcapio.pc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/libcapio.pc"
+        @ONLY
+)
+
+set(CAPIO_PC_NAME "libcapio_fs")
+set(CAPIO_PC_DESCRIPTION "CAPIO non-interception client library (file-system streaming)")
+set(CAPIO_PC_LIB "capio_fs")
+configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/libcapio.pc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/libcapio_fs.pc"
+        @ONLY
+)
+
+install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/libcapio.pc"
+        "${CMAKE_CURRENT_BINARY_DIR}/libcapio_fs.pc"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+)
+
+include(CMakePackageConfigHelpers)
+configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CAPIOConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/CAPIOConfig.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/CAPIO"
+        PATH_VARS CMAKE_INSTALL_INCLUDEDIR CMAKE_INSTALL_LIBDIR
+)
+write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/CAPIOConfigVersion.cmake"
+        VERSION "${PROJECT_VERSION}"
+        COMPATIBILITY SameMajorVersion
+)
+install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/CAPIOConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/CAPIOConfigVersion.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/CAPIO"
 )

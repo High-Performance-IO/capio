@@ -31,7 +31,8 @@ when it writes or changes code. The file is a work in progress: it grows as more
   blocked.
 - Configure with `-DCAPIO_BUILD_TESTS=ON`. `-DCAPIO_LOG=ON` turns on logging, in Debug builds only.
   With `-DCAPIO_SANITIZERS=address,undefined`, `capio_enable_sanitizers` instruments `capio_server`,
-  `capio_posix_unit_tests` and `capio_server_unit_tests` directly, not the preloaded client
+  `capio`, `capio_fs`, `capio_posix_unit_tests`, `capio_libcapio_unit_tests`,
+  `capio_libcapio_fs_unit_tests` and `capio_server_unit_tests` directly, not the preloaded client
   libraries. The syscall and FS-streaming test executables are not themselves instrumented; their
   requests may go through a sanitized server. The [developer guide](https://capio.hpc4ai.it/docs/capio_testing.html) has the
   commands that run the tests.

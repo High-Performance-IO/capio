@@ -57,7 +57,7 @@ set(CAPIO_MEMORY_CHECKS "full" CACHE STRING
 set_property(CACHE CAPIO_MEMORY_CHECKS PROPERTY STRINGS full fast none)
 
 set(CAPIO_SANITIZERS "" CACHE STRING
-        "Sanitizers for the server and the unit tests, as -fsanitize takes them (e.g. address,undefined). The client libraries are left out: they are preloaded, and a sanitizer runtime must be loaded first")
+        "Sanitizers for the server, the non-interception client libraries, and the unit tests, as -fsanitize takes them (e.g. address,undefined). Preloaded client libraries still need their sanitizer runtime to be loaded first")
 
 set(CAPIO_CLANG_FORMAT "" CACHE FILEPATH
         "Path to clang-format executable for format/format-check/pre-push targets (auto-detected if empty; CI requires 23.1.5)")
