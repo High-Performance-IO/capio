@@ -1,21 +1,30 @@
 /**
  * @file syscall.hpp
- * @brief Non-intercepted syscall wrappers and build-variant selector macros (`MEMORY_MODE` and
- * `FS_MODE`) shared across CAPIO.
+ * @brief Thread-ID lookup, interception-suspension helpers, and build-variant selector macros
+ * (`MEMORY_MODE` and `FS_MODE`) shared across CAPIO.
  */
 #ifndef CAPIO_COMMON_SYSCALL_HPP
 #define CAPIO_COMMON_SYSCALL_HPP
 
+#include <cstdlib>
 #include <sys/syscall.h>
+#include <unistd.h>
 
 #include "common/platform.hpp"
 
 #ifdef __CAPIO_POSIX
 
-#include <libsyscall_intercept_hook_point.h>
+#include "utils/kernel.hpp"
 
-/// @brief Invoke a raw kernel syscall bypassing `libsyscall_intercept` hooks.
-#define capio_syscall syscall_no_intercept
+/**
+ * @brief Return the calling thread's kernel ID without re-entering intercepted system calls.
+ *
+ * Delegates to `Kernel::gettid()` so `capio/common` and the POSIX handler classes do not depend on
+ * `libsyscall_intercept`.
+ *
+ * @return Calling thread ID.
+ */
+inline long capio_gettid() { return Kernel::gettid(); }
 
 /// @brief Per-thread flag that temporarily disables CAPIO syscall interception when `true`.
 inline thread_local bool syscall_no_intercept_flag = false;
@@ -57,15 +66,23 @@ inline char *syscall_no_intercept_realpath(const char *path, char *resolved) {
 #endif
 /// @}
 #else
-/// @brief Invoke a direct kernel syscall (non-intercepted server build).
-#define capio_syscall syscall
+/**
+ * @brief Return the calling thread's kernel ID via a direct `SYS_gettid` system call.
+ *
+ * On macOS, `common/platform.hpp` redirects `syscall()` to `macos_syscall()`, which returns the
+ * thread ID from `pthread_threadid_np`.
+ *
+ * @return Calling thread ID.
+ */
+inline long capio_gettid() { return syscall(SYS_gettid); }
+
 /// @brief Direct alias for `realpath(3)` in non-intercepted builds.
 #define capio_realpath realpath
 #endif
 
 // The gettid function has been introduced in glibc v2.30
 #if __GLIBC__ == 2 && __GLIBC_MINOR__ < 30
-#define gettid() capio_syscall(SYS_gettid)
+#define gettid() capio_gettid()
 #endif
 
 #endif // CAPIO_COMMON_SYSCALL_HPP

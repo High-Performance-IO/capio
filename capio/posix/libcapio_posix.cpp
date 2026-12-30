@@ -14,6 +14,7 @@
 #include <typeinfo>
 
 #include <cxxabi.h>
+#include <libsyscall_intercept_hook_point.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
@@ -132,13 +133,14 @@ int Interceptor::hook(long syscall_number, long arg0, long arg1, long arg2, long
     // is set up, its own system calls (malloc's, for instance) go to the kernel, through
     // syscall_no_intercept_flag.
     // Before the log of the hook: the logger of a thread issues its system calls through the
-    // handler that ThreadContext::initialize sets. Until then it uses libc's syscall(), which comes
-    // back here, and logs again, until the stack is gone.
+    // handler set here before ThreadContext::initialize. Until then it uses libc's syscall(), which
+    // comes back here, and logs again, until the stack is gone.
     const bool set_up_now = thread_context == nullptr;
     if (set_up_now) {
         if (syscall_number == SYS_exit || syscall_number == SYS_exit_group) {
             return 1;
         }
+        SET_CALF_SYSCALL_HANDLER(syscall_no_intercept);
         ThreadContext::initialize();
     }
 
@@ -185,6 +187,11 @@ int Interceptor::hook(long syscall_number, long arg0, long arg1, long arg2, long
     }
 }
 
+void Interceptor::cloneChild() {
+    SET_CALF_SYSCALL_HANDLER(syscall_no_intercept);
+    ThreadContext::cloneChild();
+}
+
 /**
  * @brief Load-time constructor that initializes the CAPIO POSIX interception library.
  *
@@ -225,7 +232,7 @@ static __attribute__((constructor)) void init() {
         client_requests->close(fd);
     }
 
-    intercept_hook_point_clone_child  = ThreadContext::cloneChild;
+    intercept_hook_point_clone_child  = Interceptor::cloneChild;
     intercept_hook_point_clone_parent = ThreadContext::cloneParent;
     intercept_hook_point              = Interceptor::hook;
 

@@ -73,6 +73,14 @@ class Interceptor {
      */
     static int hook(long syscall_number, long arg0, long arg1, long arg2, long arg3, long arg4,
                     long arg5, long *result);
+
+    /**
+     * @brief `libsyscall_intercept` child-side hook invoked after a successful `clone`/`clone3`.
+     *
+     * Configures CALF's thread-local syscall handler to `syscall_no_intercept` on the new thread
+     * or process before delegating to `ThreadContext::cloneChild()`.
+     */
+    static void cloneChild();
 };
 
 #endif // CAPIO_POSIX_SYSCALL_INTERCEPTOR_HPP

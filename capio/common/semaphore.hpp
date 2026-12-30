@@ -33,8 +33,7 @@ class NoLock {
      */
     NoLock(const std::string &name, unsigned int init_value,
            [[maybe_unused]] bool unlink_on_destroy = true) {
-        START_LOG(capio_syscall(SYS_gettid), "call(name=%s, initial_value=%d)", name.c_str(),
-                  init_value);
+        START_LOG(capio_gettid(), "call(name=%s, initial_value=%d)", name.c_str(), init_value);
     }
 
     NoLock(const NoLock &)            = delete;
@@ -42,10 +41,10 @@ class NoLock {
     ~NoLock()                         = default;
 
     /// @brief No-op lock operation.
-    static inline void lock() { START_LOG(capio_syscall(SYS_gettid), "call()"); };
+    static inline void lock() { START_LOG(capio_gettid(), "call()"); };
 
     /// @brief No-op unlock operation.
-    static inline void unlock() { START_LOG(capio_syscall(SYS_gettid), "call()"); };
+    static inline void unlock() { START_LOG(capio_gettid(), "call()"); };
 };
 
 /**
@@ -72,9 +71,8 @@ class NamedSemaphore {
      */
     NamedSemaphore(std::string name, unsigned int init_value, bool unlink_on_destroy = true)
         : _name(std::move(name)), _unlink_on_destroy(unlink_on_destroy),
-          _owner_tid(capio_syscall(SYS_gettid)) {
-        START_LOG(capio_syscall(SYS_gettid), " call(name=%s, init_value=%d)", _name.c_str(),
-                  init_value);
+          _owner_tid(capio_gettid()) {
+        START_LOG(capio_gettid(), " call(name=%s, init_value=%d)", _name.c_str(), init_value);
 
         _sem = sem_open(_name.c_str(), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR, init_value);
         if (_sem == SEM_FAILED) {
@@ -89,13 +87,13 @@ class NamedSemaphore {
      * @brief Close the semaphore handle and unlink `_name` when owned by this thread.
      */
     ~NamedSemaphore() {
-        START_LOG(capio_syscall(SYS_gettid), "call()");
+        START_LOG(capio_gettid(), "call()");
         // A named semaphore is closed, not destroyed: sem_destroy is for unnamed ones
         if (sem_close(_sem) != 0) {
             ERR_EXIT_EXCEPT_CHOICE(false, " closing of semaphore %s failed", _name.c_str());
         }
         LOG(" Closed shared semaphore %s", _name.c_str());
-        if (_unlink_on_destroy && capio_syscall(SYS_gettid) == _owner_tid) {
+        if (_unlink_on_destroy && capio_gettid() == _owner_tid) {
             // Another object of the same name, e.g. a queue attached to the one of the server, may
             // have unlinked it already: the name is gone either way
             if (sem_unlink(_name.c_str()) != 0 && errno != ENOENT) {
@@ -109,7 +107,7 @@ class NamedSemaphore {
      * @brief Decrement (wait on) the named semaphore, retrying automatically on `EINTR`.
      */
     inline void lock() {
-        START_LOG(capio_syscall(SYS_gettid), "call(name=%s)", _name.c_str());
+        START_LOG(capio_gettid(), "call(name=%s)", _name.c_str());
 
         // A signal handler interrupts sem_wait, SA_RESTART or not: wait again
         while (sem_wait(_sem) == -1) {
@@ -123,7 +121,7 @@ class NamedSemaphore {
      * @brief Increment (post) the named semaphore, waking a waiting process or thread.
      */
     inline void unlock() {
-        START_LOG(capio_syscall(SYS_gettid), "call(name=%s)", _name.c_str());
+        START_LOG(capio_gettid(), "call(name=%s)", _name.c_str());
 
         if (sem_post(_sem) == -1) {
             ERR_EXIT(" unable to release %s", _name.c_str());
@@ -146,7 +144,7 @@ class Semaphore {
      * @param init_value Initial semaphore count.
      */
     explicit Semaphore(unsigned int init_value) {
-        START_LOG(capio_syscall(SYS_gettid), "call(init_value=%d)", init_value);
+        START_LOG(capio_gettid(), "call(init_value=%d)", init_value);
 
         if (sem_init(&_sem, 0, init_value) != 0) {
             ERR_EXIT("initialization of unnamed semaphore failed");
@@ -160,7 +158,7 @@ class Semaphore {
      * @brief Destroy the unnamed POSIX semaphore.
      */
     ~Semaphore() {
-        START_LOG(capio_syscall(SYS_gettid), "call()");
+        START_LOG(capio_gettid(), "call()");
         if (sem_destroy(&_sem) != 0) {
             ERR_EXIT_EXCEPT_CHOICE(false, "destruction of unnamed semaphore failed");
         }
@@ -170,7 +168,7 @@ class Semaphore {
      * @brief Decrement (wait on) the semaphore, retrying automatically on `EINTR`.
      */
     inline void lock() {
-        START_LOG(capio_syscall(SYS_gettid), "call()");
+        START_LOG(capio_gettid(), "call()");
         // A signal handler interrupts sem_wait, SA_RESTART or not: wait again
         while (sem_wait(&_sem) == -1) {
             if (errno != EINTR) {
@@ -183,7 +181,7 @@ class Semaphore {
      * @brief Increment (post) the semaphore.
      */
     inline void unlock() {
-        START_LOG(capio_syscall(SYS_gettid), "call()");
+        START_LOG(capio_gettid(), "call()");
         if (sem_post(&_sem) == -1) {
             ERR_EXIT("unable to release unnamed semaphore");
         }

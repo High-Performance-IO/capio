@@ -14,7 +14,7 @@
 
 CapioShmCanary::CapioShmCanary(const std::string &capio_workflow_name)
     : _canary_name(capio_workflow_name) {
-    START_LOG(capio_syscall(SYS_gettid), "call(capio_workflow_name: %s)", _canary_name.data());
+    START_LOG(capio_gettid(), "call(capio_workflow_name: %s)", _canary_name.data());
     // The canary is named after the workflow resolved from the configuration, which must therefore
     // be loaded before the canary is created
     if (_canary_name.empty()) {
@@ -34,7 +34,7 @@ CapioShmCanary::CapioShmCanary(const std::string &capio_workflow_name)
 }
 
 CapioShmCanary::~CapioShmCanary() {
-    START_LOG(capio_syscall(SYS_gettid), "call()");
+    START_LOG(capio_gettid(), "call()");
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_WARNING, "Removing shared memory canary flag");
     close(_shm_id);
     SHM_DESTROY_CHECK(_canary_name.c_str());

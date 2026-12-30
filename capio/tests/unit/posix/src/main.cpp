@@ -3,6 +3,10 @@
 #include <filesystem>
 #include <string>
 
+#include <libsyscall_intercept_hook_point.h>
+
+#include "calf/SyscallLogger.h"
+
 #include "broadcast_flush.hpp"
 #include "capio_open.hpp"
 #include "capio_process.hpp"
@@ -26,6 +30,7 @@ class RequestQueueCleaner : public ::testing::EmptyTestEventListener {
 };
 
 int main(int argc, char *argv[]) {
+    SET_CALF_SYSCALL_HANDLER(syscall_no_intercept);
     // The death tests execute the test program again by argv[0], without a search in PATH
     std::string program = std::filesystem::read_symlink("/proc/self/exe");
     argv[0]             = program.data();

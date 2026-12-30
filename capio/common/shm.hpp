@@ -70,7 +70,7 @@
  * @return Pointer to the `MAP_SHARED` read-write mapping.
  */
 inline void *create_shm(const std::string &shm_name, const long int size) {
-    START_LOG(capio_syscall(SYS_gettid), "call(shm_name=%s, size=%ld)", shm_name.c_str(), size);
+    START_LOG(capio_gettid(), "call(shm_name=%s, size=%ld)", shm_name.c_str(), size);
 
     // if we are not creating a new object, mode is equals to 0
     int fd = shm_open(shm_name.c_str(), O_CREAT | O_RDWR,
@@ -101,7 +101,7 @@ inline void *create_shm(const std::string &shm_name, const long int size) {
  * @return Pointer to the `MAP_SHARED` read-write mapping.
  */
 inline void *get_shm(const std::string &shm_name) {
-    START_LOG(capio_syscall(SYS_gettid), "call(shm_name=%s)", shm_name.c_str());
+    START_LOG(capio_gettid(), "call(shm_name=%s)", shm_name.c_str());
 
     // if we are not creating a new object, mode is equals to 0
     int fd = shm_open(shm_name.c_str(), O_RDWR, 0); // to be closed
@@ -134,7 +134,7 @@ inline void *get_shm(const std::string &shm_name) {
  * @return Pointer to the `MAP_SHARED` mapping, or `nullptr` if @p shm_name does not exist.
  */
 inline void *get_shm_if_exist(const std::string &shm_name) {
-    START_LOG(capio_syscall(SYS_gettid), "call(shm_name=%s)", shm_name.c_str());
+    START_LOG(capio_gettid(), "call(shm_name=%s)", shm_name.c_str());
 
     // if we are not creating a new object, mode is equals to 0
     int fd = shm_open(shm_name.c_str(), O_RDWR, 0); // to be closed
