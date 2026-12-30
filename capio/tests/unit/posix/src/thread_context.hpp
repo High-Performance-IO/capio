@@ -19,10 +19,9 @@
 #include "utils/kernel.hpp"
 #include "utils/thread_context.hpp"
 
-// capio_gettid() routes through Kernel::gettid() in the POSIX component without
-// libsyscall_intercept
-TEST(ThreadContextTest, CapioGettidMatchesKernelGettid) {
-    EXPECT_EQ(capio_gettid(), Kernel::gettid());
+// common/syscall.hpp exposes Kernel::gettid() in the POSIX component without libsyscall_intercept
+TEST(ThreadContextTest, KernelGettidReturnsCurrentThreadId) {
+    EXPECT_EQ(Kernel::gettid(), ::syscall(SYS_gettid));
 }
 
 // The pointers are set by who makes the context, not by the context or what it holds

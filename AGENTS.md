@@ -144,10 +144,10 @@ also differ.
   files and CAPIO coordinates producers and commits via `*_fs` requests and `CAPIO_FS_*` flags.
 - **For new code, no re-entrant libc syscalls inside `capio/posix`.** Never call libc wrappers
   (`open`, `close`, `read`, `stat`, `realpath`, ...) that invoke intercepted system calls: call the
-  member of `Kernel` (`utils/kernel.hpp`) of that system call (or `capio_gettid()` in
-  `capio/common/syscall.hpp` for code shared with the server), and wrap unavoidable libc helpers
-  such as `realpath` with `syscall_no_intercept_flag`. Legacy violations remain debt; do not copy
-  them into new code.
+  member of `Kernel` (`utils/kernel.hpp`) of that system call (including `Kernel::gettid()` in
+  `capio/common`, which falls back to `syscall(SYS_gettid)` on the server via `common/syscall.hpp`),
+  and wrap unavoidable libc helpers such as `realpath` with `syscall_no_intercept_flag`. Legacy
+  violations remain debt; do not copy them into new code.
 - `Kernel` has one typed static member for each system call that the posix component makes to the
   kernel itself, which returns the result or the negated errno, as `syscall_no_intercept` does.
   `src/kernel.cpp` makes them with `syscall_no_intercept`: no other file of `capio/posix` calls it

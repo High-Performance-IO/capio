@@ -97,12 +97,12 @@ template <class T, class Mutex> class Queue {
           _buff_size(_max_num_elems * _elem_size), _shm_name(workflow_name + "_" + shm_name),
           _first_elem_name(workflow_name + SHM_FIRST_ELEM + shm_name),
           _last_elem_name(workflow_name + SHM_LAST_ELEM + shm_name),
-          _unlink_on_destroy(unlink_on_destroy), _owner_tid(capio_gettid()),
+          _unlink_on_destroy(unlink_on_destroy), _owner_tid(Kernel::gettid()),
           _mutex(workflow_name + SHM_MUTEX_PREFIX + shm_name, 1, unlink_on_destroy),
           _sem_num_elems(workflow_name + SHM_SEM_ELEMS + shm_name, 0, unlink_on_destroy),
           _sem_num_empty(workflow_name + SHM_SEM_EMPTY + shm_name, max_num_elems,
                          unlink_on_destroy) {
-        START_LOG(capio_gettid(),
+        START_LOG(Kernel::gettid(),
                   "call(shm_name=%s, _max_num_elems=%ld, elem_size=%ld, "
                   "workflow_name=%s)",
                   shm_name.data(), max_num_elems, elem_size, workflow_name.data());
@@ -124,7 +124,7 @@ template <class T, class Mutex> class Queue {
      * @brief Unmap the ring buffer and index segments, unlinking IPC names when owned.
      */
     ~Queue() {
-        START_LOG(capio_gettid(), "call(_shm_name=%s, _first_elem_name=%s, _last_elem_name=%s)",
+        START_LOG(Kernel::gettid(), "call(_shm_name=%s, _first_elem_name=%s, _last_elem_name=%s)",
                   _shm_name.c_str(), _first_elem_name.c_str(), _last_elem_name.c_str());
         if (_shm != nullptr) {
             munmap(_shm, _buff_size);
@@ -138,7 +138,7 @@ template <class T, class Mutex> class Queue {
             munmap(_last_elem, sizeof(long int));
             _last_elem = nullptr;
         }
-        if (_unlink_on_destroy && capio_gettid() == _owner_tid) {
+        if (_unlink_on_destroy && Kernel::gettid() == _owner_tid) {
             SHM_DESTROY_CHECK(_shm_name.c_str());
             SHM_DESTROY_CHECK(_first_elem_name.c_str());
             SHM_DESTROY_CHECK(_last_elem_name.c_str());
@@ -154,7 +154,7 @@ template <class T, class Mutex> class Queue {
      * @return Pointer to the fetched slot inside `_shm`.
      */
     inline T *fetch() {
-        START_LOG(capio_gettid(), "call()");
+        START_LOG(Kernel::gettid(), "call()");
 
         _sem_num_elems.lock();
 
@@ -182,7 +182,7 @@ template <class T, class Mutex> class Queue {
      * @param num_bytes Total number of bytes to read.
      */
     inline void read(T *buff_rcv, long int num_bytes) {
-        START_LOG(capio_gettid(), "call(buff_rcv=0x%08x, num_bytes=%ld)", buff_rcv, num_bytes);
+        START_LOG(Kernel::gettid(), "call(buff_rcv=0x%08x, num_bytes=%ld)", buff_rcv, num_bytes);
 
         off64_t n_reads = num_bytes / _elem_size;
         size_t r        = num_bytes % _elem_size;
@@ -202,7 +202,7 @@ template <class T, class Mutex> class Queue {
      * @param buf_rcv Destination buffer of at least `_elem_size` bytes.
      */
     inline void read(T *buf_rcv) {
-        START_LOG(capio_gettid(), "call(buff_rcv=0x%08x)", buf_rcv);
+        START_LOG(Kernel::gettid(), "call(buff_rcv=0x%08x)", buf_rcv);
         this->read(buf_rcv, _elem_size);
     }
 
@@ -214,7 +214,7 @@ template <class T, class Mutex> class Queue {
      * @return Pointer to the reserved slot inside `_shm`.
      */
     inline T *reserve() {
-        START_LOG(capio_gettid(), "call()");
+        START_LOG(Kernel::gettid(), "call()");
 
         _sem_num_empty.lock();
 
@@ -236,7 +236,7 @@ template <class T, class Mutex> class Queue {
      * @param num_bytes Total number of bytes to write.
      */
     inline void write(const T *data, long int num_bytes) {
-        START_LOG(capio_gettid(), "call(data=0x%08x, num_bytes=%ld)", data, num_bytes);
+        START_LOG(Kernel::gettid(), "call(data=0x%08x, num_bytes=%ld)", data, num_bytes);
 
         off64_t n_writes = num_bytes / _elem_size;
         size_t r         = num_bytes % _elem_size;
@@ -258,7 +258,7 @@ template <class T, class Mutex> class Queue {
      * @param data Source buffer of at least `_elem_size` bytes.
      */
     inline void write(const T *data) {
-        START_LOG(capio_gettid(), "call()");
+        START_LOG(Kernel::gettid(), "call()");
         this->write(data, _elem_size);
     }
 };

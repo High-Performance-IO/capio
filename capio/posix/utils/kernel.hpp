@@ -334,6 +334,10 @@ class Kernel {
     /**
      * @brief Invoke `gettid(2)` without interception.
      *
+     * Shared `capio/common` code also calls `Kernel::gettid()` via `common/syscall.hpp`, which
+     * provides a matching server-side `Kernel::gettid()` backed by `syscall(SYS_gettid)` when
+     * `__CAPIO_POSIX` is not defined.
+     *
      * @return Kernel thread ID of the calling thread.
      */
     static long gettid();
