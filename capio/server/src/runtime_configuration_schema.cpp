@@ -1,3 +1,7 @@
+/**
+ * @file runtime_configuration_schema.cpp
+ * @brief Implementation of RuntimeConfigurationSchema option table and metadata helpers.
+ */
 #include "utils/runtime_configuration/schema.hpp"
 
 #include "common/constants.hpp"

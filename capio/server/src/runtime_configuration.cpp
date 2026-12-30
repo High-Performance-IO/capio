@@ -1,3 +1,7 @@
+/**
+ * @file runtime_configuration.cpp
+ * @brief Implementation of RuntimeConfiguration accessors, CLI startup, and CAPIO-CL engine setup.
+ */
 #include "utils/runtime_configuration.hpp"
 
 #include "calf/StdOutLogger.h"

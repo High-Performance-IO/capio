@@ -1,3 +1,7 @@
+/**
+ * @file tailnet_status.cpp
+ * @brief JSON status parsing (`parse_tailnet_status()`, `tailnet_login_url()`) using `yaml-cpp`.
+ */
 #include "remote/backend/tailnet/status.hpp"
 
 #include <algorithm>
@@ -8,7 +12,12 @@
 #include "common/control.hpp"
 
 namespace {
-/// The text of a scalar field of @p node, or an empty string if it is missing or not a scalar
+/**
+ * @brief Extract a scalar field value from a YAML/JSON mapping node.
+ * @param node Mapping node to query.
+ * @param key Field name to look up.
+ * @return Scalar string value, or an empty string if missing or not a scalar.
+ */
 std::string scalar_field(const YAML::Node &node, const char *key) {
     const YAML::Node value = node[key];
     return value.IsDefined() && value.IsScalar() ? value.Scalar() : std::string{};

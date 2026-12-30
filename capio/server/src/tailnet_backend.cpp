@@ -1,3 +1,7 @@
+/**
+ * @file tailnet_backend.cpp
+ * @brief `TailnetBackend` implementation and file-local wire-framing and non-blocking I/O helpers.
+ */
 #include "remote/backend/tailnet.hpp"
 #include "remote/discovery.hpp"
 #include "remote/remote_replies.hpp"
@@ -33,28 +37,34 @@
  * side, with its node name, a NUL and its workflow. A heartbeat is a header with both sizes 0.
  */
 namespace {
+/// @brief Fixed size in bytes of a tailnet frame header (1-byte type + two 8-byte BE lengths).
 constexpr size_t HEADER_SIZE = 17;
 
-/// How often the discovery looks for new servers
+/// @brief Discovery polling interval in milliseconds passed to `DiscoveryService::start()`.
 constexpr unsigned int DISCOVERY_INTERVAL_MS = 1000;
 
-/// A host that was not seen online for this long is treated as a new one, see must_knock()
+/// @brief Offline duration after which a host's knock state resets (see `must_knock()`).
 constexpr std::chrono::seconds KNOCK_FORGET{10};
 
-/// Longest hello: a node name, a NUL, and the name of a workflow, which also names files
+/// @brief Maximum payload size of a hello frame (`<node_name>\0<workflow_name>`).
 constexpr size_t MAX_HELLO_SIZE = HOST_NAME_MAX + 1 + NAME_MAX;
 
-/// Maximum file payload of one frame: 4GB, as for the MTCL backend
+/// @brief Maximum file payload of a single tailnet frame (4 GiB, matching `MTCLBackend`).
 constexpr std::uint64_t MAX_FILE_TRANSFER_SIZE = 4ULL * 1024 * 1024 * 1024;
 
-constexpr unsigned char TYPE_REQUEST           = 1;
-constexpr unsigned char TYPE_REQUEST_WITH_FILE = 2;
-constexpr unsigned char TYPE_HELLO             = 3;
-constexpr unsigned char TYPE_HEARTBEAT         = 4;
+constexpr unsigned char TYPE_REQUEST           = 1; ///< Frame type for a request-only message.
+constexpr unsigned char TYPE_REQUEST_WITH_FILE = 2; ///< Frame type for a request + file payload.
+constexpr unsigned char TYPE_HELLO             = 3; ///< Frame type for initial peer handshake.
+constexpr unsigned char TYPE_HEARTBEAT         = 4; ///< Frame type for zero-length keepalive.
 
-/// Longest wait for something to happen, so that a shutdown is noticed
+/// @brief Maximum `poll(2)` timeout in milliseconds so shutdown and liveness timeouts are noticed.
 constexpr int POLL_TIMEOUT_MS = 200;
 
+/**
+ * @brief Encode a 64-bit unsigned integer into 8 big-endian bytes.
+ * @param destination Writable buffer of at least 8 bytes.
+ * @param value Unsigned integer to serialize.
+ */
 void write_u64(unsigned char *destination, uint64_t value) {
     for (int i = 7; i >= 0; --i) {
         destination[i] = static_cast<unsigned char>(value);
@@ -62,6 +72,11 @@ void write_u64(unsigned char *destination, uint64_t value) {
     }
 }
 
+/**
+ * @brief Decode an 8-byte big-endian unsigned integer written by `write_u64()`.
+ * @param source Readable buffer of 8 bytes.
+ * @return Decoded 64-bit unsigned integer.
+ */
 uint64_t read_u64(const unsigned char *source) {
     uint64_t value = 0;
     for (int i = 0; i < 8; ++i) {
@@ -70,6 +85,16 @@ uint64_t read_u64(const unsigned char *source) {
     return value;
 }
 
+/**
+ * @brief Serialize a tailnet wire frame containing header, optional request bytes, and optional
+ * file payload.
+ * @param type Wire frame type (`TYPE_*`).
+ * @param message Request bytes (may be `nullptr` when @p message_len is `0`).
+ * @param message_len Byte count of @p message.
+ * @param file File payload bytes (may be `nullptr` when @p file_len is `0`).
+ * @param file_len Byte count of @p file.
+ * @return Complete serialized wire frame.
+ */
 std::vector<unsigned char> make_frame(unsigned char type, const char *message, size_t message_len,
                                       const char *file, size_t file_len) {
     std::vector<unsigned char> frame(HEADER_SIZE + message_len + file_len);
@@ -85,12 +110,23 @@ std::vector<unsigned char> make_frame(unsigned char type, const char *message, s
     return frame;
 }
 
+/**
+ * @brief Enable `O_NONBLOCK` on file descriptor @p fd.
+ * @param fd Socket or pipe descriptor to configure.
+ */
 void set_non_blocking(int fd) {
     const int flags = fcntl(fd, F_GETFL, 0);
     fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
-/// A connection of libtailscale is a socketpair, but a pipe would work as well
+/**
+ * @brief Write bytes to @p fd without raising `SIGPIPE` on sockets, falling back to `write(2)`
+ * for pipes (e.g., fake test transports).
+ * @param fd Target socket or pipe descriptor.
+ * @param data Buffer to transmit.
+ * @param size Number of bytes to write.
+ * @return Number of bytes written, or `-1` with `errno` set.
+ */
 ssize_t write_no_signal(int fd, const unsigned char *data, size_t size) {
     ssize_t written = send(fd, data, size, MSG_NOSIGNAL);
     if (written < 0 && errno == ENOTSOCK) {

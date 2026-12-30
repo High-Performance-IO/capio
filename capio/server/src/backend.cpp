@@ -1,3 +1,7 @@
+/**
+ * @file backend.cpp
+ * @brief Default `Backend` base class method implementations.
+ */
 #include "remote/backend.hpp"
 
 #include "calf/StdOutLogger.h"

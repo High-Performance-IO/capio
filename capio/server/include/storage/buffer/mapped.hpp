@@ -1,18 +1,29 @@
+/**
+ * @file mapped.hpp
+ * @brief Memory-mapped file storage strategy for FileBuffer.
+ */
+
 #ifndef CAPIO_SERVER_STORAGE_BUFFER_MAPPED_HPP
 #define CAPIO_SERVER_STORAGE_BUFFER_MAPPED_HPP
 
-/// @brief mmap allocation strategy: maps a persistent file as shared memory.
+/**
+ * @brief Memory-mapped allocation strategy for FileBuffer.
+ *
+ * Maps a persistent file on disk with `MAP_SHARED` so writes land directly in the backing file.
+ * Used by `CapioFile` for permanent regular files hosted on their home node.
+ */
 struct MappedStorageInterface {
-    int _fd          = -1; ///< backing file descriptor
-    off64_t _map_len = 0;  ///< original mmap length, kept so commit-shrink still unmaps fully
+    int _fd          = -1; ///< Backing file descriptor, or -1 when closed or unallocated.
+    off64_t _map_len = 0;  ///< Full mmap length retained so freeBuffer() unmaps the entire region.
 
     /**
-     * @brief Map the backing file at @p path (creating it), capped by available memory.
-     * @param data    Buffer base (updated).
-     * @param size    Buffer logical size (updated).
-     * @param path    Backing file path.
-     * @param requested Desired buffer size.
-     * @return True on success; on failure rolls back to empty and returns false.
+     * @brief Create and map the backing file at @p path, capped by available memory.
+     * @param data Buffer base pointer, updated to the mapped address on success or nullptr on
+     * mmap failure.
+     * @param size Logical buffer size in bytes, updated to the capped allocation size.
+     * @param path Real path of the backing file to open or create.
+     * @param requested Desired buffer size in bytes.
+     * @return True on success; false if open, ftruncate, or mmap fails (closing the fd).
      */
     bool allocate(char *&data, off64_t &size, const std::filesystem::path &path,
                   const off64_t requested) {
@@ -37,10 +48,14 @@ struct MappedStorageInterface {
     }
 
     /**
-     * @brief Shrink the mapped buffer to @p committed and close its backing fd.
-     * @param size      Buffer logical size (updated).
-     * @param committed Size to retain on disk.
-     * @return True on success; false on ftruncate/close failure.
+     * @brief Truncate the backing file to @p committed and close its file descriptor.
+     *
+     * Preserves `_map_len` so the mapping remains valid for reads until `freeBuffer()` unmaps
+     * the full mapped region.
+     *
+     * @param size Logical buffer size in bytes, updated to @p committed on success.
+     * @param committed Final file size in bytes to retain on disk.
+     * @return True on success; false if ftruncate or close fails.
      */
     bool commit(off64_t &size, const off64_t committed) {
         if (ftruncate(_fd, committed) == -1) {
@@ -55,12 +70,15 @@ struct MappedStorageInterface {
     }
 
     /**
-     * @brief Extend the backing file to @p new_size and remap it. The data already lives in the
-     * file, so nothing is copied and later writes keep landing on disk.
-     * @param data     Buffer base (updated).
-     * @param size     Buffer logical size (updated).
-     * @param new_size New buffer size.
-     * @return True on success; false once committed (fd closed) or on ftruncate/mremap failure.
+     * @brief Extend the backing file to @p new_size and remap it with `mremap`.
+     *
+     * Because the data already resides in the mapped file, no sector-by-sector copy is performed.
+     *
+     * @param data Buffer base pointer, updated to the remapped address on success.
+     * @param size Logical buffer size in bytes, updated to @p new_size on success.
+     * @param new_size New buffer size in bytes.
+     * @return True on success; false if already committed (fd closed) or on ftruncate/mremap
+     * failure.
      */
     bool grow(char *&data, off64_t &size, const off64_t new_size,
               const std::vector<std::pair<off64_t, off64_t>> &) {
@@ -77,7 +95,10 @@ struct MappedStorageInterface {
         return true;
     }
 
-    /** @brief Unmap the buffer and close the backing fd. */
+    /**
+     * @brief Unmap the memory-mapped region and close the backing file descriptor if still open.
+     * @param data Mapped buffer base pointer (may be nullptr).
+     */
     void freeBuffer(char *data) {
         if (data != nullptr) {
             ::munmap(data, _map_len);

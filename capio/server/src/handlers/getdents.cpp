@@ -1,3 +1,7 @@
+/**
+ * @file getdents.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_GETDENTS` and `CAPIO_REQUEST_GETDENTS64` handlers.
+ */
 #include "handlers.hpp"
 
 #include <cstdio>

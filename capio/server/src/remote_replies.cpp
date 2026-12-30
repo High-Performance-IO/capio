@@ -1,3 +1,7 @@
+/**
+ * @file remote_replies.cpp
+ * @brief `RemoteReplies` implementation for request-ID correlation and server-loss error delivery.
+ */
 #include "remote/remote_replies.hpp"
 
 #include <climits>

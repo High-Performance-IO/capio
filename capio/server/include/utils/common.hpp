@@ -1,3 +1,12 @@
+/**
+ * @file common.hpp
+ * @brief Shared server-side helpers for client request handlers (waits, dirents, copies, paths).
+ *
+ * Contains legacy free helper functions shared across client request handlers: waiting for file
+ * creation/home discovery, formatting and streaming `linux_dirent64` directory entries, recording
+ * written byte ranges, executing server-side `copy_file_range`, and reassembling/normalizing
+ * path-bearing client requests.
+ */
 #ifndef CAPIO_SERVER_UTILS_COMMON_HPP
 #define CAPIO_SERVER_UTILS_COMMON_HPP
 
@@ -23,8 +32,21 @@
 #include "utils/thread_manager.hpp"
 #include "utils/types.hpp"
 
-/// Run @p operation once the file has a home, on a thread that waits for it. @p released answers
-/// the client if the thread is released: without it, it cannot be
+/**
+ * @brief Run an operation on a waiter thread once a file's home server is known.
+ *
+ * Starts a waiter through ThreadManager::startReleasable() that blocks in
+ * `HomeNodeService::waitForHome(path)` before invoking @p operation. If @p released is non-null, a
+ * control-service `RELEASE` command can invoke @p released immediately and suppress @p operation;
+ * if null, the waiter is non-releasable.
+ *
+ * @param request Request name used to format the waiter label.
+ * @param path Virtual path of the file whose home is awaited.
+ * @param tid Client thread identifier waiting for the reply.
+ * @param reason Short human-readable wait reason for thread_name().
+ * @param operation Callback executed once the home node is resolved (unless released/cancelled).
+ * @param released Optional callback that answers the client immediately on `RELEASE`.
+ */
 inline void after_home_is_known(const char *request, const std::filesystem::path &path, int tid,
                                 const char *reason, std::function<void()> operation,
                                 std::function<void()> released = nullptr) {
@@ -33,8 +55,19 @@ inline void after_home_is_known(const char *request, const std::filesystem::path
         [path] { home_node_service->waitForHome(path); }, std::move(operation));
 }
 
-/// Serve a client with @p operation(is_prod) on the file at @p path. A client that does not
-/// produce a file waits for it to have a home.
+/**
+ * @brief Run a client operation on a file once it exists, waiting for creation if needed.
+ *
+ * Producers and files whose home is already known invoke @p operation immediately with @p is_prod.
+ * Non-producers targeting a file without a known home spawn a non-releasable waiter via
+ * after_home_is_known() and later invoke @p operation with `false`.
+ *
+ * @param request Request name used to format the waiter label if waiting is required.
+ * @param path Virtual path of the file.
+ * @param tid Client thread identifier.
+ * @param is_prod Whether the client is a CAPIO-CL producer of @p path.
+ * @param operation Callback receiving a boolean indicating whether the client is a producer.
+ */
 inline void serve_when_file_exists(const char *request, const std::filesystem::path &path, int tid,
                                    bool is_prod, std::function<void(bool)> operation) {
     if (!is_prod && !home_node_service->getHome(path)) {
@@ -45,28 +78,53 @@ inline void serve_when_file_exists(const char *request, const std::filesystem::p
 }
 
 /**
- * @brief Blocking compatibility wrapper for directory waits
- * @param wait_size required directory size
- * @param wait_tid client thread
- * @param wait_fd client descriptor
- * @param wait_count requested entry count
- * @param wait_c_file directory to wait for
+ * @brief Blocking compatibility wrapper for waiting on directory entries by `CapioFile` reference.
+ *
+ * Acquires a CapioFileGuard for @p wait_c_file via StorageManager::createFileGuard() and delegates
+ * to the guarded wait_for_dirent_data() overload. Replies with `CAPIO_REPLY_BAD_DESCRIPTOR` if the
+ * directory has already been removed.
+ *
+ * @param wait_size Minimum stored byte size required in the directory buffer.
+ * @param wait_tid Client thread identifier.
+ * @param wait_fd Client file descriptor.
+ * @param wait_count Requested buffer size in bytes.
+ * @param wait_c_file Directory file to wait on.
  */
 inline void wait_for_dirent_data(off64_t wait_size, int wait_tid, int wait_fd, int wait_count,
                                  CapioFile &wait_c_file);
+
 /**
- * @brief Wait for directory data with a guard, then serve by path
- * @param wait_size required directory size
- * @param wait_tid client thread
- * @param wait_fd client descriptor
- * @param wait_count requested entry count
- * @param wait_path virtual path of the directory
- * @param guarded_file guard that keeps the directory alive during the wait
+ * @brief Wait for additional directory entries while holding a CapioFileGuard, then serve by path.
+ *
+ * Releases @p guarded_file immediately after `waitForData()` returns, re-validates the client
+ * descriptor and path lookup in StorageManager, and forwards available entries via
+ * send_dirent_to_client(). Exits without replying if ThreadManager::stopped() is true.
+ *
+ * @param wait_size Minimum stored byte size required in the directory buffer.
+ * @param wait_tid Client thread identifier.
+ * @param wait_fd Client file descriptor.
+ * @param wait_count Requested buffer size in bytes.
+ * @param wait_path Virtual path of the directory.
+ * @param guarded_file Guard keeping the directory alive across the wait; reset on return.
  */
 inline void wait_for_dirent_data(off64_t wait_size, int wait_tid, int wait_fd, int wait_count,
                                  const std::filesystem::path &wait_path,
                                  CapioFileGuard &guarded_file);
 
+/**
+ * @brief Send available `linux_dirent64` entries for an open directory or wait for more entries.
+ *
+ * Copies complete `linux_dirent64` records within `[offset, offset + count)` from @p c_file,
+ * updates the descriptor offset, and replies with data. When no entries are ready yet and a
+ * non-producer is reading an uncommitted firable directory, spawns a guarded waiter thread calling
+ * wait_for_dirent_data(); otherwise replies with @p offset (end of directory).
+ *
+ * @param tid Client thread identifier.
+ * @param fd Open client file descriptor for the directory.
+ * @param c_file In-memory directory `CapioFile`.
+ * @param offset Current byte offset within the directory stream.
+ * @param count Requested maximum number of bytes to return.
+ */
 inline void send_dirent_to_client(int tid, int fd, CapioFile &c_file, off64_t offset,
                                   off64_t count) {
     START_LOG(gettid(), "call(tid=%d, fd=%d, offset=%ld, count=%ld)", tid, fd, offset, count);
@@ -156,14 +214,6 @@ inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, co
     send_dirent_to_client(wait_tid, wait_fd, file->get(), current_size, wait_count);
 }
 
-/**
- * @brief Blocking compatibility wrapper for wait_for_dirent_data()
- * @param wait_size required directory size
- * @param wait_tid client thread
- * @param wait_fd client descriptor
- * @param wait_count requested entry count
- * @param wait_c_file directory to wait for
- */
 inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, const int wait_fd,
                                  const int wait_count, CapioFile &wait_c_file) {
     const std::filesystem::path path = wait_c_file.path();
@@ -175,6 +225,11 @@ inline void wait_for_dirent_data(const off64_t wait_size, const int wait_tid, co
     wait_for_dirent_data(wait_size, wait_tid, wait_fd, wait_count, path, *guarded_file);
 }
 
+/**
+ * @brief Check whether a string represents a base-10 integer accepted by `std::strtol`.
+ * @param s String to inspect.
+ * @return True if @p s is non-empty and consumed completely as a base-10 integer.
+ */
 inline bool is_int(const std::string &s) {
     START_LOG(gettid(), "call(%s)", s.c_str());
     bool res = false;
@@ -187,18 +242,18 @@ inline bool is_int(const std::string &s) {
 }
 
 /**
- * Record that @p tid wrote the bytes [@p offset, @p end_of_write) of @p path, once
- * CapioFile::read() has put them in @p c_file, which made them readable: @p tid becomes a producer
- * of the file, and the first write publishes the location of the file and adds it to its directory.
- * If another server is the home, the data is sent to it. Every handler that puts data into a file
- * calls it, as write_handler and copy_file_range_handler do. It does not move the file offset of
- * the writer.
+ * @brief Record written bytes in a file, publish creation, and forward to a remote home if needed.
  *
- * @param tid thread that wrote the data
- * @param path path of the file written
- * @param c_file the file written, whose buffer already holds the data
- * @param offset start of the data written
- * @param end_of_write end of the data written, excluded
+ * Records that @p tid wrote the byte range `[offset, end_of_write)` of @p path once
+ * `CapioFile::read()` has placed them into @p c_file: @p tid is registered as a producer, the
+ * first write publishes the file's location and directory entry, and remote homes receive the
+ * forwarded data. Does not advance the writer's file descriptor offset.
+ *
+ * @param tid Client thread that wrote the data.
+ * @param path Virtual path of the written file.
+ * @param c_file Target file whose buffer already contains the written bytes.
+ * @param offset Inclusive start byte offset of the write.
+ * @param end_of_write Exclusive end byte offset of the write.
  */
 inline void register_written_data(const int tid, const std::filesystem::path &path,
                                   CapioFile &c_file, const off64_t offset,
@@ -214,11 +269,13 @@ inline void register_written_data(const int tid, const std::filesystem::path &pa
 }
 
 /**
- * Copy the data the input holds at the position of @p copy, up to its count, and reply to the
- * client with the number of bytes copied, 0 at the end of the input. The caller has already waited
- * for the data, as a read would.
+ * @brief Copy available contiguous input bytes to the output file and reply with the byte count.
  *
- * @param copy copy request
+ * Copies up to `copy.count` bytes within the contiguous sector starting at `copy.offset_in`,
+ * records the write via register_written_data(), and replies to `copy.tid` with the number of
+ * bytes copied (`0` at EOF). Assumes the caller has already waited for data availability.
+ *
+ * @param copy Copy request descriptor.
  */
 inline void copy_file_range_data(const CSCopyFileRange_t &copy) {
     START_LOG(gettid(), "call(tid=%d, path_in=%s, path_out=%s, offset_in=%ld, count=%ld)", copy.tid,
@@ -255,12 +312,17 @@ inline void copy_file_range_data(const CSCopyFileRange_t &copy) {
  * Requests on an open file send the descriptor instead of the path.
  */
 
-/// @brief For each thread, the beginning of a long path it is sending: the parts received so far,
-/// joined together, waiting for the request that carries the rest
+/// @brief Per-client buffer accumulating `CAPIO_REQUEST_PATH_PART` prefixes until the final
+/// request arrives and request_text() consumes the entry.
 inline std::unordered_map<pid_t, std::string> path_parts;
 
-/// @brief CAPIO_REQUEST_PATH_PART, "tid part": the next part of the path of the next request of
-/// that thread. Appended to what was received before; no reply.
+/**
+ * @brief Handle `CAPIO_REQUEST_PATH_PART` by appending a path chunk for a client thread.
+ *
+ * Parses `<tid> <chunk>` and appends `<chunk>` to `path_parts[tid]` without sending a reply.
+ *
+ * @param str Request payload following the request code.
+ */
 inline void path_part_handler(const char *const str) {
     int tid, consumed = 0;
     if (sscanf(str, "%d%n", &tid, &consumed) == 1 && str[consumed] == ' ') {
@@ -268,8 +330,15 @@ inline void path_part_handler(const char *const str) {
     }
 }
 
-/// @brief Answer a stat of client @p tid that has no file to describe: @p reason is -1 or
-/// CAPIO_REPLY_EXCLUDED
+/**
+ * @brief Reply to a client `stat` request when no file metadata can be returned.
+ *
+ * Sends a zeroed `struct stat` with `st_size` set to @p reason (e.g. `-1` or
+ * `CAPIO_REPLY_EXCLUDED`).
+ *
+ * @param tid Client thread identifier.
+ * @param reason Negative sentinel status code stored in `statbuf.st_size`.
+ */
 inline void send_no_stat(const int tid, const off64_t reason) {
     struct stat statbuf{};
     statbuf.st_size = reason;
@@ -277,13 +346,15 @@ inline void send_no_stat(const int tid, const off64_t reason) {
 }
 
 /**
- * @brief The path of a request, exactly as the client sent it.
+ * @brief Extract and reassemble the path argument from a path-last client request.
  *
- * @param tid the thread that sent the request
- * @param str the request, without its code
- * @param consumed where the arguments of the request end in @p str (from sscanf's %n): the path is
- * what follows. If thread @p tid sent the beginning of the path in CAPIO_REQUEST_PATH_PART
- * requests, those parts are put in front of it, and forgotten.
+ * Prepends and erases any buffered `CAPIO_REQUEST_PATH_PART` chunks for @p tid, then appends the
+ * trailing substring of @p str starting after the separator space at @p consumed.
+ *
+ * @param tid Client thread that sent the request.
+ * @param str Request payload after its request code.
+ * @param consumed Byte offset where preceding numeric arguments ended (from `sscanf`'s `%n`).
+ * @return Full reassembled path text as sent by the client.
  */
 inline std::string request_text(const pid_t tid, const char *str, const int consumed) {
     std::string text;
@@ -296,8 +367,14 @@ inline std::string request_text(const pid_t tid, const char *str, const int cons
     return text;
 }
 
-/// @brief Normalize a path sent by an FS client the way the server stores paths: lexically
-/// normal, with no trailing slash
+/**
+ * @brief Normalize an FS-variant virtual path to the server's canonical form.
+ *
+ * Applies `std::filesystem::path::lexically_normal()` and strips any trailing `/` except for `/`.
+ *
+ * @param sent Raw virtual path sent by an FS-variant client.
+ * @return Lexically normalized path with no trailing slash (except root `/`).
+ */
 inline std::string fs_normal_path(const std::string_view sent) {
     auto path = std::filesystem::path(sent).lexically_normal().string();
     while (path.size() > 1 && path.back() == '/') {
@@ -306,7 +383,14 @@ inline std::string fs_normal_path(const std::string_view sent) {
     return path;
 }
 
-/// @brief The path of a request of the FS variant, whose arguments end at @p consumed
+/**
+ * @brief Extract, reassemble, and normalize the path of an FS-variant client request.
+ *
+ * @param tid Client thread that sent the request.
+ * @param str Request payload after its request code.
+ * @param consumed Byte offset where preceding numeric arguments ended (from `sscanf`'s `%n`).
+ * @return Reassembled and lexically normalized virtual path.
+ */
 inline std::string fs_request_path(const pid_t tid, const char *str, const int consumed) {
     return fs_normal_path(request_text(tid, str, consumed));
 }

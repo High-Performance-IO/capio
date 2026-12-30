@@ -1,3 +1,8 @@
+/**
+ * @file close.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_CLOSE` client request handler and memory-mode close
+ * helper.
+ */
 #include "handlers.hpp"
 
 #include <cstdio>

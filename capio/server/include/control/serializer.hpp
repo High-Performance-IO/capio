@@ -1,3 +1,7 @@
+/**
+ * @file serializer.hpp
+ * @brief JSON envelope and payload formatter for the server control protocol.
+ */
 #ifndef CAPIO_SERVER_CONTROL_SERIALIZER_HPP
 #define CAPIO_SERVER_CONTROL_SERIALIZER_HPP
 
@@ -17,10 +21,12 @@
 /**
  * @brief Formats the JSON envelopes and payloads of the control protocol.
  *
- * The serializer receives immutable snapshots supplied by ControlQueries or ControlCommands. It
- * does not read a manager or perform I/O, so formatting can be tested without a running server. It
- * builds the protocol envelopes, replaces invalid UTF-8 bytes with '?', and hides configuration
- * values whose names identify secrets. DTO ownership stays with the caller; the serializer only
+ * The serializer receives immutable snapshot DTOs supplied by ControlQueries or ControlCommands.
+ * It does not read any server manager or perform I/O, so formatting can be tested without a
+ * running server. It builds the `{"ok":true,"node":...,"data":...}` and
+ * `{"ok":false,"node":...,"error":...}` envelopes, replaces invalid UTF-8 bytes with `?`, and
+ * delegates configuration secret masking to RuntimeConfigurationValidator::maskSecrets() so this
+ * class does not own the secret policy. DTO ownership stays with the caller; the serializer only
  * reads the snapshots passed to it.
  */
 class ControlSerializer {
@@ -142,7 +148,10 @@ class ControlSerializer {
      */
     explicit ControlSerializer(std::string node) : _node(std::move(node)) {}
 
-    /// @return the node name written in reply envelopes
+    /**
+     * @brief Get the server node name written in reply envelopes.
+     * @return The local node name.
+     */
     [[nodiscard]] const std::string &node() const { return _node; }
 
     /**
@@ -237,9 +246,9 @@ class ControlSerializer {
     [[nodiscard]] std::string probe(const Probe &probe) const;
 
     /**
-     * @brief Format CONFIG, hiding secret values
-     * @param values resolved configuration values
-     * @return the JSON reply
+     * @brief Format `CONFIG`, delegating secret masking to RuntimeConfigurationValidator.
+     * @param values Resolved configuration values.
+     * @return The JSON reply with non-empty secret values replaced by `<hidden>`.
      */
     [[nodiscard]] std::string
     config(const std::map<std::string, RuntimeConfiguration::Value> &values) const;

@@ -1,3 +1,10 @@
+/**
+ * @file remote/discovery/include.hpp
+ * @brief Umbrella header including all compiled `DiscoveryInterface` implementations.
+ *
+ * Always includes `FSDiscoveryInterface` and `MulticastDiscoveryInterface`, and conditionally
+ * includes `HeadscaleDiscoveryInterface` when `CAPIO_HAS_TAILNET` is defined.
+ */
 #ifndef CAPIO_DISCOVERY_INCLUDE_HPP
 #define CAPIO_DISCOVERY_INCLUDE_HPP
 

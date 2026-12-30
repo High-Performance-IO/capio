@@ -1,3 +1,7 @@
+/**
+ * @file control_commands.cpp
+ * @brief Implementation of ControlCommands (`COMMIT` and `RELEASE` handlers).
+ */
 #include "control/commands.hpp"
 
 #include <algorithm>

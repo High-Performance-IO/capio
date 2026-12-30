@@ -1,3 +1,16 @@
+/**
+ * @file listener.hpp
+ * @brief Backend selection (`select_backend()`), remote request handler table, and
+ * `RemoteListener` dispatch loop.
+ *
+ * `RemoteListener::run()` reads server-to-server requests sequentially from `Backend` and
+ * dispatches them through the hand-written table built by
+ * `build_server_request_handlers_table()`. Unlike client requests, unknown remote request codes
+ * are logged and ignored rather than terminating the server. Blocking home-node lookups and long
+ * waits must never block this thread; handlers spawn `ThreadManager` waiters when they must wait
+ * for data or commit. On shutdown, `RemoteListener::stop()` runs before managers and the backend
+ * are freed.
+ */
 #ifndef CAPIO_SERVER_REMOTE_LISTENER_HPP
 #define CAPIO_SERVER_REMOTE_LISTENER_HPP
 
@@ -22,8 +35,16 @@
 #include <mutex>
 #include <string>
 
+/// @brief Function pointer signature for server-to-server request handlers.
 typedef void (*CComsHandler_t)(const RemoteRequest &);
 
+/**
+ * @brief Build the static dispatch table mapping `CAPIO_SERVER_REQUEST_*` codes to handlers.
+ *
+ * Populated explicitly by hand (no preprocessor lists or X-macros).
+ *
+ * @return Compile-time array of handler function pointers indexed by request code.
+ */
 static constexpr std::array<CComsHandler_t, CAPIO_SERVER_NR_REQUEST>
 build_server_request_handlers_table() {
     std::array<CComsHandler_t, CAPIO_SERVER_NR_REQUEST> _server_request_handlers{0};
@@ -60,6 +81,18 @@ build_server_request_handlers_table() {
     return _server_request_handlers;
 }
 
+/**
+ * @brief Instantiate the `Backend` selected by `RuntimeConfiguration::get()` and assign it to the
+ * global `backend`.
+ *
+ * Supports `none` (default), `mtcl`, optional `mpi` / `mpisync` (when built with
+ * `CAPIO_HAS_MPI`), and optional `tailnet` (when built with `CAPIO_HAS_TAILNET`). Exits the
+ * process if an MPI backend is requested without MPI support; falls back to `NoneBackend` for an
+ * unrecognized backend name.
+ *
+ * @param argc Command-line argument count forwarded to backends that need it (such as MPI).
+ * @param argv Command-line argument vector forwarded to backends that need it.
+ */
 inline void select_backend(int argc, char *argv[]) {
     const auto &configuration = RuntimeConfiguration::get();
     const auto &backend_name  = configuration.getBackendName();
@@ -124,20 +157,28 @@ inline void select_backend(int argc, char *argv[]) {
     NoneBackend::make(argc, argv);
 }
 
-/// @brief Receives the requests of the other servers, and calls the handler of each one.
+/**
+ * @brief Single-threaded receiver loop dispatching incoming server-to-server requests.
+ *
+ * Reads requests sequentially from `Backend::read_next_request()` and invokes the corresponding
+ * handler from `build_server_request_handlers_table()`. Handlers run synchronously on this thread
+ * and must return promptly (offloading blocking waits to `ThreadManager` workers and never
+ * performing blocking `HomeNodeService` lookups here). Invalid request codes are logged and
+ * ignored.
+ */
 class RemoteListener {
-    /// @brief Set by stop(), so that run() returns
+    /// @brief Flag set by `stop()` so `run()` exits as soon as `read_next_request()` returns.
     static inline std::atomic_bool _stopping{false};
-    /// @brief Locked for as long as run() is running. stop() locks it and never unlocks it.
+    /// @brief Held by `run()` for its entire lifetime; acquired permanently by `stop()` on exit.
     static inline std::timed_mutex _running;
-    /// @brief Id of the thread that is executing run(), or 0
+    /// @brief Thread ID of the thread executing `run()`, or `0` when not running.
     static inline std::atomic<pid_t> _thread{0};
 
   public:
     /**
-     * @brief Handle requests until stop() is called.
+     * @brief Receive and dispatch remote server requests until `stop()` interrupts the backend.
      *
-     * With the backend `none` it returns immediately, because there are no other servers.
+     * Returns immediately when the active backend is `NoneBackend`, as no peers exist.
      */
     static void run() {
         static const std::array<CComsHandler_t, CAPIO_SERVER_NR_REQUEST> server_request_handlers =
@@ -174,12 +215,11 @@ class RemoteListener {
     }
 
     /**
-     * @brief Make run() return. The server calls this before it frees the backend and the managers
-     * that the handlers use.
-     * @param timeout Maximum time to wait for the request that is being handled
-     * @return true if run() has returned. false if the timeout expired, if the backend cannot be
-     * interrupted (MPI), or if the calling thread is the one executing run(), which happens when a
-     * handler crashes. In the last two cases it does not wait.
+     * @brief Stop `run()` cleanly before server teardown frees the backend and managers.
+     * @param timeout Maximum duration to wait for any in-flight handler to finish.
+     * @return `true` if `run()` exited within @p timeout; `false` if @p timeout expired, if the
+     * backend cannot be interrupted (for example MPI), or if called from the listener thread
+     * itself (e.g., during a crash handler). In the last two cases it returns without waiting.
      */
     static bool stop(const std::chrono::milliseconds timeout) {
         _stopping = true;

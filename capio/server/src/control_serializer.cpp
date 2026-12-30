@@ -1,3 +1,7 @@
+/**
+ * @file control_serializer.cpp
+ * @brief Implementation of ControlSerializer JSON envelope and payload formatting.
+ */
 #include "control/serializer.hpp"
 
 #include <algorithm>

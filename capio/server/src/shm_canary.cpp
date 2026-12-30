@@ -1,3 +1,7 @@
+/**
+ * @file shm_canary.cpp
+ * @brief Implementation of CapioShmCanary exclusive shared-memory instance guard.
+ */
 #include "utils/shm_canary.hpp"
 
 #include "calf/StdOutLogger.h"

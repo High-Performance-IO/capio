@@ -1,3 +1,7 @@
+/**
+ * @file handshake.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_HANDSHAKE_NAMED` handler and variant/root validation.
+ */
 #include "handlers.hpp"
 
 #include <cstdio>
@@ -17,8 +21,8 @@
 #include "utils/runtime_configuration.hpp"
 #include "utils/server_state.hpp"
 
-/// Writable, to start the file system monitor: everything else reads it through
-/// CapioCLEngine::get()
+// Writable access to capio_cl_engine (defined in capio_server.cpp) to start the FS monitor on the
+// first FS client handshake; all other code reads it through CapioCLEngine::get().
 extern capiocl::engine::Engine *capio_cl_engine;
 
 bool refuses_variant(const pid_t pid, const char *app_name, const char variant) {

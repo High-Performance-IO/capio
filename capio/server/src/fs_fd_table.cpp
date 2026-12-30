@@ -1,3 +1,8 @@
+/**
+ * @file fs_fd_table.cpp
+ * @brief Implementation of FsFdTable for FsStorageManager.
+ */
+
 #include "storage/fd/fs_table.hpp"
 
 #include "utils/filesystem.hpp"

@@ -1,3 +1,8 @@
+/**
+ * @file mtcl_backend.cpp
+ * @brief `MTCLBackend` implementation and file-local MTCL framing, peer connection, and monitor
+ * bridge helpers.
+ */
 #include "common/control.hpp"
 #include "control/service.hpp"
 #include "remote/backend/mtcl.hpp"
@@ -33,45 +38,47 @@
  *
  */
 
-/**Header size of MTCL message**/
+/** @brief Size in bytes of the fixed MTCL frame header (1-byte type + two 8-byte BE sizes). */
 constexpr size_t MTCL_HEADER_SIZE = 17;
 
-/** Maximum file payload accepted by one MTCL message. Set to 4GB*/
+/** @brief Maximum file payload accepted in a single MTCL frame (4 GiB). */
 constexpr std::uint64_t MTCL_MAX_FILE_TRANSFER_SIZE = 4ULL * 1024 * 1024 * 1024;
 
-/** Maximum size a MTCL sent frame can have **/
+/** @brief Maximum total wire size of a single MTCL frame. */
 constexpr size_t MTCL_MAX_FRAME_SIZE = MTCL_HEADER_SIZE + CAPIO_SERVER_REQUEST_MAX_SIZE +
                                        static_cast<size_t>(MTCL_MAX_FILE_TRANSFER_SIZE);
 
-/** Longest wait for an MTCL event while a monitor waits for a reply, in microseconds: the control
- * service answers on another thread, which does not wake the listening one. */
+/** @brief Cap on `MTCL::Manager::getNext()` sleep timeout (in microseconds) while a monitor awaits
+ * a reply from `ControlService` on another thread. */
 constexpr int MTCL_MONITOR_POLL_INTERVAL = 1000;
 
-/** Identifies whether an MTCL message includes a file payload. */
+/**
+ * @brief Wire tag identifying whether an MTCL frame carries an attached file payload:
+ * `request` (`1`) for request-only frames (`file size == 0`) and `request_with_file` (`2`) for
+ * compound request-plus-file frames.
+ */
 typedef enum class MessageType : unsigned char { request = 1, request_with_file = 2 } MessageType;
 
 /**
- * @brief Owns an MTCL connection and the buffers used by asynchronous sends.
+ * @brief Owns an MTCL peer connection and buffers for in-flight asynchronous sends.
  *
- * Sent frames remain owned by the connection until MTCL reports their completion.
+ * Sent frames remain owned by the connection until `MTCL::test()` reports completion.
  */
 class MTCLConnection {
 
+    /// @brief One in-flight asynchronous MTCL send and its retained wire buffer.
     struct PendingSend {
-        std::vector<unsigned char> frame;
-        MTCL::Request request;
+        std::vector<unsigned char> frame; ///< Serialized frame kept alive until send finishes.
+        MTCL::Request request;            ///< MTCL asynchronous request handle.
     };
 
-    MTCL::HandleUser handle;
-    std::mutex send_lock;
-    std::vector<PendingSend> pending_sends;
+    MTCL::HandleUser handle;                ///< Underlying MTCL connection handle.
+    std::mutex send_lock;                   ///< Serializes sends and completion checks.
+    std::vector<PendingSend> pending_sends; ///< In-flight asynchronous sends awaiting completion.
 
     /**
-     * @brief Removes finished sends and detects short writes while the caller holds send_lock.
-     * @return false when MTCL completed a send without transferring its entire frame.
-     *
-     * The unlocked form lets send() and cleanup_completed_sends() share the completion loop
-     * without locking the same non-recursive mutex twice.
+     * @brief Remove finished sends and detect short writes while caller holds `send_lock`.
+     * @return `false` if a completed send transferred fewer/more bytes than `frame.size()`.
      */
     bool _cleanup_completed_sends() {
         for (auto send = pending_sends.begin(); send != pending_sends.end();) {
@@ -143,7 +150,10 @@ class MTCLConnection {
         return _cleanup_completed_sends();
     }
 
-    /** @brief Whether a send is not known to be complete. */
+    /**
+     * @brief Check whether any asynchronous MTCL send is still pending completion.
+     * @return `true` if at least one send request has not yet completed.
+     */
     bool sending() {
         const std::lock_guard lock(send_lock);
         return !pending_sends.empty();
@@ -168,11 +178,18 @@ class MTCLMonitor {
     static constexpr int _MAX_READS = 16;
 
   public:
-    /// @param handle the monitor @param service the connection to the control service
+    /// @brief Construct a bridge between an MTCL monitor handle and a `ControlService` socket.
+    /// @param handle Accepted MTCL handle for the monitor.
+    /// @param service Local socket descriptor returned by `ControlService::connect()`.
     MTCLMonitor(MTCL::HandleUser handle, const int service)
         : _connection(std::move(handle)), _service(service) {}
+
+    /// @brief Close the local control-service socket and tear down the MTCL connection.
     ~MTCLMonitor() { close(_service); }
+
+    /// @brief Non-copyable because it owns a socket descriptor and an `MTCLConnection`.
     MTCLMonitor(const MTCLMonitor &)            = delete;
+    /// @brief Non-assignable because it owns a socket descriptor and an `MTCLConnection`.
     MTCLMonitor &operator=(const MTCLMonitor &) = delete;
 
     /** @brief Returns receive-side ownership of the handle to MTCL. */
@@ -233,9 +250,9 @@ class MTCLMonitor {
 };
 
 /**
- * @brief Encodes a 64-bit integer in big-endian order.
- *
- * A fixed byte order makes frame sizes independent of the sender's architecture.
+ * @brief Encode a 64-bit unsigned integer into 8 big-endian bytes.
+ * @param destination Output buffer with at least 8 writable bytes.
+ * @param value Value to serialize in network byte order.
  */
 static void write_u64(unsigned char *destination, uint64_t value) {
     for (int i = 7; i >= 0; --i) {
@@ -244,7 +261,11 @@ static void write_u64(unsigned char *destination, uint64_t value) {
     }
 }
 
-/** @brief Decodes a big-endian 64-bit frame field written by write_u64(). */
+/**
+ * @brief Decode an 8-byte big-endian unsigned integer written by `write_u64()`.
+ * @param source Input buffer containing 8 big-endian bytes.
+ * @return Decoded 64-bit unsigned integer.
+ */
 static uint64_t read_u64(const unsigned char *source) {
     uint64_t value = 0;
     for (int i = 0; i < 8; ++i) {
@@ -254,17 +275,19 @@ static uint64_t read_u64(const unsigned char *source) {
 }
 
 /**
- * @brief Receives one MTCL message and verifies that it exactly fills the expected buffer.
- * @return true only when all expected bytes were received.
+ * @brief Receive one blocking MTCL message and verify that it fills @p size bytes exactly.
+ * @param handle Active MTCL handle to read from.
+ * @param data Writable destination buffer.
+ * @param size Exact number of bytes expected.
+ * @return `true` only when all @p size bytes were received.
  */
 static bool receive_message(MTCL::HandleUser &handle, void *data, size_t size) {
     return handle.receive(data, size) == static_cast<ssize_t>(size);
 }
 
 /**
- * @brief Drains a malformed MTCL message before its connection is removed.
- *
- * Consuming the queued message prevents MTCL from repeatedly reporting the same invalid input.
+ * @brief Drain a malformed queued MTCL message before removing its connection.
+ * @param handle MTCL handle with an invalid pending message.
  */
 static void discard_message(MTCL::HandleUser &handle) {
     char byte = 0;
@@ -301,13 +324,6 @@ bool MTCLBackend::receive_frame(MTCL::HandleUser &handle, void *data, size_t siz
     return request.count() == static_cast<ssize_t>(size);
 }
 
-/**
- * @brief Waits for, validates, and decodes the next request from any MTCL peer.
- * @return The decoded request and its source, or empty strings during shutdown.
- *
- * MTCL multiplexes new connections and readable handles through getNext(), so this method also
- * accepts peers, removes failed connections, and retains an attached file for recv_file().
- */
 RemoteRequest MTCLBackend::read_next_request() {
     START_LOG(gettid(), "call()");
     // A valid READ_REPLY consumes this before asking for another request.
@@ -420,12 +436,6 @@ RemoteRequest MTCLBackend::read_next_request() {
     return {std::string{}, std::string{}};
 }
 
-/**
- * @brief Reads an incoming peer's hostname and registers its connection.
- *
- * CAPIO needs the hostname handshake because MTCL handles do not initially carry the node name
- * used as the open_connections key.
- */
 void MTCLBackend::accept_connection(MTCL::HandleUser handle) {
     START_LOG(gettid(), "call()");
     size_t hostname_size = 0;
@@ -517,12 +527,6 @@ bool MTCLBackend::serve_monitors() {
     return waiting;
 }
 
-/**
- * @brief Encodes a request and optional file into one MTCL message and sends it to a peer.
- *
- * Keeping both payloads in one frame preserves their association; MTCLConnection retains that
- * frame until the asynchronous send completes.
- */
 void MTCLBackend::send_frame(const char *message, size_t message_len, const char *file,
                              size_t file_len, const std::string &target) {
     std::vector<unsigned char> frame(MTCL_HEADER_SIZE + message_len + file_len);
@@ -553,13 +557,8 @@ void MTCLBackend::send_frame(const char *message, size_t message_len, const char
     }
 }
 
-/**
- * @brief Reclaims completed send buffers and removes peers whose sends failed.
- *
- * Failed hostnames are collected first because removing them while holding a shared map lock
- * would require an unsafe lock upgrade.
- */
 void MTCLBackend::cleanup_completed_sends() {
+    // Collect failed hostnames under a shared lock first to avoid an unsafe lock upgrade.
     std::vector<std::string> failed;
     {
         const std::shared_lock connections_lock(open_connections_lock);
@@ -574,11 +573,6 @@ void MTCLBackend::cleanup_completed_sends() {
     }
 }
 
-/**
- * @brief Removes a failed peer from the connection map.
- *
- * Erasing the entry closes its MTCLConnection and allows discovery to establish a replacement.
- */
 void MTCLBackend::remove_connection(const std::string &hostname) {
     const std::unique_lock lock(open_connections_lock);
     const auto connection = open_connections.find(hostname);
@@ -589,12 +583,6 @@ void MTCLBackend::remove_connection(const std::string &hostname) {
     lost.push_back(hostname);
 }
 
-/**
- * @brief Sends an error to the clients blocked on the peers that were removed since the last call.
- *
- * Only the listening thread calls this function. A connection can also be removed by a thread that
- * failed to send a message, but that thread may hold locks that are needed to reply to the clients.
- */
 void MTCLBackend::report_lost() {
     std::vector<std::string> gone;
     {
@@ -621,11 +609,6 @@ void MTCLBackend::make(const RuntimeConfiguration &configuration) {
                               configuration.getMtclPollInterval());
 }
 
-/**
- * @brief Initializes MTCL and starts listening on the requested protocol and port.
- *
- * The advertisement token is retained so discovery can announce the same reachable endpoint.
- */
 MTCLBackend::MTCLBackend(const std::string &proto, const std::string &port, const int sleep_time)
     : Backend(HOST_NAME_MAX), thread_sleep_times(sleep_time),
       listen_token(proto + ":0.0.0.0:" + port),
@@ -643,43 +626,31 @@ MTCLBackend::MTCLBackend(const std::string &proto, const std::string &port, cons
     CALF_PRINT_COLOR(CALF_CLI_LEVEL_INFO, "MTCL backend listening on %s", listen_token.c_str());
 }
 
-/**
- * @brief Stops request processing, closes all connections, and finalizes MTCL.
- *
- * Connections must be destroyed before Manager::finalize() invalidates MTCL resources.
- */
 MTCLBackend::~MTCLBackend() {
     continue_execution = false;
     monitors.clear();
     {
+        // Destroy all connections before Manager::finalize() invalidates MTCL resources.
         const std::unique_lock lock(open_connections_lock);
         open_connections.clear();
     }
     MTCL::Manager::finalize();
 }
 
-/**
- * @brief Starts discovery advertising and listening for other CAPIO servers.
- *
- * Discovery supplies endpoint tokens to connect_to(); MTCL itself does not discover peers.
- */
 void MTCLBackend::handshake_servers() {
     discovery_service->start(advertisement_token, std::max(1, thread_sleep_times / 1000));
 }
 
-/** @brief Makes read_next_request() return: it checks this flag after every wait for an event. */
 bool MTCLBackend::interrupt() {
     continue_execution = false;
     return true;
 }
 
-/** @brief Looks for one peer, without copying the names of all of them as get_nodes() does. */
 bool MTCLBackend::isConnected(const std::string &server) {
     const std::shared_lock lock(open_connections_lock);
     return server == node_name || open_connections.count(server) != 0;
 }
 
-/** @brief Returns a locked snapshot containing this node and every connected peer. */
 const std::set<std::string> MTCLBackend::get_nodes() {
     std::set nodes{node_name};
     const std::shared_lock lock(open_connections_lock);
@@ -689,11 +660,6 @@ const std::set<std::string> MTCLBackend::get_nodes() {
     return nodes;
 }
 
-/**
- * @brief Validates and sends a request without a file payload.
- *
- * Validation protects frame size calculations and rejects invalid caller-owned buffers.
- */
 void MTCLBackend::send_request(const char *message, const int message_len,
                                const std::string &target) {
     if (message == nullptr || message_len <= 0 ||
@@ -703,11 +669,6 @@ void MTCLBackend::send_request(const char *message, const int message_len,
     send_frame(message, static_cast<size_t>(message_len), nullptr, 0, target);
 }
 
-/**
- * @brief Validates and sends a request with its optional file payload in one frame.
- *
- * A single MTCL message preserves request/file ordering without a second receive operation.
- */
 void MTCLBackend::send_file(const char *message, const int message_len, char *shm,
                             const long int nbytes, const std::string &target) {
     if (message == nullptr || message_len <= 0 ||
@@ -720,16 +681,10 @@ void MTCLBackend::send_file(const char *message, const int message_len, char *sh
                static_cast<size_t>(nbytes), target);
 }
 
-/** @brief One MTCL message carries at most MTCL_MAX_FILE_TRANSFER_SIZE bytes of file data. */
 long int MTCLBackend::max_file_transfer_size() const {
     return static_cast<long int>(MTCL_MAX_FILE_TRANSFER_SIZE);
 }
 
-/**
- * @brief Copies the file retained by read_next_request() into the caller's destination.
- *
- * Matching source and size ensures the payload belongs to the request currently being handled.
- */
 void MTCLBackend::recv_file(char *shm, const long int bytes_expected, const std::string &source) {
     if (shm == nullptr || bytes_expected < 0) {
         throw std::invalid_argument("Invalid MTCL destination buffer");
@@ -743,12 +698,6 @@ void MTCLBackend::recv_file(char *shm, const long int bytes_expected, const std:
     pending_file.reset();
 }
 
-/**
- * @brief Connects to a discovered MTCL endpoint and registers its hostname.
- *
- * Only the lexicographically smaller node initiates the connection, preventing both peers from
- * creating duplicate links. A hostname handshake gives the receiver the same map key.
- */
 void MTCLBackend::connect_to(const std::string &advertised_token) {
     // "PROTO:host:port", or "PROTO:address:port|hostname" (see make_advertisement_token)
     const auto bar                 = advertised_token.find('|');

@@ -1,3 +1,7 @@
+/**
+ * @file validator.hpp
+ * @brief Configuration assignment validation, root directory verification, and secret masking.
+ */
 #ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIG_VALIDATOR_HPP
 #define CAPIO_SERVER_UTILS_RUNTIME_CONFIG_VALIDATOR_HPP
 
@@ -9,10 +13,13 @@
 #include "schema.hpp"
 
 /**
- * @brief Validates configuration assignments and applies the secret-masking policy.
+ * @brief Validates configuration assignments, verifies `capio.root`, and enforces secret masking.
  *
- * The validator uses the schema for option types, choices and limits. It does not load values or
- * format JSON and YAML.
+ * Consults RuntimeConfigurationSchema for declared types, integer `[minimum, maximum]` bounds, and
+ * allowed string choices. Keys must begin with `capio.` or `capiocl.`; unknown `capio.*` keys are
+ * rejected, whereas unknown `capiocl.*` keys emit a warning and are forwarded as-is. Also owns the
+ * secret-masking policy (`auth_key`, `api_key`, `token` leaf names) used by ControlSerializer so
+ * formatting code does not duplicate security rules.
  */
 class RuntimeConfigurationValidator {
     const RuntimeConfigurationSchema &_schema; ///< Option metadata used for validation.

@@ -1,3 +1,8 @@
+/**
+ * @file directory_entry_formatter.hpp
+ * @brief Stateless formatter for building and slicing linux_dirent64 directory records.
+ */
+
 #ifndef CAPIO_SERVER_STORAGE_DIRECTORY_ENTRY_FORMATTER_HPP
 #define CAPIO_SERVER_STORAGE_DIRECTORY_ENTRY_FORMATTER_HPP
 

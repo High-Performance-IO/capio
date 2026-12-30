@@ -1,3 +1,14 @@
+/**
+ * @file stat.hpp
+ * @brief Server-to-server handlers for remote `stat` queries/replies and attribute updates
+ * (`chmod`/`chown` via `CAPIO_SERVER_REQUEST_SETATTR`).
+ *
+ * On the home node, `remote_stat_handler()` replies immediately on the `RemoteListener` thread
+ * when the file is already committed or firable; otherwise `start_wait_for_completion()` acquires
+ * a `CapioFileGuard` and waits for commit on a `ThreadManager` worker thread. On the requesting
+ * server, `remote_stat_reply_handler()` runs on the `RemoteListener` thread, caches the received
+ * `struct stat` in any local replica, and wakes the blocked client via `RemoteReplies`.
+ */
 #ifndef CAPIO_SERVER_REMOTE_HANDLERS_STAT_HPP
 #define CAPIO_SERVER_REMOTE_HANDLERS_STAT_HPP
 
@@ -14,10 +25,10 @@
 #include "utils/thread_manager.hpp"
 
 /**
- * @brief Serve a stat using a guarded file
- * @param c_file file to describe
- * @param dest destination server
- * @param source_tid client thread on the requesting server
+ * @brief Send a `CAPIO_SERVER_REQUEST_STAT_REPLY` using a `CapioFile` kept alive by the caller.
+ * @param c_file File to describe on its home node.
+ * @param dest Node name of the requesting peer server.
+ * @param source_tid `RemoteReplies` correlation ID echoed back to @p dest.
  */
 inline void serve_remote_stat(const CapioFile &c_file, const std::string &dest, int source_tid) {
     START_LOG(gettid(), "call(path=%s, dest=%s, source_tid%d)", c_file.path().c_str(), dest.c_str(),
@@ -27,10 +38,10 @@ inline void serve_remote_stat(const CapioFile &c_file, const std::string &dest, 
 }
 
 /**
- * @brief Resolve a path and serve its stat
- * @param path virtual path of the file
- * @param dest destination server
- * @param source_tid client thread on the requesting server
+ * @brief Resolve @p path in `StorageManager` and send its `struct stat` to @p dest.
+ * @param path Virtual path of the file on this home node.
+ * @param dest Node name of the requesting peer server.
+ * @param source_tid `RemoteReplies` correlation ID echoed back to @p dest.
  */
 inline void serve_remote_stat(const std::filesystem::path &path, const std::string &dest,
                               int source_tid) {
@@ -38,10 +49,11 @@ inline void serve_remote_stat(const std::filesystem::path &path, const std::stri
 }
 
 /**
- * @brief Wait for the commit of a path and serve its stat
- * @param path virtual path of the file
- * @param source_tid client thread on the requesting server
- * @param dest destination server
+ * @brief Synchronously wait for @p path to commit under a `CapioFileGuard`, then send its `struct
+ * stat` (or `st_size = -1` if removed) to @p dest.
+ * @param path Virtual path of the file on this home node.
+ * @param source_tid `RemoteReplies` correlation ID echoed back to @p dest.
+ * @param dest Node name of the requesting peer server.
  */
 inline void wait_for_completion(const std::filesystem::path &path, int source_tid,
                                 const std::string &dest) {
@@ -69,10 +81,14 @@ inline void wait_for_completion(const std::filesystem::path &path, int source_ti
 }
 
 /**
- * @brief Start a waiter that serves the stat of a path
- * @param path virtual path of the file
- * @param source_tid client thread on the requesting server
- * @param dest destination server
+ * @brief Acquire a `CapioFileGuard` and spawn a `ThreadManager` waiter that waits for @p path to
+ * commit before sending `CAPIO_SERVER_REQUEST_STAT_REPLY` to @p dest.
+ *
+ * Replies immediately with `st_size = -1` if the file disappears before or during the wait.
+ *
+ * @param path Virtual path of the file on this home node.
+ * @param source_tid `RemoteReplies` correlation ID echoed back to @p dest.
+ * @param dest Node name of the requesting peer server.
  */
 inline void start_wait_for_completion(const std::filesystem::path &path, int source_tid,
                                       const std::string &dest) {
@@ -103,10 +119,15 @@ inline void start_wait_for_completion(const std::filesystem::path &path, int sou
 }
 
 /**
- * @brief Serve a stat of another server, waiting for commit when needed
- * @param source_tid client thread on the requesting server
- * @param path virtual path of the file
- * @param dest destination server
+ * @brief Handle a peer's `CAPIO_SERVER_REQUEST_STAT` on the home node.
+ *
+ * Runs on the `RemoteListener` thread: serves immediately if the file exists and is committed or
+ * firable; otherwise creates a placeholder entry if needed and delegates waiting to
+ * `start_wait_for_completion()`.
+ *
+ * @param source_tid `RemoteReplies` correlation ID echoed back to @p dest.
+ * @param path Virtual path to stat.
+ * @param dest Node name of the requesting peer server.
  */
 inline void handle_remote_stat(int source_tid, const std::filesystem::path &path,
                                const std::string &dest) {
@@ -134,6 +155,13 @@ inline void handle_remote_stat(int source_tid, const std::filesystem::path &path
     }
 }
 
+/**
+ * @brief Cache a received remote `struct stat` in any local replica of @p path and wake the
+ * blocked local client @p source_tid.
+ * @param path Virtual path that was stated.
+ * @param source_tid Thread ID of the blocked local client.
+ * @param statbuf File attributes received from the home node.
+ */
 inline void handle_remote_stat_reply(const std::filesystem::path &path, int source_tid,
                                      const struct stat &statbuf) {
     START_LOG(gettid(), "call(path=%s, source_tid=%d, size=%ld)", path.c_str(), source_tid,
@@ -146,7 +174,13 @@ inline void handle_remote_stat_reply(const std::filesystem::path &path, int sour
     client_manager->replyToClient(source_tid, statbuf);
 }
 
-/// "<id> <path>", where the id is for the reply
+/**
+ * @brief Parse and dispatch `CAPIO_SERVER_REQUEST_STAT` on the `RemoteListener` thread.
+ *
+ * Wire content: `"<id> <path>"`, where `<id>` is the requester's `RemoteReplies` correlation ID.
+ *
+ * @param request Decoded remote stat request from a peer server.
+ */
 inline void remote_stat_handler(const RemoteRequest &request) {
     int tid, path_start = 0;
     if (sscanf(request.get_content(), "%d %n", &tid, &path_start) < 1 || path_start == 0) {
@@ -155,7 +189,15 @@ inline void remote_stat_handler(const RemoteRequest &request) {
     handle_remote_stat(tid, request.get_content() + path_start, request.get_source());
 }
 
-/// "<id> <size> <mode> <uid> <gid> <access time> <modification time> <change time> <path>"
+/**
+ * @brief Parse and dispatch `CAPIO_SERVER_REQUEST_STAT_REPLY` on the `RemoteListener` thread.
+ *
+ * Wire content: `"<id> <size> <mode> <uid> <gid> <atime_ns> <mtime_ns> <ctime_ns> <path>"`.
+ * Resolves `<id>` via `RemoteReplies::arrived()` and delivers the reconstructed `struct stat` to
+ * the waiting client via `handle_remote_stat_reply()`.
+ *
+ * @param request Decoded remote stat reply from the file's home node.
+ */
 inline void remote_stat_reply_handler(const RemoteRequest &request) {
     off64_t size;
     unsigned int mode, uid, gid;
@@ -181,8 +223,15 @@ inline void remote_stat_reply_handler(const RemoteRequest &request) {
     handle_remote_stat_reply(request.get_content() + path_start, *source_tid, statbuf);
 }
 
-/// Another server changed the permissions or the owner of a file this one holds: "<mode> <uid>
-/// <gid> <path>"
+/**
+ * @brief Handle `CAPIO_SERVER_REQUEST_SETATTR` when a peer changes permissions or ownership of a
+ * file held on this home node.
+ *
+ * Wire content: `"<mode> <uid> <gid> <path>"`. Runs on the `RemoteListener` thread and updates
+ * the local `CapioFile` metadata if the file exists.
+ *
+ * @param request Decoded remote attribute-update request from a peer server.
+ */
 inline void remote_setattr_handler(const RemoteRequest &request) {
     START_LOG(gettid(), "call(source=%s, content=%s)", request.get_source().c_str(),
               request.get_content());

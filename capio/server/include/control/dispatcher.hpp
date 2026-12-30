@@ -1,3 +1,7 @@
+/**
+ * @file dispatcher.hpp
+ * @brief Control-protocol request envelope parser and local/remote router.
+ */
 #ifndef CAPIO_SERVER_CONTROL_DISPATCHER_HPP
 #define CAPIO_SERVER_CONTROL_DISPATCHER_HPP
 
@@ -24,14 +28,18 @@ class ThreadManager;
 /**
  * @brief Parses control envelopes and routes them to queries, commands, or another server.
  *
- * The envelope is "<code> <target> <arguments>". A target other than this server is relayed before
- * local dispatch. Local requests are parsed once and then routed to ControlQueries or
- * ControlCommands; exceptions become error replies with the same protocol and node fields.
+ * The request envelope has the form `<code> <target> <arguments>`. A target other than `.`
+ * (`CAPIO_CONTROL_TARGET_SELF`) or this server's node name is relayed through ControlRelay before
+ * local dispatch. Local requests are parsed once and routed to ControlSerializer::hello()
+ * (`HELLO`), ControlQueries (`INFO`, `PEERS`, `CLIENTS`, `HISTORY`, `FILES`, `READ`, `WAITERS`,
+ * `PING`, `PROBE`, `CONFIG`), or ControlCommands (`COMMIT`, `RELEASE`); thrown exceptions become
+ * JSON error replies carrying the same protocol envelope fields.
  *
- * The dispatcher owns the relay and the three request components. It is the only control component
- * that interprets a request code and target; ControlService only authenticates monitor frames. The
- * managers are borrowed for the dispatcher's lifetime and are initialized before it is attached.
- * When the control service is disabled, no dispatcher is constructed.
+ * The dispatcher owns ControlRelay, ControlSerializer, ControlQueries, and ControlCommands. It is
+ * the only control component that interprets a request code and target; ControlService only
+ * manages monitor connections and `HELLO` token authentication. All server managers are borrowed
+ * for the dispatcher's lifetime and must be initialized before the dispatcher is attached. When
+ * `capio.control.enabled` is false, no dispatcher is constructed.
  */
 class ControlDispatcher {
     ControlRelay _relay;           ///< requests and replies of other servers
@@ -61,25 +69,35 @@ class ControlDispatcher {
                       std::chrono::steady_clock::time_point started);
 
     /**
-     * @brief Parse and run one control request
+     * @brief Parse and execute one control request.
      *
-     * A target other than this server is relayed before local dispatch. Local request codes are
-     * mapped to ControlQueries or ControlCommands, and exceptions are converted to error replies.
-     * payload_bytes is used by PROBE and by relay framing.
+     * A target other than this server (or `.`) is relayed via ControlRelay before local dispatch.
+     * Local request codes are dispatched to ControlSerializer, ControlQueries, or ControlCommands,
+     * and any `std::exception` is converted into a JSON error reply. @p payload_bytes is forwarded
+     * to `PROBE` when handling a relayed payload.
      *
-     * @param request "<code> <target> <arguments>"
-     * @param payload_bytes bytes received with the request from another server
-     * @return the JSON reply; invalid requests and exceptions become error replies
+     * @param request Request envelope formatted as `<code> <target> <arguments>`.
+     * @param payload_bytes Number of payload bytes received with a relayed request.
+     * @return The JSON reply; unknown codes and exceptions become error replies.
      */
     [[nodiscard]] std::string execute(const std::string &request, long payload_bytes = 0);
 
-    /// @return the relay, used to deliver replies to other servers
+    /**
+     * @brief Access the server-to-server control relay.
+     * @return The relay used to forward requests and deliver remote replies.
+     */
     ControlRelay &relay() { return _relay; }
 
-    /// @return the read-only request component
+    /**
+     * @brief Access the read-only control query component.
+     * @return The read-only query handler.
+     */
     ControlQueries &queries() { return _queries; }
 
-    /// @return the mutating request component
+    /**
+     * @brief Access the mutating control command component.
+     * @return The mutating command handler.
+     */
     ControlCommands &commands() { return _commands; }
 };
 

@@ -1,3 +1,7 @@
+/**
+ * @file headscale_discovery_service.cpp
+ * @brief `HeadscaleDiscoveryInterface` and `headscale_peer_token()` implementations.
+ */
 #include <set>
 #include <stdexcept>
 
@@ -20,6 +24,14 @@ std::string headscale_peer_token(const std::string &own_token, const std::string
 }
 
 namespace {
+/**
+ * @brief Background thread loop polling `Backend::status()`, filtering peers via
+ * `parse_tailnet_status()`, and passing online peer tokens to `Backend::connect_to()`.
+ * @param terminate Atomic stop flag checked between polls and sleep slices.
+ * @param tag Optional ACL tag filter (empty accepts all non-monitor peers).
+ * @param own_token Local tailnet token supplying the peer port.
+ * @param delay_ms Polling interval in milliseconds.
+ */
 void headscale_discovery_service(const std::atomic_bool *terminate, const std::string &tag,
                                  const std::string &own_token, const unsigned int delay_ms) {
     START_LOG(gettid(), "call()");

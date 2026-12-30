@@ -1,3 +1,8 @@
+/**
+ * @file seek.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_SEEK`, `SEEK_DATA`, `SEEK_END`, and `SEEK_HOLE`
+ * client request handlers.
+ */
 #include "handlers.hpp"
 
 #include <cstdio>

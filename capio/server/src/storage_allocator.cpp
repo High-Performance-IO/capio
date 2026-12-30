@@ -1,3 +1,8 @@
+/**
+ * @file storage_allocator.cpp
+ * @brief Host and cgroup memory-quota implementation for CapioFile buffer allocations.
+ */
+
 #include "storage/buffer/buffer.hpp"
 
 #include <algorithm>
@@ -17,21 +22,34 @@
 namespace {
 
 #if !defined(CAPIO_MEMORY_CHECKS_NONE) // the NONE config returns early and uses none of these
+/// @brief Sentinel value representing an unlimited cgroup memory limit.
 constexpr uint64_t kUnlimited            = UINT64_MAX;
-// cgroup v1 reports "no limit" as PAGE_COUNTER_MAX (~2^63), v2 as "max"
+/// @brief Threshold above which cgroup v1 limits (PAGE_COUNTER_MAX ~2^63) mean unlimited.
 constexpr uint64_t kV1UnlimitedThreshold = 1ULL << 62;
 
-/// cgroup memory accounting for this process, resolved once on first use.
-/// usage_fd/stat_fd stay open and are re-read with pread on every call.
+/**
+ * @brief Resolved cgroup memory accounting state for this process.
+ *
+ * Resolved once on first use; `usage_fd` and `stat_fd` remain open and are re-read with `pread()`
+ * on every quota query.
+ */
 struct CgroupMem {
-    int usage_fd   = -1;           ///< memory.current (v2) / memory.usage_in_bytes (v1)
-    int stat_fd    = -1;           ///< memory.stat
-    uint64_t limit = kUnlimited;   ///< smallest limit on the path to the root
-    std::string_view inactive_key; ///< reclaimable page cache key in memory.stat
+    int usage_fd   = -1;         ///< Open fd for memory.current (v2) or memory.usage_in_bytes (v1).
+    int stat_fd    = -1;         ///< Open fd for memory.stat, or -1 if unavailable.
+    uint64_t limit = kUnlimited; ///< Smallest memory limit along the cgroup path to the root.
+    std::string_view inactive_key; ///< Reclaimable page-cache key in memory.stat.
+    /** @brief Check whether cgroup memory accounting is active. @return True if usage_fd is open.
+     */
     [[nodiscard]] bool active() const { return usage_fd >= 0; }
 };
 
-/// pread the whole file into buf. Returns the number of bytes read (0 on error).
+/**
+ * @brief Read an entire pseudo-file from offset 0 into @p buf using `pread()`.
+ * @param fd Open file descriptor to read.
+ * @param buf Destination buffer.
+ * @param cap Maximum number of bytes to read.
+ * @return Number of bytes read, or 0 on error.
+ */
 size_t pread_all(int fd, char *buf, size_t cap) {
     size_t len = 0;
     while (len < cap) {
@@ -44,7 +62,12 @@ size_t pread_all(int fd, char *buf, size_t cap) {
     return len;
 }
 
-/// Parse a number or "max" from the start of text.
+/**
+ * @brief Parse an unsigned 64-bit integer or the literal `"max"` from the start of @p text.
+ * @param text Input text to parse.
+ * @param out Parsed value, or `kUnlimited` when @p text starts with `"max"`.
+ * @return True on success.
+ */
 bool parse_u64(std::string_view text, uint64_t &out) {
     if (text.substr(0, 3) == "max") {
         out = kUnlimited;
@@ -53,13 +76,24 @@ bool parse_u64(std::string_view text, uint64_t &out) {
     return std::from_chars(text.data(), text.data() + text.size(), out).ec == std::errc{};
 }
 
+/**
+ * @brief Read and parse an unsigned 64-bit integer (or `"max"`) from an open descriptor.
+ * @param fd Open file descriptor to read from offset 0.
+ * @param out Parsed integer value.
+ * @return True on success.
+ */
 bool pread_u64(int fd, uint64_t &out) {
     char buf[32];
     const size_t len = pread_all(fd, buf, sizeof(buf));
     return len > 0 && parse_u64({buf, len}, out);
 }
 
-/// Read "<number>|max" from a one-shot file. Cold path: opened and closed here.
+/**
+ * @brief Open a file once and parse a single unsigned 64-bit integer or `"max"`.
+ * @param path Filesystem path to read.
+ * @param out Parsed integer value.
+ * @return True on success.
+ */
 bool read_u64(const std::string &path, uint64_t &out) {
     std::ifstream f(path);
     std::string token;
@@ -69,8 +103,18 @@ bool read_u64(const std::string &path, uint64_t &out) {
     return parse_u64(token, out);
 }
 
-/// Find "<key> <value>" at the start of a line (so "inactive_file" does not match
-/// "total_inactive_file") or "<key>: <value>" as in /proc/meminfo when key ends with ':'.
+/**
+ * @brief Find a key-value entry at the start of a line and parse its unsigned 64-bit value.
+ *
+ * Matches `"<key> <value>"` (preventing substring collisions such as `"inactive_file"` matching
+ * `"total_inactive_file"`) or `"<key>: <value>"` when @p key ends with `':'` (as in
+ * `/proc/meminfo`).
+ *
+ * @param text Multi-line text buffer to search.
+ * @param key Key name to match at the beginning of a line.
+ * @param out Parsed integer value on success.
+ * @return True if @p key was found and parsed.
+ */
 bool find_key(std::string_view text, std::string_view key, uint64_t &out) {
     for (size_t pos = 0; (pos = text.find(key, pos)) != std::string_view::npos; pos += key.size()) {
         const size_t end = pos + key.size();
@@ -87,8 +131,12 @@ bool find_key(std::string_view text, std::string_view key, uint64_t &out) {
     return false;
 }
 
-/// Path of this process's cgroup from /proc/self/cgroup: "0::/path" for v2, the line whose
-/// controller list contains "memory" for v1.
+/**
+ * @brief Read this process's cgroup path from `/proc/self/cgroup`.
+ * @param v2 True to look up the unified v2 entry (`0::/path`), false for the v1 `memory`
+ * controller.
+ * @return Cgroup path string, or empty if not found.
+ */
 std::string self_cgroup_path(const bool v2) {
     std::ifstream f("/proc/self/cgroup");
     std::string line;
@@ -122,7 +170,13 @@ std::string self_cgroup_path(const bool v2) {
     return {};
 }
 
-/// Try one cgroup hierarchy. Returns true and fills cg if usage can be read there.
+/**
+ * @brief Probe one cgroup mount hierarchy and populate @p cg if memory usage can be read.
+ * @param cg Output cgroup state populated on success.
+ * @param mount Mount point of the cgroup hierarchy to inspect.
+ * @param v2 True for cgroup v2 files, false for cgroup v1 files.
+ * @return True if readable memory accounting files were found under @p mount.
+ */
 bool try_hierarchy(CgroupMem &cg, const std::string &mount, const bool v2) {
     const char *usage_file = v2 ? "memory.current" : "memory.usage_in_bytes";
     const char *limit_file = v2 ? "memory.max" : "memory.limit_in_bytes";
@@ -175,6 +229,14 @@ bool try_hierarchy(CgroupMem &cg, const std::string &mount, const bool v2) {
     return true;
 }
 
+/**
+ * @brief Discover the active cgroup v2 or v1 memory hierarchy for this process.
+ *
+ * Returns an inactive `CgroupMem` if no memory hierarchy is found or if the resolved limit is
+ * unlimited (avoiding unnecessary `pread()` calls on the hot path).
+ *
+ * @return Resolved cgroup memory accounting state.
+ */
 CgroupMem resolve_cgroup() {
     CgroupMem cg;
     const bool found = try_hierarchy(cg, "/sys/fs/cgroup", true) ||         // v2
@@ -192,8 +254,14 @@ CgroupMem resolve_cgroup() {
     return cg;
 }
 
-/// Resolved on first call (thread-safe static init). The limit is read once: a limit changed
-/// while the process runs is not picked up.
+/**
+ * @brief Return the process-wide cached cgroup memory accounting state.
+ *
+ * Resolved once on first call via thread-safe static initialization; dynamic limit changes made
+ * while the process is running are not picked up.
+ *
+ * @return Reference to the cached `CgroupMem` instance.
+ */
 const CgroupMem &cgroup() {
     static const CgroupMem cg = resolve_cgroup();
     return cg;
@@ -203,23 +271,9 @@ const CgroupMem &cgroup() {
 
 } // namespace
 
-/// @brief Compute the maximum allocable memory for a CapioFile heap buffer. this ensures that
-/// requested memory for CapioFile buffers never exceeds available memory at allocation time
-///
-/// Available memory is the smaller of what the host has and what the process's cgroup (v1 or
-/// v2) still allows, so containers and batch jobs with a memory limit are not over-allocated.
-/// The cgroup path and limit are resolved once; each call only re-reads usage.
-///
-/// The check is selected at build time with CAPIO_MEMORY_CHECKS:
-///   - full: host MemAvailable from /proc/meminfo, capped by cgroup limit - (usage - reclaimable
-///           page cache). counts cache the kernel can drop as available
-///   - fast: host free memory via sysconf, capped by cgroup limit - usage. no page cache
-///           accounting, so it caps more aggressively than needed
-///   - none: no check, the requested size is always returned
-///
-/// NOTE: MemAvailable in /proc/meminfo and inactive_file in memory.stat are the only places
-///     reclaimable cache is exposed: no syscall reports it. all files are opened once and re-read
-///     with pread, so a call costs at most three reads (meminfo, cgroup usage, memory.stat).
+// MemAvailable in /proc/meminfo and inactive_file in memory.stat are the only places reclaimable
+// cache is exposed (no syscall reports it). Files are opened once and re-read via pread, so each
+// quota check costs at most three reads (meminfo, cgroup usage, memory.stat).
 off64_t computeAllocableMemQuota(const off64_t requested_size) {
     START_LOG(gettid(), "call(requested_size = %lld)", static_cast<long long>(requested_size));
 

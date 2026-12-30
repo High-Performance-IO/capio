@@ -1,3 +1,10 @@
+/**
+ * @file identity.hpp
+ * @brief Per-node tailnet hostname sanitization and locked state-directory management.
+ *
+ * This header and its implementation use no server globals so that standalone tools such as
+ * `capio-tools` can compile and share the same tailnet identity isolation logic.
+ */
 #ifndef CAPIO_SERVER_REMOTE_BACKEND_TAILNET_IDENTITY_HPP
 #define CAPIO_SERVER_REMOTE_BACKEND_TAILNET_IDENTITY_HPP
 
@@ -5,46 +12,57 @@
 #include <string>
 
 /**
- * @brief The name that a machine takes in the tailnet when none is configured.
+ * @brief Derive the default tailnet DNS label from a machine hostname.
  *
- * It is the first label of @p host_name as a valid DNS label: lower case letters, digits and '-',
- * at most 63 characters. A host name that gives nothing is "capio".
+ * Takes the first dot-separated label of @p host_name, lowercases alphanumerics, replaces other
+ * characters with `-`, truncates to 63 characters, and trims leading/trailing `-`. Falls back to
+ * `"capio"` if no valid characters remain.
+ *
+ * @param host_name Machine hostname (short or fully qualified).
+ * @return Valid DNS label suitable as a tailnet node name and single path component.
  */
 std::string tailnet_hostname_from(const std::string &host_name);
 
-/// @brief Another node of this machine, or of the shared file system, uses the identity
+/// @brief Thrown when another running node already holds the lock on a `TailnetIdentity`
+/// directory.
 class TailnetIdentityInUse : public std::runtime_error {
   public:
     using std::runtime_error::runtime_error;
 };
 
 /**
- * @brief The private directory where the node of one server keeps its identity.
+ * @brief Private locked directory where a single tailnet node stores its persistent keys.
  *
- * Servers may share the configured directory, on a shared file system, but two servers with one
- * identity are a single node for Headscale. So each has a subdirectory with its name, and locks it.
+ * Multiple servers may share the configured `state_dir` on a shared filesystem, but Headscale
+ * treats two processes using the same identity as a single conflicting node. Each node therefore
+ * creates and `flock(2)`-locks a private subdirectory named after its sanitized tailnet hostname.
  */
 class TailnetIdentity {
-    std::string directory;
-    int lock_fd = -1;
+    std::string directory; ///< Full path to this node's private identity subdirectory.
+    int lock_fd = -1;      ///< File descriptor of `capio.lock` held with an exclusive `flock(2)`.
 
   public:
     /**
-     * @brief Create the directory, if it is not there, and lock it.
-     * @param base Directory that the servers may share, as it is configured
-     * @param tailnet_hostname Name of the server in the tailnet, which is unique there
-     * @throws TailnetIdentityInUse If another server uses the directory.
-     * @throws std::runtime_error If the directory cannot be created.
+     * @brief Create the per-node identity subdirectory if needed and acquire its exclusive lock.
+     * @param base Configured base `state_dir` that servers may share.
+     * @param tailnet_hostname Unique name of this node in the tailnet.
+     * @throws TailnetIdentityInUse If another running node holds the directory lock.
+     * @throws std::runtime_error If the directory or lock file cannot be created.
      */
     TailnetIdentity(const std::string &base, const std::string &tailnet_hostname);
 
-    /// Leave the directory to the next server with this name
+    /// @brief Release the directory lock by closing `lock_fd`.
     ~TailnetIdentity();
 
+    /// @brief Non-copyable because it owns a unique lock file descriptor.
     TailnetIdentity(const TailnetIdentity &)            = delete;
+    /// @brief Non-assignable because it owns a unique lock file descriptor.
     TailnetIdentity &operator=(const TailnetIdentity &) = delete;
 
-    /// @return The directory of this server, a subdirectory of the configured one
+    /**
+     * @brief Return the path to this node's private identity directory.
+     * @return Subdirectory path under the configured `state_dir`.
+     */
     [[nodiscard]] const std::string &path() const { return directory; }
 };
 

@@ -1,3 +1,7 @@
+/**
+ * @file thread_manager.hpp
+ * @brief Server worker/waiter thread registry, waiter lifecycle arbitration, and signal masking.
+ */
 #ifndef CAPIO_SERVER_UTILS_THREAD_MANAGER_HPP
 #define CAPIO_SERVER_UTILS_THREAD_MANAGER_HPP
 
@@ -54,6 +58,7 @@ class TerminationSignalMasker {
     sigset_t _previous{};
 
   public:
+    /// @brief Block `SIGTERM`, `SIGINT`, `SIGQUIT`, and `SIGPIPE` in the calling thread.
     TerminationSignalMasker() {
         sigset_t signals;
         sigemptyset(&signals);
@@ -64,20 +69,30 @@ class TerminationSignalMasker {
         pthread_sigmask(SIG_BLOCK, &signals, &_previous);
     }
 
-    /// Also runs if std::thread throws in the scope: the caller never stays masked by mistake
+    /// @brief Restore the calling thread's previous signal mask (also on exception unwind).
     ~TerminationSignalMasker() { pthread_sigmask(SIG_SETMASK, &_previous, nullptr); }
 
     TerminationSignalMasker(const TerminationSignalMasker &)            = delete;
     TerminationSignalMasker &operator=(const TerminationSignalMasker &) = delete;
 };
 
-/// @brief The name of a thread, for the log and the monitors (see thread_name()), and its client
+/// @brief Label identifying a managed thread for logs and monitors (see thread_name()).
 struct ThreadLabel {
-    std::string name;
-    pid_t client = -1; ///< the client that the thread answers, -1 if none
+    std::string name;  ///< Formatted human-readable description of the thread.
+    pid_t client = -1; ///< Client thread answered by this waiter, or `-1` if none.
 
+    /**
+     * @brief Construct a label from a string name and optional client thread identifier.
+     * @param name Formatted thread description.
+     * @param client Client thread identifier answered by the thread, or `-1` if none.
+     */
     ThreadLabel(std::string name, const pid_t client = -1) // NOLINT: a name is a label
         : name(std::move(name)), client(client) {}
+
+    /**
+     * @brief Construct a label with no associated client from a C-string name.
+     * @param name Null-terminated thread description.
+     */
     ThreadLabel(const char *name) : name(name) {} // NOLINT: a name is a label
 };
 
@@ -159,32 +174,47 @@ class ThreadManager {
      * gets one from pollBackoff().
      */
     class PollBackoff {
-        std::chrono::milliseconds _delay{1};
-        const std::chrono::milliseconds _max;
+        std::chrono::milliseconds _delay{1};  ///< Next sleep duration before clamping to `_max`.
+        const std::chrono::milliseconds _max; ///< Maximum sleep duration cap.
 
       public:
+        /**
+         * @brief Create a poll backoff capped at @p max.
+         * @param max Upper bound on the sleep duration between polls.
+         */
         explicit PollBackoff(const std::chrono::milliseconds max) : _max(max) {}
 
-        /// @brief How long the next call to wait() sleeps
+        /**
+         * @brief Get the duration the next wait() call will sleep.
+         * @return Current backoff delay clamped to `_max`.
+         */
         [[nodiscard]] std::chrono::milliseconds delay() const { return std::min(_delay, _max); }
 
+        /// @brief Sleep for delay() and double the next interval up to `_max`.
         void wait() {
             std::this_thread::sleep_for(delay());
             _delay = std::min(delay() * 2, _max);
         }
     };
 
+    /// @brief Construct an active ThreadManager with default poll backoff settings.
     ThreadManager()                                 = default;
     ThreadManager(const ThreadManager &)            = delete;
     ThreadManager &operator=(const ThreadManager &) = delete;
 
     /**
-     * @brief Run @p body(@p args...) on a thread that waits for something before it answers a
-     * client.
-     * @param label the name of the thread, and its client: see thread_name()
-     * @param body what the thread runs
-     * @param args the arguments of @p body
-     * @return false if the manager is stopped, and the thread is not started
+     * @brief Start a non-releasable waiter thread executing @p body with @p args.
+     *
+     * The waiter is registered as `Kind::WAITER` in `WaiterState::Active` with no release
+     * callback, inherits masked termination signals via TerminationSignalMasker, and removes
+     * itself from the registry upon return.
+     *
+     * @tparam Body Callable type executed by the waiter thread.
+     * @tparam Args Argument types forwarded into the waiter thread.
+     * @param label Thread name and optional client identifier (see thread_name()).
+     * @param body Callable executed by the thread.
+     * @param args Arguments copied or moved into the thread and passed to @p body.
+     * @return True if the thread was started; false if stop() was already called.
      */
     template <typename Body, typename... Args>
     bool startWaiter(ThreadLabel label, Body &&body, Args &&...args) {
@@ -193,25 +223,33 @@ class ThreadManager {
     }
 
     /**
-     * @brief Run @p wait, then @p answer, on a thread. release() or stop() can finish the wait
-     * before: then @p answer never runs, so that the client gets at most one answer.
-     * @param label the name of the thread, and its client: see thread_name()
-     * @param released answers the client when the thread is released, as the server does when there
-     * is nothing to wait for. It does not wait
-     * @param wait waits, and changes nothing that the client sees
-     * @param answer answers the client
-     * @return false if the manager is stopped, and the thread is not started
+     * @brief Start a waiter thread with single-winner completion vs. `RELEASE` arbitration.
+     *
+     * Runs @p wait on a detached waiter thread; when @p wait returns, calls claimAnswer() to
+     * attempt the `Active -> Completed` transition and executes @p answer only if that transition
+     * wins. If @p released is non-null, releaseWaiter() can win `Active -> Released` first and
+     * invoke @p released outside `_mutex` (preventing @p answer from running later). If stop()
+     * wins `Active -> Cancelled`, neither @p answer nor @p released runs.
+     *
+     * @param label Thread name and client identifier (see thread_name()).
+     * @param released Non-blocking callback answering the client on `RELEASE`, or empty for a
+     * non-releasable waiter.
+     * @param wait Blocking wait routine that produces no client-visible side effects.
+     * @param answer Normal completion callback answering the client if the wait wins completion.
+     * @return True if the thread was started; false if stop() was already called.
      */
     bool startReleasable(ThreadLabel label, std::function<void()> released,
                          std::function<void()> wait, std::function<void()> answer);
 
     /**
-     * @brief Run @p body(@p args...) on a thread doing work that must be done before the server
-     * exits: stop() waits for it.
-     * @param name the name of the thread, only for the log of stop()
-     * @param body what the thread runs
-     * @param args the arguments of @p body
-     * @return false if the manager is stopped, and the thread is not started
+     * @brief Start a task thread whose completion stop() waits for during shutdown.
+     *
+     * @tparam Body Callable type executed by the task thread.
+     * @tparam Args Argument types forwarded into the task thread.
+     * @param name Human-readable task name logged by stop() if still running.
+     * @param body Callable executed by the thread.
+     * @param args Arguments copied or moved into the thread and passed to @p body.
+     * @return True if the thread was started; false if stop() was already called.
      */
     template <typename Body, typename... Args>
     bool startTask(std::string name, Body &&body, Args &&...args) {
@@ -219,31 +257,47 @@ class ThreadManager {
                      std::forward<Args>(args)...);
     }
 
-    /// @brief The pauses of one wait, up to the maximum set with setMaxPollInterval()
+    /**
+     * @brief Create a PollBackoff capped at the currently configured maximum interval.
+     * @return Exponential poll backoff starting at 1 ms.
+     */
     [[nodiscard]] PollBackoff pollBackoff() const { return PollBackoff(_max_poll_interval.load()); }
 
-    /// @brief Set the longest pause of the PollBackoffs made from now on
+    /**
+     * @brief Set the upper bound for future PollBackoff instances created by pollBackoff().
+     * @param max Maximum interval between consecutive polls.
+     */
     void setMaxPollInterval(const std::chrono::milliseconds max) { _max_poll_interval = max; }
 
     /**
-     * @brief For the shutdown: start no more threads, cancel active waiters, wait at most @p
-     * timeout for the tasks running, then log every thread still running. The waiters are not
-     * waited for. Called from a thread of the manager (a fault in it), that thread is not waited
-     * for.
-     * @param timeout maximum time to wait for tasks
-     * @return whether every task finished
+     * @brief Stop accepting new threads, cancel active waiters, and wait for tasks to finish.
+     *
+     * Marks the manager stopped, transitions every `Active` waiter to `Cancelled` (clearing its
+     * release callback without terminating its OS thread), waits up to @p timeout for running
+     * tasks (excluding the calling thread if stop() was invoked from inside a task), and logs any
+     * remaining tasks or waiters. Waiters are not joined.
+     *
+     * @param timeout Maximum time to wait for running tasks to complete.
+     * @return True if every running task finished within @p timeout.
      */
     bool stop(std::chrono::milliseconds timeout);
 
-    /// @brief Whether stop() was called: a thread that loops ends then
+    /**
+     * @brief Check whether stop() has been called.
+     * @return True once shutdown has begun; polling loops should exit promptly.
+     */
     [[nodiscard]] bool stopped() const;
 
-    /// @brief The threads running now, oldest first
-    /// @return immutable snapshots of all registry entries
+    /**
+     * @brief Return immutable snapshots of all currently registered threads, oldest first.
+     * @return Vector of Running DTO snapshots (alias for waiterSnapshot()).
+     */
     [[nodiscard]] std::vector<Running> running() const;
 
-    /// @brief An immutable snapshot of the registry, oldest first
-    /// @return immutable snapshots of all registry entries
+    /**
+     * @brief Capture an immutable snapshot of all active registry entries, oldest first.
+     * @return Vector of Running DTO snapshots with `releasable` and `released` derived from state.
+     */
     [[nodiscard]] std::vector<Running> waiterSnapshot() const;
 
     /**
@@ -277,45 +331,70 @@ class ThreadManager {
     void release(std::uint64_t id);
 
   private:
-    mutable std::mutex _mutex;
-    std::condition_variable _task_ended;
-    /// @brief A thread running, and how to release it
+    mutable std::mutex _mutex;           ///< Synchronizes `_running`, `_tasks`, and `_stopped`.
+    std::condition_variable _task_ended; ///< Notified by leave() whenever a thread exits.
+    /// @brief Internal mutable registry entry for a running waiter or task.
     struct Thread {
-        Kind kind;                                   ///< whether this is a waiter or a task
-        std::string name;                            ///< see thread_name()
-        std::chrono::steady_clock::time_point since; ///< start time
-        std::uint64_t id;                            ///< registry identifier
-        pid_t client;                                ///< client answered by the thread
-        WaiterState state = WaiterState::Active;     ///< synchronized lifecycle
-        std::function<void()> on_release;            ///< empty after release or completion
+        Kind kind;                                   ///< Whether this is a waiter or a task.
+        std::string name;                            ///< Formatted label (see thread_name()).
+        std::chrono::steady_clock::time_point since; ///< Start timestamp.
+        std::uint64_t id;                            ///< Unique monotonic registry identifier.
+        pid_t client;                                ///< Client answered by the thread, or `-1`.
+        WaiterState state = WaiterState::Active;     ///< Synchronized waiter lifecycle state.
+        std::function<void()> on_release;            ///< Release callback, cleared on transition.
     };
-    std::map<std::uint64_t, Thread> _running;
-    std::uint64_t _next_id = 1;
-    int _tasks             = 0;
-    bool _stopped          = false;
+    std::map<std::uint64_t, Thread> _running; ///< Live registry entries ordered by creation id.
+    std::uint64_t _next_id = 1;               ///< Next monotonic identifier assigned by enter().
+    int _tasks             = 0;               ///< Count of currently running `Kind::TASK` threads.
+    bool _stopped          = false;           ///< Set by stop(); blocks new registrations.
+    /// @brief Maximum poll interval handed out by pollBackoff().
     std::atomic<std::chrono::milliseconds> _max_poll_interval{
         std::chrono::milliseconds(CAPIO_POLL_MAX_INTERVAL_DEFAULT_MS)};
 
-    /// @brief Whether the calling thread is a task of a manager: stop() does not wait for itself
+    /// @brief Whether the calling thread is a task of a manager: stop() does not wait for itself.
     static inline thread_local bool _in_task = false;
 
-    /// @brief The number of the calling thread, 0 if no manager started it
+    /// @brief Registry identifier of the calling thread, or `0` if not started by ThreadManager.
     static inline thread_local std::uint64_t _current = 0;
 
-    /// @brief Register a thread about to start. @return its id, or 0 if the manager is stopped
+    /**
+     * @brief Register a thread about to start under `_mutex`.
+     * @param kind Whether the entry is a waiter or a task.
+     * @param label Thread label and client identifier.
+     * @param on_release Optional release callback for releasable waiters.
+     * @return Assigned monotonic identifier, or `0` if the manager is already stopped.
+     */
     std::uint64_t enter(Kind kind, ThreadLabel label, std::function<void()> on_release);
 
     /**
-     * @brief Claim the normal answer of the calling waiter
-     * @return true only when this call won Active -> Completed
+     * @brief Claim the normal completion answer for the calling waiter thread.
      *
-     * Released and Cancelled waiters do not run the normal answer.
+     * Atomically transitions `_current` from `Active` to `Completed` and clears `on_release`.
+     * Waiters already `Released` or `Cancelled` return false so the client is answered at most
+     * once.
+     *
+     * @return True only if this call won the `Active -> Completed` transition.
      */
     bool claimAnswer();
 
-    /// @brief Forget the thread @p id: it ended, or it could not start
+    /**
+     * @brief Remove a finished or failed-to-start thread from the registry and notify stop().
+     * @param id Registry identifier returned by enter().
+     */
     void leave(std::uint64_t id);
 
+    /**
+     * @brief Register and launch a detached worker thread with termination signals masked.
+     *
+     * @tparam Body Callable type executed by the thread.
+     * @tparam Args Argument types forwarded into the thread.
+     * @param kind Whether the thread is a waiter or a task.
+     * @param label Thread label and optional client identifier.
+     * @param on_release Optional release callback for releasable waiters.
+     * @param body Callable executed by the thread.
+     * @param args Arguments copied or moved into the thread.
+     * @return True if the thread was launched; false if the manager is stopped.
+     */
     template <typename Body, typename... Args>
     bool start(const Kind kind, ThreadLabel label, std::function<void()> on_release, Body &&body,
                Args &&...args) {
@@ -341,19 +420,27 @@ class ThreadManager {
         return true;
     }
 
-    /// @brief Forgets the thread when it ends, also by an exception
+    /// @brief Scope guard that calls leave() when a managed thread exits normally or via exception.
     struct Leave {
-        ThreadManager &manager;
-        std::uint64_t id;
+        ThreadManager &manager; ///< Owning ThreadManager instance.
+        std::uint64_t id;       ///< Registry identifier to erase on destruction.
+        /// @brief Unregister `id` from `manager`.
         ~Leave();
     };
 };
 
 /**
- * @brief The label of a waiter, which ThreadManager::stop() prints if the thread is still running
- * at shutdown, and the control service lists. All the waiters are named so, as a monitor reads the
- * parts of the name: "<request> of <path> by <client>: <what it waits for>", e.g.
- * "open of /a/b by 1234: its creation".
+ * @brief Build a standardized waiter label for a client request.
+ *
+ * Formats `<request> of <path> by <client>: <what it waits for>` (for example,
+ * `open of /a/b by 1234: its creation`), which ThreadManager::stop() logs on shutdown and
+ * `capio-tools` monitors parse from `WAITERS`.
+ *
+ * @param request Request name (e.g. `"open"`, `"read"`, `"getdents"`).
+ * @param path Virtual path of the file being awaited.
+ * @param client Client thread identifier waiting for the reply.
+ * @param waits_for Short description of the awaited condition.
+ * @return ThreadLabel holding the formatted name and @p client.
  */
 inline ThreadLabel thread_name(const char *request, const std::filesystem::path &path,
                                const pid_t client, const char *waits_for) {
@@ -362,15 +449,30 @@ inline ThreadLabel thread_name(const char *request, const std::filesystem::path 
             client};
 }
 
-/// @brief As thread_name() for a waiter of a request of the server @p server: "<request> of <path>
-/// for <server>: <what it waits for>"
+/**
+ * @brief Build a standardized waiter label for a peer-server request.
+ *
+ * Formats `<request> of <path> for <server>: <what it waits for>`.
+ *
+ * @param request Request name.
+ * @param path Virtual path of the file being awaited.
+ * @param server Peer server node name that sent the request.
+ * @param waits_for Short description of the awaited condition.
+ * @return Formatted thread label string.
+ */
 inline std::string thread_name(const char *request, const std::filesystem::path &path,
                                const std::string &server, const char *waits_for) {
     return std::string(request) + " of " + path.string() + " for " + server + ": " + waits_for;
 }
 
-/// @brief The thread manager of the server. Never destroyed: the threads it owns are detached, and
-/// may still run while the process exits.
+/**
+ * @brief Access the process-wide ThreadManager singleton.
+ *
+ * Allocated once and intentionally never destroyed because detached waiter threads may still be
+ * executing when the process exits.
+ *
+ * @return Mutable reference to the server's ThreadManager.
+ */
 ThreadManager &thread_manager();
 
 #endif // CAPIO_SERVER_UTILS_THREAD_MANAGER_HPP

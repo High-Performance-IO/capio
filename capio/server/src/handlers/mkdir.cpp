@@ -1,3 +1,7 @@
+/**
+ * @file mkdir.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_MKDIR` client request handler.
+ */
 #include "handlers.hpp"
 
 #include <cstdio>

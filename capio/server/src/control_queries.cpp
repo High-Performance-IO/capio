@@ -1,3 +1,7 @@
+/**
+ * @file control_queries.cpp
+ * @brief Implementation of ControlQueries read-only and diagnostic control handlers.
+ */
 #include "control/queries.hpp"
 
 #include <algorithm>

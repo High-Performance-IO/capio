@@ -1,3 +1,7 @@
+/**
+ * @file client_history.cpp
+ * @brief Implementation of ClientHistory bounded client connection tracking.
+ */
 #include "client-manager/history.hpp"
 
 #include <algorithm>

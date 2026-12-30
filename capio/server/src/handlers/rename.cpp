@@ -1,3 +1,7 @@
+/**
+ * @file rename.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_RENAME` and `CAPIO_REQUEST_RENAME_FS` handlers.
+ */
 #include "handlers.hpp"
 
 #include <cstdio>

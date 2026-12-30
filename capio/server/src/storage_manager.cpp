@@ -1,3 +1,8 @@
+/**
+ * @file storage_manager.cpp
+ * @brief Implementation of StorageManager and peer directory-entry notification helpers.
+ */
+
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -381,8 +386,13 @@ off64_t StorageManager::createDirectory(const pid_t tid, const std::filesystem::
 }
 
 namespace {
-/// Ask @p home, the home of the directory that holds @p file_path, to add or remove its entry
-/// (@p code is CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD or _REMOVE): "<path of the file>"
+/**
+ * @brief Send a directory-entry add or remove request to the parent directory's home server.
+ * @param code Request code (`CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD` or
+ * `CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE`).
+ * @param file_path Virtual path of the added or removed file or directory.
+ * @param home Node identifier of the parent directory's home server.
+ */
 void send_directory_entry(const int code, const std::filesystem::path &file_path,
                           const std::string &home) {
     START_LOG(gettid(), "call(code=%d, file_path=%s, home=%s)", code, file_path.c_str(),
@@ -393,8 +403,16 @@ void send_directory_entry(const int code, const std::filesystem::path &file_path
     backend->send_request(message.c_str(), static_cast<int>(message.size() + 1), home);
 }
 
-/// Send the entry of @p file_path to every server but this one. It is for the directory that
-/// every server holds, the root: none of them is its home.
+/**
+ * @brief Broadcast a root-directory entry add or remove notification to every peer server.
+ *
+ * Every server maintains its own copy of `"/"`, so updates to root entries must be broadcast to
+ * all peers.
+ *
+ * @param code Request code (`CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_ADD` or
+ * `CAPIO_SERVER_REQUEST_DIRECTORY_ENTRY_REMOVE`).
+ * @param file_path Virtual path of the root-level file or directory.
+ */
 void broadcast_directory_entry(const int code, const std::filesystem::path &file_path) {
     for (const auto &node : backend->get_nodes()) {
         if (node != backend->get_node_name()) {

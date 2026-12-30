@@ -1,3 +1,8 @@
+/**
+ * @file remote_replies.hpp
+ * @brief Request-ID correlation table (`RemoteReplies`) matching asynchronous peer replies to
+ * blocked local clients and failing them on peer loss.
+ */
 #ifndef CAPIO_SERVER_REMOTE_REMOTE_REPLIES_HPP
 #define CAPIO_SERVER_REMOTE_REMOTE_REPLIES_HPP
 
@@ -37,19 +42,20 @@ class RemoteReplies {
      */
     enum class ReplyFormat {
         /**
-         * One off64_t. Every request except a stat is answered this way. The meaning of the number
-         * depends on the request:
-         * - read and getdents: the file offset after the data, which follows the number;
-         * - copy_file_range: the number of bytes copied;
-         * - unlink and rename: the result code of the operation.
+         * @brief One `off64_t` numeric reply. Every forwarded request except `stat` uses this
+         * format:
+         * - `read` and `getdents`: updated file offset followed by the payload bytes;
+         * - `copy_file_range`: number of bytes copied;
+         * - `unlink`, `truncate`, and `rename`: operation result code.
          *
-         * When the other server is lost, the number is CAPIO_REPLY_SERVER_LOST, which is not a
-         * valid value for any of these requests, and no data follows it.
+         * When the peer server is lost, `CAPIO_REPLY_SERVER_LOST` is sent with no trailing data.
          */
         NUMBER,
         /**
-         * One struct stat: the reply to a stat. When the other server is lost, its st_size is
-         * CAPIO_REPLY_SERVER_LOST, and its other fields have no meaning.
+         * @brief One `struct stat` reply for forwarded `stat` requests.
+         *
+         * When the peer server is lost, `st_size` is set to `CAPIO_REPLY_SERVER_LOST` and all
+         * other fields are zero-initialized.
          */
         STAT
     };

@@ -1,3 +1,8 @@
+/**
+ * @file sector_map.cpp
+ * @brief Implementation of SectorMap interval merging and seek queries.
+ */
+
 #include "storage/file/sector_map.hpp"
 
 #include <algorithm>

@@ -1,3 +1,7 @@
+/**
+ * @file schema.hpp
+ * @brief Authoritative option metadata, defaults, and documentation schema for server settings.
+ */
 #ifndef CAPIO_SERVER_UTILS_RUNTIME_CONFIG_SCHEMA_HPP
 #define CAPIO_SERVER_UTILS_RUNTIME_CONFIG_SCHEMA_HPP
 
@@ -10,8 +14,10 @@
 /**
  * @brief Declares the server configuration options and their metadata.
  *
- * The schema owns the option table, including defaults, environment names, choices, limits and
- * documentation metadata. It does not load values, validate assignments or render output.
+ * Single source of truth for every `capio.*` and known `capiocl.*` option: full dotted key,
+ * built-in default value, help string (from `common/constants.hpp`), mapped environment variable,
+ * allowed string choices, integer bounds, template comment rules, and documentation group titles.
+ * Does not load values, validate assignments, or render output.
  */
 class RuntimeConfigurationSchema {
   public:

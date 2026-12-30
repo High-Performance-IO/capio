@@ -1,3 +1,7 @@
+/**
+ * @file mpi_backend.cpp
+ * @brief `MPIBackend` and `MPISYNCBackend` implementations over `MPI_COMM_WORLD`.
+ */
 #include "remote/backend/mpi.hpp"
 
 #include "calf/StdOutLogger.h"

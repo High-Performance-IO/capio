@@ -1,3 +1,7 @@
+/**
+ * @file copy_file_range.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_COPY_FILE_RANGE` client request handler.
+ */
 #include "handlers.hpp"
 
 #include <cstdio>

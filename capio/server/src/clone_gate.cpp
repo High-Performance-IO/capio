@@ -1,3 +1,7 @@
+/**
+ * @file clone_gate.cpp
+ * @brief Implementation of CloneGate synchronization between cloned children and their parent.
+ */
 #include "client-manager/clone.hpp"
 
 #include <algorithm>

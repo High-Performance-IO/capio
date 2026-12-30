@@ -1,3 +1,11 @@
+/**
+ * @file headscale.hpp
+ * @brief Headscale tailnet peer discovery (`HeadscaleDiscoveryInterface`) and peer token builder.
+ *
+ * Built only when `CAPIO_ENABLE_TAILNET` is enabled (`CAPIO_HAS_TAILNET`). Works exclusively with
+ * `TailnetBackend` by reading the local tailnet node's peer list via `Backend::status()` without
+ * needing a Headscale API key.
+ */
 #ifndef CAPIO_DISCOVERY_HEADSCALE_HPP
 #define CAPIO_DISCOVERY_HEADSCALE_HPP
 
@@ -7,38 +15,52 @@
 #include "remote/backend/tailnet/status.hpp"
 
 /**
- * @brief Build the token that the tailnet backend accepts in connect_to().
- * @param own_token Token advertised by this server: "tailnet:<host>:<port>".
- * @param peer_name Headscale name of the peer.
- * @return "tailnet:<peer_name>:<port>", or an empty string if @p own_token is malformed.
+ * @brief Build a peer connection token accepted by `TailnetBackend::connect_to()`.
+ *
+ * Replaces the host segment of @p own_token (`"tailnet:<host>:<port>"`) with @p peer_name while
+ * preserving the scheme and port.
+ *
+ * @param own_token Token advertised by this server: `"tailnet:<host>:<port>"`.
+ * @param peer_name Headscale node name of the discovered peer.
+ * @return `"tailnet:<peer_name>:<port>"`, or an empty string if @p own_token is malformed.
  */
 std::string headscale_peer_token(const std::string &own_token, const std::string &peer_name);
 
 /**
- * @brief Finds the servers for the tailnet backend, among the nodes of its tailnet.
+ * @brief Discovers peer CAPIO servers from the node list of a Headscale tailnet.
  *
- * Nothing is advertised and no key is needed: the node of the backend lists the others, and each
- * one that is online is given to Backend::connect_to(), which refuses the servers of other
- * workflows. A tag, if one is configured, leaves out the other machines.
+ * Requires `TailnetBackend` (no active advertisement or Headscale API key is needed): a background
+ * thread periodically queries `Backend::status()`, filters peers via `parse_tailnet_status()`
+ * using the optional ACL `tag`, and passes every online peer token to `Backend::connect_to()`.
+ * `TailnetBackend` then validates workflow membership during its hello exchange, so `tag` is only
+ * an optional filter to skip unrelated machines on the tailnet.
  */
 class HeadscaleDiscoveryInterface : public DiscoveryInterface {
-    std::string tag;
-    std::thread *poll_thread = nullptr;
+    std::string tag;                    ///< Optional ACL tag filter (empty accepts all tailnet
+                                        ///< peers).
+    std::thread *poll_thread = nullptr; ///< Background thread polling `Backend::status()`.
 
   public:
-    /// @param node_tag Connect only to the nodes with this tag (empty: to all)
+    /**
+     * @brief Construct a Headscale discovery interface.
+     * @param node_tag Optional ACL tag filter (e.g., `"tag:capio"`); empty connects to all online
+     * non-monitor nodes.
+     */
     explicit HeadscaleDiscoveryInterface(std::string node_tag);
 
+    /// @brief Stop and join the polling thread before destruction.
     ~HeadscaleDiscoveryInterface() override;
 
     /**
-     * @brief Start listing the nodes of the tailnet, and connecting to them.
-     * @param token Connection token of this server, which gives the port of the peers
-     * @param adv_delay Delay in milliseconds between two reads of the list
-     * @throws std::runtime_error If the backend is not the tailnet one.
+     * @brief Verify that the active backend provides tailnet status and start polling for peers.
+     * @param token Local tailnet token (`"tailnet:<host>:<port>"`) supplying the peer port.
+     * @param adv_delay Delay in milliseconds between consecutive tailnet status polls.
+     * @throws std::runtime_error If the active backend is not a tailnet backend (`status()` is
+     * empty).
      */
     void start(const std::string &token, unsigned int adv_delay) override;
 
+    /// @brief Signal and join the Headscale status polling thread.
     void stop() override;
 };
 

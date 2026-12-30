@@ -1,3 +1,8 @@
+/**
+ * @file fs_table.hpp
+ * @brief Process-scoped file-descriptor table for the FS streaming variant (FsStorageManager).
+ */
+
 #ifndef CAPIO_SERVER_STORAGE_FD_FS_TABLE_HPP
 #define CAPIO_SERVER_STORAGE_FD_FS_TABLE_HPP
 
@@ -9,16 +14,18 @@
 #include <sys/types.h>
 
 /**
- * @brief Maps process IDs and file descriptors to paths in the file-system variant.
+ * @brief Maps process IDs and file descriptors to virtual paths in the file-system variant.
  *
- * FsStorageManager serializes request-thread access, so this table adds no lock of its own. Its
- * operations only manipulate descriptor mappings; commit and listing state stay with the manager.
+ * Unlike `FdTable` (used by `StorageManager`), `FsFdTable` tracks only `(pid, fd) -> virtual path`
+ * because the kernel owns file data and seek offsets on disk. `FsStorageManager` serializes all
+ * descriptor mutations on the request thread, so this table needs no internal lock; commit and
+ * directory-listing state remain with `FsStorageManager`.
  */
 class FsFdTable {
-    /// @brief Descriptors of one process, indexed by file descriptor number.
+    /** @brief Open descriptors of one process, indexed by file descriptor number. */
     using DescriptorMap = std::unordered_map<int, std::string>;
 
-    /// @brief Process ID to descriptor map.
+    /** @brief Process ID to per-process descriptor map. */
     std::unordered_map<pid_t, DescriptorMap> _opened_fd_map;
 
   public:
@@ -26,62 +33,65 @@ class FsFdTable {
     FsFdTable() = default;
 
     /**
-     * @brief Associate a descriptor with a path, replacing any previous mapping.
+     * @brief Associate a descriptor with a virtual path, replacing any previous mapping.
      * @param pid Process ID owning the descriptor.
      * @param fd File descriptor number.
-     * @param path Path of the file.
+     * @param path Virtual path of the file.
      */
     void add(pid_t pid, int fd, const std::filesystem::path &path);
 
     /**
      * @brief Copy a descriptor mapping to another descriptor number.
+     *
+     * Does nothing if @p old_fd is unknown or @p old_fd equals @p new_fd.
+     *
      * @param pid Process ID owning both descriptors.
-     * @param old_fd Existing descriptor.
+     * @param old_fd Existing descriptor number.
      * @param new_fd New descriptor number.
      */
     void dup(pid_t pid, int old_fd, int new_fd);
 
     /**
-     * @brief Get a descriptor's path.
+     * @brief Get a descriptor's virtual path.
      * @param pid Process ID owning the descriptor.
      * @param fd File descriptor number.
-     * @return The path, or an empty string if the descriptor is unknown.
+     * @return Virtual path, or an empty string if the descriptor is unknown.
      */
     [[nodiscard]] std::string getPath(pid_t pid, int fd) const;
 
     /**
-     * @brief Check whether a descriptor belongs to the file-system variant.
+     * @brief Check whether a descriptor is tracked by the file-system variant.
      * @param pid Process ID owning the descriptor.
      * @param fd File descriptor number.
-     * @return true when the mapping exists.
+     * @return True when the mapping exists.
      */
     [[nodiscard]] bool owns(pid_t pid, int fd) const;
 
     /**
-     * @brief Check whether a process has any descriptor mappings.
+     * @brief Check whether a process has any tracked descriptor mappings.
      * @param pid Process ID to check.
-     * @return true when the process is present in the table.
+     * @return True when the process is present in the table.
      */
     [[nodiscard]] bool hasProcess(pid_t pid) const;
 
     /**
-     * @brief Remove a descriptor mapping.
+     * @brief Remove a descriptor mapping, pruning the process entry when its last fd is removed.
      * @param pid Process ID owning the descriptor.
      * @param fd File descriptor number.
-     * @return The removed path, or nothing when the descriptor is unknown.
+     * @return Removed virtual path, or std::nullopt when the descriptor is unknown.
      */
     std::optional<std::filesystem::path> remove(pid_t pid, int fd);
 
     /**
-     * @brief Forget every descriptor whose path is at or below a directory.
-     * @param path Directory whose history is forgotten.
+     * @brief Erase every descriptor whose path is equal to or below @p path.
+     * @param path Virtual file or directory prefix whose descriptor entries are forgotten.
      */
     void forgetAtOrBelow(const std::string &path);
 
     /**
-     * @brief Move every descriptor path at or below one directory to another.
-     * @param from Old directory prefix.
-     * @param to New directory prefix.
+     * @brief Rewrite every descriptor path equal to or below @p from so it lives under @p to.
+     * @param from Old virtual path prefix.
+     * @param to New virtual path prefix.
      */
     void moveAtOrBelow(const std::string &from, const std::string &to);
 };

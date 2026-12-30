@@ -1,3 +1,8 @@
+/**
+ * @file capio_server.cpp
+ * @brief Entrypoint, global manager definitions, and startup sequence for the `capio_server`
+ * daemon.
+ */
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -37,6 +42,7 @@
 #include "utils/thread_manager.hpp"
 #include "utils/types.hpp"
 
+// Global subsystem pointers declared and documented in utils/server_state.hpp.
 ClientManager *client_manager;
 ControlService *control_service = nullptr;
 StorageManager *storage_manager;
@@ -57,13 +63,32 @@ RemoteReplies *remote_replies;
 #include "calf/StlLogger.h"
 
 /**
- * The capio_cl_engine is declared here to ensure that other components of the CAPIO server
- * can only access it through a const reference. This prevents any modifications to the engine
- * outside of those permitted by the capiocl::Engine class itself.
+ * @brief Process-wide CAPIO-CL engine instance.
+ *
+ * Defined here so that other server components access it through the read-only
+ * `CapioCLEngine::get()` accessor, preventing unintended mutations outside startup and
+ * file-system monitor initialization.
  */
 capiocl::engine::Engine *capio_cl_engine;
 const capiocl::engine::Engine &CapioCLEngine::get() { return *capio_cl_engine; }
 
+/**
+ * @brief Initialize configuration, backend, managers, signal handling, and worker threads.
+ *
+ * Startup sequence:
+ * 1. Parses CLI/YAML/environment configuration via `RuntimeConfiguration::initialize()`.
+ * 2. Creates the CAPIO-CL engine, peer discovery service, and communication backend.
+ * 3. Validates and creates the optional `ControlService` early before opening shared memory.
+ * 4. Instantiates `HomeNodeService`, `RemoteReplies`, `StorageManager`, `FsStorageManager`, and
+ *    `ClientManager`, then wires `ControlDispatcher` when control is enabled.
+ * 5. Installs signal handlers, masks termination signals while handshaking peer servers and
+ *    spawning `ClientRequestManager::start` and `RemoteListener::run`, creates the local `"/"`
+ *    directory, and joins the worker threads.
+ *
+ * @param argc command-line argument count
+ * @param argv command-line argument vector
+ * @return `0` on clean exit
+ */
 int main(int argc, char **argv) {
 
     // --genconf and --print-config write a configuration file to the standard output

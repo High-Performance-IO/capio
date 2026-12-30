@@ -1,3 +1,7 @@
+/**
+ * @file tailnet_node.cpp
+ * @brief `TailnetNode` implementation over `libtailscale` and interactive login URL watcher.
+ */
 #include "remote/backend/tailnet/node.hpp"
 
 #include <chrono>
@@ -44,10 +48,15 @@ class TailnetNode::LoginUrlWatcher {
     }
 
   public:
-    /// @param owner the node, which has its settings @param show shows a URL to the user
+    /**
+     * @brief Start polling @p owner for login URLs and pass each new URL to @p show.
+     * @param owner Tailnet node currently executing `tailscale_up()`.
+     * @param show Callback invoked whenever a new non-empty login URL appears.
+     */
     LoginUrlWatcher(TailnetNode &owner, ShowLoginUrl show)
         : _owner(owner), _show(std::move(show)), _reader([this] { _run(); }) {}
 
+    /// @brief Stop polling and join the watcher thread once `tailscale_up()` completes.
     ~LoginUrlWatcher() {
         {
             const std::lock_guard guard(_mutex);

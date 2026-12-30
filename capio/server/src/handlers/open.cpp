@@ -1,3 +1,7 @@
+/**
+ * @file open.cpp
+ * @brief Implementation of create, open, truncate, and FS open/create client request handlers.
+ */
 #include "handlers.hpp"
 
 #include <chrono>

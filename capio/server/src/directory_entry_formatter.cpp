@@ -1,3 +1,8 @@
+/**
+ * @file directory_entry_formatter.cpp
+ * @brief Implementation of DirectoryEntryFormatter.
+ */
+
 #include "storage/directory_entry_formatter.hpp"
 
 #include <algorithm>

@@ -1,3 +1,8 @@
+/**
+ * @file capio_file.cpp
+ * @brief Implementation of CapioFile data storage, directory entries, and remote forwarding.
+ */
+
 #include "storage/file/file.hpp"
 
 #include <cstring>

@@ -1,3 +1,7 @@
+/**
+ * @file service.hpp
+ * @brief Connection lifecycle and token authentication for the optional control service.
+ */
 #ifndef CAPIO_SERVER_CONTROL_SERVICE_HPP
 #define CAPIO_SERVER_CONTROL_SERVICE_HPP
 
@@ -16,18 +20,23 @@ class ControlDispatcher;
 class RuntimeConfiguration;
 
 /**
- * @brief Owns monitor connections and their authentication for the optional control service.
+ * @brief Owns monitor connections and token authentication for the optional control service.
  *
- * make() returns without allocating when capio.control.enabled is false. When enabled, the backend
- * and configuration are borrowed, and the dispatcher is attached after the server managers exist.
- * start() then begins accepting monitors. A monitor reaches the service over MTCL or the tailnet;
- * the first request must be HELLO with capio.control.token. The token comparison does not reveal
- * how much of the supplied token matches. Authenticated requests are parsed and routed by
- * ControlDispatcher, not by this class.
+ * make() assigns the global `control_service` pointer only when `capio.control.enabled` is true;
+ * when disabled, no service, dispatcher, or thread is allocated and the server incurs no control
+ * overhead. When enabled, the constructor validates that a non-empty `capio.control.token` is set
+ * whenever monitors can reach the server, borrows the backend and configuration, and records the
+ * uptime start timestamp. Once the server managers exist, setDispatcher() attaches the
+ * ControlDispatcher and start() begins accepting monitors.
  *
- * One thread accepts connections, and each connection has its own thread so a slow monitor delays
- * no other. stop() is idempotent: it stops the relay, listener, and connections, and the destructor
- * calls it. No control service, dispatcher, or control thread is created while the service is off.
+ * Monitors connect only over the backend: either via connect() for backends that tunnel monitor
+ * frames (MTCL) or via a tailnet listener port (`capio.control.tailnet_port`). The first frame on
+ * each connection must be `HELLO` carrying `capio.control.token`, verified with constant-time-style
+ * comparison in _sameToken(). Authenticated requests are forwarded to ControlDispatcher::execute().
+ *
+ * One acceptor thread handles incoming tailnet connections, and each monitor connection runs in its
+ * own detached thread (up to `_MAX_CONNECTIONS`) so a slow monitor never delays another. stop() is
+ * idempotent: it stops the relay, listener, and active connections, and the destructor invokes it.
  */
 class ControlService {
     const std::string _token;         ///< what HELLO must carry
@@ -122,10 +131,16 @@ class ControlService {
      */
     void setDispatcher(std::unique_ptr<ControlDispatcher> dispatcher);
 
-    /// @return the request dispatcher, or null before it is attached
+    /**
+     * @brief Get the attached request dispatcher.
+     * @return The request dispatcher, or `nullptr` before setDispatcher() is called.
+     */
     ControlDispatcher *dispatcher() { return _dispatcher.get(); }
 
-    /// @return the time from which control uptime is measured
+    /**
+     * @brief Get the steady-clock timestamp from which control uptime is measured.
+     * @return The service construction timestamp.
+     */
     std::chrono::steady_clock::time_point startTime() const { return _start_time; }
 
     /**

@@ -1,3 +1,7 @@
+/**
+ * @file write.cpp
+ * @brief Implementation of the `CAPIO_REQUEST_WRITE` client request handler.
+ */
 #include "handlers.hpp"
 
 #include <cstdio>
