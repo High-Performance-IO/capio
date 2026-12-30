@@ -12,9 +12,9 @@ when it writes or changes code. The file is a work in progress: it grows as more
   variant, which streams through the server) and `capio_posix_fs` (the FS variant, which works on the
   files). A change to a handler is checked in both.
 - CAPIO uses C++17 and builds with `-Wall -pedantic -Werror` in Debug and `-O3 -Werror` in Release.
-  CI builds with GCC 12-16 and Clang 13-23 on both x86_64 and aarch64: code cannot assume x86-only
-  system calls (`SYS_open`, `SYS_fork`, `SYS_unlink`, ...) or newer kernel headers without guards
-  (`CAPIO_HAS_IO_URING`, `CLOSE_RANGE_CLOEXEC`).
+  CI builds with GCC 12-16 and Clang 14, 17-18, and 20-23 on both x86_64 and aarch64: code cannot
+  assume x86-only system calls (`SYS_open`, `SYS_fork`, `SYS_unlink`, ...) or newer kernel headers
+  without guards (`CAPIO_HAS_IO_URING`, `CLOSE_RANGE_CLOEXEC`).
 - `capio_server`, `capio_server_unit_tests` and `capio_memory_allocator_benchmark` also build and
   run on macOS, where `CAPIO_BUILD_POSIX` defaults to `OFF`. CI currently skips `macos-unit-tests`
   while macOS runners are scarce; the job remains in the workflow but is excluded from `coverage.needs`.
