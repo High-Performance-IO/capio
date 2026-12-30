@@ -4,7 +4,6 @@
  */
 #include "utils/thread_context.hpp"
 
-#include <libsyscall_intercept_hook_point.h>
 #include <linux/sched.h>
 
 #include "calf/SyscallLogger.h"
@@ -31,8 +30,6 @@ long ThreadContext::resetTid() {
 }
 
 void ThreadContext::initialize(const bool wait) {
-    SET_CALF_SYSCALL_HANDLER(syscall_no_intercept);
-
     // Internal queue setup (shared memory and semaphores) operates on non-CAPIO resources and must
     // not re-enter CAPIO's syscall hook while this thread has no active ThreadContext yet.
     const bool flag_was_set   = syscall_no_intercept_flag;

@@ -201,7 +201,7 @@ off64_t CapioCopy::throughBuffer(CPCopyFileRangeEnd_t &in, CPCopyFileRangeEnd_t 
     // and munmap itself, and those system calls would be intercepted again by CAPIO
     const long mapping = Kernel::mmap(nullptr, chunk_size, PROT_READ | PROT_WRITE,
                                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (syscall_error_code(mapping) != 0) {
+    if (mapping < 0 && mapping >= -4095) {
         LOG("cannot map a buffer of %ld bytes", chunk_size);
         error = -ENOMEM;
         return 0;

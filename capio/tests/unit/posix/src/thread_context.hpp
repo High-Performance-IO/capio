@@ -15,7 +15,14 @@
 
 #include "common/constants.hpp"
 #include "common/env.hpp"
+#include "common/syscall.hpp"
+#include "utils/kernel.hpp"
 #include "utils/thread_context.hpp"
+
+// common/syscall.hpp exposes Kernel::gettid() in the POSIX component without libsyscall_intercept
+TEST(ThreadContextTest, KernelGettidReturnsCurrentThreadId) {
+    EXPECT_EQ(Kernel::gettid(), ::syscall(SYS_gettid));
+}
 
 // The pointers are set by who makes the context, not by the context or what it holds
 TEST(ThreadContextTest, MakingAndDestroyingAContextSetsNoGlobalPointer) {
