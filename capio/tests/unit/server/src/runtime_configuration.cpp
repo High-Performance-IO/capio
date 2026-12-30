@@ -3,6 +3,7 @@
 #include "child.hpp"
 #include "common/constants.hpp"
 #include "utils/runtime_configuration.hpp"
+#include "utils/runtime_configuration/validator.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -25,7 +26,11 @@ class RuntimeConfigurationTest : public testing::Test {
     void SetUp() override {
         for (const auto env :
              {"CAPIO_CACHE_LINES", "CAPIO_CACHE_LINE_SIZE", "CAPIO_PREFETCH_DATA_SIZE",
-              "CAPIO_METADATA_DIR", "CAPIO_WORKFLOW_NAME"}) {
+              "CAPIO_METADATA_DIR", "CAPIO_WORKFLOW_NAME", "CAPIO_TAILNET_AUTHKEY",
+              "CAPIO_CONTROL_TOKEN", "CAPIO_TEST_AUTH_KEY", "CAPIO_TEST_CONTROL_TOKEN",
+              "CAPIO_TEST_HOST", "CAPIO_TEST_PORT", "CAPIO_TEST_BOOL", "CAPIO_TEST_EMPTY",
+              "CAPIO_TEST_UNSET", "CAPIO_TEST_UNCLOSED", "CAPIO_TEST_A", "CAPIO_TEST_B",
+              "CAPIO_TEST_CL_VALUE"}) {
             const char *value      = std::getenv(env);
             saved_environment[env] = value ? std::optional<std::string>{value} : std::nullopt;
             unsetenv(env);
@@ -138,6 +143,152 @@ TEST_F(RuntimeConfigurationTest, ReadsEnvironment) {
     EXPECT_EQ(config.getCacheLines(), 20);
     EXPECT_EQ(config.getCacheLineSize(), 8192);
     EXPECT_EQ(config.getPrefetchDataSize(), 1024);
+}
+
+TEST_F(RuntimeConfigurationTest, ExpandsEnvironmentVariablesInYamlScalars) {
+    setenv("CAPIO_TEST_AUTH_KEY", "tailnet-secret", 1);
+    setenv("CAPIO_TEST_CONTROL_TOKEN", "control-secret", 1);
+    setenv("CAPIO_TEST_HOST", "headscale.example", 1);
+    setenv("CAPIO_TEST_PORT", "7601", 1);
+
+    const auto config = parseFile(R"(
+capio:
+  backend:
+    selected: tailnet
+    config:
+    - tailnet:
+        control_url: "https://${CAPIO_TEST_HOST}:${CAPIO_TEST_PORT}"
+        auth_key: ${CAPIO_TEST_AUTH_KEY}
+  control:
+    token: "${CAPIO_TEST_CONTROL_TOKEN}"
+)");
+
+    EXPECT_EQ(config.getTailnetControlUrl(), "https://headscale.example:7601");
+    EXPECT_EQ(config.getTailnetAuthKey(), "tailnet-secret");
+    EXPECT_EQ(config.getControlToken(), "control-secret");
+
+    RuntimeConfigurationSchema schema;
+    RuntimeConfigurationValidator validator(schema);
+    const auto masked = validator.maskSecrets(config.getValues());
+    EXPECT_EQ(std::get<std::string>(masked.at("capio.backend.config.tailnet.auth_key")),
+              "<hidden>");
+    EXPECT_EQ(std::get<std::string>(masked.at("capio.control.token")), "<hidden>");
+}
+
+TEST_F(RuntimeConfigurationTest, ExpandsEnvironmentVariablesBeforeTypeParsing) {
+    setenv("CAPIO_TEST_PORT", "7602", 1);
+    setenv("CAPIO_TEST_BOOL", "true", 1);
+    setenv("CAPIO_TEST_CL_VALUE", "forwarded", 1);
+
+    const auto config = parseFile(R"(
+capio:
+  backend:
+    config:
+    - mtcl:
+        port: "${CAPIO_TEST_PORT}"
+  continue_on_error: "${CAPIO_TEST_BOOL}"
+capiocl:
+  future_key: "${CAPIO_TEST_CL_VALUE}"
+)");
+
+    EXPECT_EQ(config.getMtclPort(), 7602);
+    EXPECT_TRUE(config.getContinueOnError());
+    EXPECT_EQ(std::get<std::string>(config.getValues().at("capiocl.future_key")), "forwarded");
+}
+
+TEST_F(RuntimeConfigurationTest, RejectsInvalidExpandedValues) {
+    setenv("CAPIO_TEST_PORT", "0", 1);
+    EXPECT_THROW(parseFile("capio:\n  backend:\n    config:\n    - mtcl:\n        port: "
+                           "\"${CAPIO_TEST_PORT}\"\n"),
+                 std::runtime_error);
+    setenv("CAPIO_TEST_PORT", "70000", 1);
+    EXPECT_THROW(parseFile("capio:\n  backend:\n    config:\n    - mtcl:\n        port: "
+                           "\"${CAPIO_TEST_PORT}\"\n"),
+                 std::runtime_error);
+    setenv("CAPIO_TEST_PORT", "not-a-number", 1);
+    EXPECT_THROW(parseFile("capio:\n  backend:\n    config:\n    - mtcl:\n        port: "
+                           "\"${CAPIO_TEST_PORT}\"\n"),
+                 std::runtime_error);
+    setenv("CAPIO_TEST_BOOL", "maybe", 1);
+    EXPECT_THROW(parseFile("capio:\n  continue_on_error: \"${CAPIO_TEST_BOOL}\"\n"),
+                 std::runtime_error);
+}
+
+TEST_F(RuntimeConfigurationTest, HandlesEmptyNullAndUnsetEnvironmentReferences) {
+    setenv("CAPIO_TEST_EMPTY", "", 1);
+    unsetenv("CAPIO_TEST_UNSET");
+
+    const auto config = parseFile(R"(
+capio:
+  control:
+    token: "${CAPIO_TEST_EMPTY}"
+  backend:
+    config:
+    - tailnet:
+        auth_key:
+)");
+    EXPECT_EQ(config.getControlToken(), "");
+    EXPECT_EQ(config.getTailnetAuthKey(), "");
+
+    try {
+        static_cast<void>(parseFile("capio:\n  control:\n    token: \"${CAPIO_TEST_UNSET}\"\n"));
+        FAIL() << "an unset environment variable was accepted";
+    } catch (const std::runtime_error &error) {
+        const std::string message = error.what();
+        EXPECT_NE(message.find(".yaml"), std::string::npos);
+        EXPECT_NE(message.find("'capio.control.token'"), std::string::npos);
+        EXPECT_NE(message.find("CAPIO_TEST_UNSET"), std::string::npos);
+    }
+}
+
+TEST_F(RuntimeConfigurationTest, RejectsMalformedEnvironmentReferences) {
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"${CAPIO_TEST_UNCLOSED", "unclosed environment variable reference"},
+        {"${}", "invalid environment variable name ''"},
+        {"${123ABC}", "invalid environment variable name '123ABC'"},
+        {"${BAD-NAME}", "invalid environment variable name 'BAD-NAME'"},
+        {"${FOO BAR}", "invalid environment variable name 'FOO BAR'"}};
+    for (const auto &[reference, expected] : cases) {
+        try {
+            static_cast<void>(parseFile("capio:\n  control:\n    token: \"" + reference + "\"\n"));
+            FAIL() << reference;
+        } catch (const std::runtime_error &error) {
+            const std::string message = error.what();
+            EXPECT_NE(message.find("'capio.control.token'"), std::string::npos) << reference;
+            EXPECT_NE(message.find(expected), std::string::npos) << reference;
+        }
+    }
+}
+
+TEST_F(RuntimeConfigurationTest, PreservesEscapedLoneAndNonRecursiveReferences) {
+    unsetenv("CAPIO_TEST_UNSET");
+    setenv("CAPIO_TEST_A", "${CAPIO_TEST_B}", 1);
+    setenv("CAPIO_TEST_B", "secret", 1);
+
+    const auto config = parseFile(R"(
+capio:
+  control:
+    token: "$${CAPIO_TEST_UNSET}"
+  backend:
+    config:
+    - tailnet:
+        auth_key: 'p$ssword$'
+        control_url: "${CAPIO_TEST_A}"
+)");
+
+    EXPECT_EQ(config.getControlToken(), "${CAPIO_TEST_UNSET}");
+    EXPECT_EQ(config.getTailnetAuthKey(), "p$ssword$");
+    EXPECT_EQ(config.getTailnetControlUrl(), "${CAPIO_TEST_B}");
+}
+
+TEST_F(RuntimeConfigurationTest, DoesNotExpandCliOrDirectEnvironmentValues) {
+    setenv("CAPIO_TEST_CONTROL_TOKEN", "from_environment", 1);
+    const auto cli = parse({"capio.control.token=${CAPIO_TEST_CONTROL_TOKEN}"});
+    EXPECT_EQ(cli.getControlToken(), "${CAPIO_TEST_CONTROL_TOKEN}");
+
+    setenv("CAPIO_CONTROL_TOKEN", "${CAPIO_TEST_CONTROL_TOKEN}", 1);
+    const auto environment = parse();
+    EXPECT_EQ(environment.getControlToken(), "${CAPIO_TEST_CONTROL_TOKEN}");
 }
 
 TEST_F(RuntimeConfigurationTest, CreatesCapioClEngineWithoutConfigFile) {

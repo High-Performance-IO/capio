@@ -6,10 +6,70 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <cstddef>
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
+
+bool RuntimeConfigurationLoader::isValidEnvVarName(const std::string_view name) {
+    if (name.empty()) {
+        return false;
+    }
+    const auto isAlpha = [](const char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    };
+    const auto isDigit = [](const char c) { return c >= '0' && c <= '9'; };
+    if (!isAlpha(name.front()) && name.front() != '_') {
+        return false;
+    }
+    for (std::size_t i = 1; i < name.size(); ++i) {
+        if (!isAlpha(name[i]) && !isDigit(name[i]) && name[i] != '_') {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string RuntimeConfigurationLoader::expandEnvVars(const std::string &text,
+                                                      const std::string &key,
+                                                      const std::string &origin) {
+    std::string expanded;
+    expanded.reserve(text.size());
+
+    std::size_t i = 0;
+    while (i < text.size()) {
+        if (text[i] == '$' && i + 2 < text.size() && text[i + 1] == '$' && text[i + 2] == '{') {
+            expanded += "${";
+            i += 3;
+            continue;
+        }
+        if (text[i] == '$' && i + 1 < text.size() && text[i + 1] == '{') {
+            const auto close = text.find('}', i + 2);
+            if (close == std::string::npos) {
+                throw std::runtime_error(origin + ": '" + key +
+                                         "' has an unclosed environment variable reference");
+            }
+            const auto name = text.substr(i + 2, close - (i + 2));
+            if (!isValidEnvVarName(name)) {
+                throw std::runtime_error(origin + ": '" + key +
+                                         "' has invalid environment variable name '" + name + "'");
+            }
+            const char *value = std::getenv(name.c_str());
+            if (value == nullptr) {
+                throw std::runtime_error(origin + ": '" + key +
+                                         "' references unset environment variable '" + name + "'");
+            }
+            expanded += value;
+            i = close + 1;
+            continue;
+        }
+        expanded += text[i];
+        ++i;
+    }
+    return expanded;
+}
 
 void RuntimeConfigurationLoader::loadNode(RuntimeConfigurationSchema::Values &values,
                                           const YAML::Node &node, const std::string &origin,
@@ -31,9 +91,9 @@ void RuntimeConfigurationLoader::loadNode(RuntimeConfigurationSchema::Values &va
                 loadNode(values, item, origin, key);
             }
         } else if (child.IsScalar() || child.IsNull()) {
-            _validator.set(values, key,
-                           _validator.parseText(key, child.IsNull() ? "" : child.Scalar(), origin),
-                           origin);
+            const std::string raw =
+                child.IsNull() ? std::string{} : expandEnvVars(child.Scalar(), key, origin);
+            _validator.set(values, key, _validator.parseText(key, raw, origin), origin);
         } else {
             throw std::runtime_error(origin + ": '" + key + "' must be a single value or a list");
         }

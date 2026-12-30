@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "schema.hpp"
@@ -32,6 +33,7 @@ class Node;
  * loader borrows both dependencies and does not access server globals.
  */
 class RuntimeConfigurationLoader {
+  private:
     const RuntimeConfigurationSchema &_schema;       ///< Option metadata and defaults.
     const RuntimeConfigurationValidator &_validator; ///< Assignment validation and conversion.
 
@@ -63,6 +65,28 @@ class RuntimeConfigurationLoader {
      */
     void loadOverrides(RuntimeConfigurationSchema::Values &values,
                        const std::vector<std::string> &assignments) const;
+
+    /**
+     * @brief Check whether a string is a valid POSIX environment variable name.
+     * @param name Candidate variable name between `${` and `}`.
+     * @return Whether @p name matches `[A-Za-z_][A-Za-z0-9_]*`.
+     */
+    [[nodiscard]] static bool isValidEnvVarName(std::string_view name);
+
+    /**
+     * @brief Expand `${ENV_VAR}` references in a YAML scalar value.
+     *
+     * Performs a single left-to-right pass, replacing `${NAME}` with `std::getenv(NAME)` and
+     * `$${` with literal `${`. Does not re-expand substituted values.
+     *
+     * @param text Raw scalar text read from the YAML file.
+     * @param key Full dotted option key, used in error messages.
+     * @param origin Description of the YAML source, used in error messages.
+     * @return Scalar text with all environment variable references expanded.
+     * @throws std::runtime_error On an unclosed reference, invalid variable name or unset variable.
+     */
+    [[nodiscard]] static std::string expandEnvVars(const std::string &text, const std::string &key,
+                                                   const std::string &origin);
 
   public:
     /**
