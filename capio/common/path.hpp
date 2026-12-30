@@ -1,3 +1,8 @@
+/**
+ * @file path.hpp
+ * @brief Path hierarchy checks, virtual-path translation, and exclusion predicates shared between
+ * the POSIX client libraries and the server.
+ */
 #ifndef CAPIO_COMMON_PATH_HPP
 #define CAPIO_COMMON_PATH_HPP
 
@@ -7,7 +12,15 @@
 #include <string>
 #include <string_view>
 
-/// @brief Whether @p path is @p name itself, or is inside the directory @p name
+/**
+ * @brief Check whether @p path equals @p name or lies inside the directory @p name.
+ *
+ * Ensures a directory boundary (`'/'`) follows @p name so `/foo_bar` does not match `/foo`.
+ *
+ * @param path Normalized path to test.
+ * @param name Normalized directory or file prefix to match against.
+ * @return `true` if @p path is @p name or a descendant of @p name.
+ */
 inline bool is_at_or_below(const std::string &path, const std::string &name) {
     return path.compare(0, name.size(), name) == 0 &&
            (path.size() == name.size() || path[name.size()] == '/');
@@ -37,8 +50,15 @@ constexpr std::array CAPIO_CL_TOKEN_SUFFIXES = {std::string_view{".commit"},
                                                 std::string_view{".home_node"}};
 
 /**
- * @brief Whether CAPIO must ignore @p path: it starts with a forbidden prefix, or it is one of
- * CAPIO-CL's token files. @p path can be a full path or just a file name (e.g. a directory entry).
+ * @brief Check whether CAPIO must ignore @p path.
+ *
+ * Returns `true` when @p path starts with a forbidden kernel pseudo-filesystem prefix
+ * (`CAPIO_FORBIDDEN_PREFIXES`) or ends with a CAPIO-CL metadata token suffix
+ * (`CAPIO_CL_TOKEN_SUFFIXES`). @p path may be a full path or a bare filename such as a directory
+ * entry name.
+ *
+ * @param path Path or filename to check.
+ * @return `true` if CAPIO must leave @p path untouched.
  */
 inline bool is_forbidden_path(const std::string_view path) {
     const auto starts_with = [path](const std::string_view prefix) {

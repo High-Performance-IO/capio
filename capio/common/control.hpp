@@ -1,20 +1,21 @@
+/**
+ * @file control.hpp
+ * @brief Wire-protocol constants for the server control service consumed by `capio-tools`.
+ *
+ * Each message is framed with a 4-byte network-byte-order length prefix followed by the payload
+ * bytes (except over MTCL, where the backend provides message framing directly). A request is a
+ * UTF-8 string of the form `<code> <target> [arguments]`, where `<target>` is `.` for the
+ * receiving server or the node name of a peer server to relay the request to. Every reply is a
+ * JSON object: `{"ok":true,"node":"<node>","data":...}` on success or
+ * `{"ok":false,"node":"<node>","error":"<message>"}` on error.
+ */
 #ifndef CAPIO_COMMON_CONTROL_HPP
 #define CAPIO_COMMON_CONTROL_HPP
 
 #include <cstddef>
 #include <cstdint>
 
-/*
- * The control protocol of a server, which a monitor (capio-tools) speaks to watch it.
- *
- * Each message is a frame: its length, 4 bytes in network order, then its bytes. A request is the
- * text "<code> <target> <arguments>", where <target> is "." for the server that reads it, or
- * the node name of another server, to which it relays the request over its backend. A reply
- * is a JSON object: {"ok":true,"node":"<node>","data":...} or
- * {"ok":false,"node":"<node>","error":"<message>"}.
- */
-
-/// The version of the protocol, in the reply to CAPIO_CONTROL_REQUEST_HELLO
+/// @brief Protocol version returned in the reply to CAPIO_CONTROL_REQUEST_HELLO.
 constexpr int CAPIO_CONTROL_PROTOCOL_VERSION = 1;
 
 /// "<token>": the first request of a connection

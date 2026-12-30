@@ -1,3 +1,8 @@
+/**
+ * @file syscall.hpp
+ * @brief Non-intercepted syscall wrappers and build-variant selector macros (`MEMORY_MODE` and
+ * `FS_MODE`) shared across CAPIO.
+ */
 #ifndef CAPIO_COMMON_SYSCALL_HPP
 #define CAPIO_COMMON_SYSCALL_HPP
 
@@ -9,11 +14,19 @@
 
 #include <libsyscall_intercept_hook_point.h>
 
+/// @brief Invoke a raw kernel syscall bypassing `libsyscall_intercept` hooks.
 #define capio_syscall syscall_no_intercept
 
-/* Allows CAPIO to deactivate syscalls hooking. */
+/// @brief Per-thread flag that temporarily disables CAPIO syscall interception when `true`.
 inline thread_local bool syscall_no_intercept_flag = false;
 
+/**
+ * @brief Call `realpath(3)` while suspending CAPIO syscall interception on the current thread.
+ *
+ * @param path Input path to canonicalize.
+ * @param resolved Optional output buffer of at least `PATH_MAX` bytes, or `nullptr` to allocate.
+ * @return Pointer to the resolved canonical path, or `nullptr` on failure.
+ */
 inline char *syscall_no_intercept_realpath(const char *path, char *resolved) {
     syscall_no_intercept_flag = true;
     char *res                 = realpath(path, resolved);
@@ -21,22 +34,32 @@ inline char *syscall_no_intercept_realpath(const char *path, char *resolved) {
     return res;
 }
 
+/// @brief Alias for `realpath` that bypasses CAPIO interception in the POSIX library.
 #define capio_realpath syscall_no_intercept_realpath
 
-/*
- * Code of one variant of the library only, as a block: MEMORY_MODE({ ... }) is kept in
- * libcapio_posix.so, where files are in the memory of the server, FS_MODE({ ... }) in
- * libcapio_posix_fs.so, where they are on the file system. The other one expands to nothing.
+/**
+ * @name POSIX library build-variant macros
+ * `MEMORY_MODE(...)` compiles its argument block only in `libcapio_posix.so` (where files live in
+ * server memory), and `FS_MODE(...)` only in `libcapio_posix_fs.so` (where files live on disk and
+ * CAPIO coordinates streaming/commits). The inactive macro expands to nothing.
+ * @{
  */
 #if CAPIO_MEM_STREAM
+/// @brief Code compiled only into the memory-streaming library (`libcapio_posix.so`).
 #define MEMORY_MODE(...) __VA_ARGS__
+/// @brief Code compiled only into the file-system-streaming library (`libcapio_posix_fs.so`).
 #define FS_MODE(...)
 #else
+/// @brief Code compiled only into the memory-streaming library (`libcapio_posix.so`).
 #define MEMORY_MODE(...)
+/// @brief Code compiled only into the file-system-streaming library (`libcapio_posix_fs.so`).
 #define FS_MODE(...) __VA_ARGS__
 #endif
+/// @}
 #else
+/// @brief Invoke a direct kernel syscall (non-intercepted server build).
 #define capio_syscall syscall
+/// @brief Direct alias for `realpath(3)` in non-intercepted builds.
 #define capio_realpath realpath
 #endif
 
