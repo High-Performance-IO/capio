@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_CAPIO_FILE_GUARD_HPP
-#define CAPIO_SERVER_CAPIO_FILE_GUARD_HPP
+#ifndef CAPIO_SERVER_STORAGE_FILE_GUARD_HPP
+#define CAPIO_SERVER_STORAGE_FILE_GUARD_HPP
 
 #include "common/constants.hpp"
 #include "common/platform.hpp"
@@ -73,4 +73,4 @@ class CapioFileGuard {
     void waitForData(off64_t offset) const;
 };
 
-#endif // CAPIO_SERVER_CAPIO_FILE_GUARD_HPP
+#endif // CAPIO_SERVER_STORAGE_FILE_GUARD_HPP

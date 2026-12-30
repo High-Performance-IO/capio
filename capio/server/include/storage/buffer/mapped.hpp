@@ -1,6 +1,5 @@
-
-#ifndef CAPIO_MAPPED_HPP
-#define CAPIO_MAPPED_HPP
+#ifndef CAPIO_SERVER_STORAGE_BUFFER_MAPPED_HPP
+#define CAPIO_SERVER_STORAGE_BUFFER_MAPPED_HPP
 
 /// @brief mmap allocation strategy: maps a persistent file as shared memory.
 struct MappedStorageInterface {
@@ -90,4 +89,4 @@ struct MappedStorageInterface {
         _map_len = 0;
     }
 };
-#endif // CAPIO_MAPPED_HPP
+#endif // CAPIO_SERVER_STORAGE_BUFFER_MAPPED_HPP

@@ -7,7 +7,7 @@
 #include "capiocl/engine.h"
 #include "client-manager/manager.hpp"
 #include "common/constants.hpp"
-#include "storage/fs_storage_manager.hpp"
+#include "storage/fs_manager.hpp"
 
 extern capiocl::engine::Engine *capio_cl_engine;
 extern ClientManager *client_manager;

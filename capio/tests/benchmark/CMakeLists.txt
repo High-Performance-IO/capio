@@ -25,6 +25,10 @@ target_compile_definitions(${TARGET_NAME} PRIVATE CAPIO_MEMORY_CHECKS_NONE)
 #####################################
 # Include files and directories
 #####################################
+target_include_directories(${TARGET_NAME} PRIVATE
+        ${PROJECT_SOURCE_DIR}/capio/server/include
+)
+
 # calf/StlLogger.h - START_LOG/LOG, compiled out when logging is off (calf_enable_log not called).
 if (DEFINED calf_SOURCE_DIR)
     target_include_directories(${TARGET_NAME} PRIVATE ${calf_SOURCE_DIR})

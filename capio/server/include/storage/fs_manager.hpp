@@ -1,5 +1,5 @@
-#ifndef CAPIO_FS_STORAGE_MANAGER_HPP
-#define CAPIO_FS_STORAGE_MANAGER_HPP
+#ifndef CAPIO_SERVER_STORAGE_FS_MANAGER_HPP
+#define CAPIO_SERVER_STORAGE_FS_MANAGER_HPP
 
 #include <filesystem>
 #include <map>
@@ -13,6 +13,7 @@
 #include <sys/types.h>
 
 #include "common/dirent.hpp"
+#include "fd/fs_table.hpp"
 
 /**
  * @brief Manages the files of the file system variant (libcapio_posix_fs.so).
@@ -31,11 +32,8 @@ class FsStorageManager {
     /// @brief path -> errno of a close that failed: data was lost, never committed by this server
     std::unordered_map<std::string, int> _failed_closes;
 
-    /**
-     * @brief pid -> fd -> path: the descriptors of each client process, like the per-thread ones
-     * of StorageManager. By process, as its threads share them, and as an exec keeps them.
-     */
-    std::unordered_map<pid_t, std::unordered_map<int, std::string>> _opened_fd_map;
+    /// @brief Process and descriptor mappings for files that remain on disk.
+    FsFdTable _fd_table;
 
     /// @brief The entries that producers created in an on_n_files directory, until it is
     /// committed
@@ -192,4 +190,4 @@ class FsStorageManager {
     [[nodiscard]] off64_t waitForConsent(const std::filesystem::path &path) const;
 };
 
-#endif // CAPIO_FS_STORAGE_MANAGER_HPP
+#endif // CAPIO_SERVER_STORAGE_FS_MANAGER_HPP

@@ -1,4 +1,4 @@
-#include "server/include/storage/file_buffer.hpp"
+#include "storage/buffer/buffer.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -298,4 +298,4 @@ off64_t computeAllocableMemQuota(const off64_t requested_size) {
 }
 
 // FileBuffer methods are defined inline in the templated header
-// (capio/server/include/storage/file_buffer.hpp).
+// (capio/server/include/storage/buffer/buffer.hpp).

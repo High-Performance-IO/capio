@@ -1,5 +1,5 @@
-#ifndef CAPIO_HEAP_HPP
-#define CAPIO_HEAP_HPP
+#ifndef CAPIO_SERVER_STORAGE_BUFFER_HEAP_HPP
+#define CAPIO_SERVER_STORAGE_BUFFER_HEAP_HPP
 
 #include <algorithm>
 #include <cstring>
@@ -52,4 +52,4 @@ struct HeapStorageInterface {
     void freeBuffer(const char *data) { delete[] data; }
 };
 
-#endif // CAPIO_HEAP_HPP
+#endif // CAPIO_SERVER_STORAGE_BUFFER_HEAP_HPP

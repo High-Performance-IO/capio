@@ -7,8 +7,8 @@
 #include "remote/handlers/copy_file_range.hpp"
 #include "remote/remote_replies.hpp"
 #include "remote/requests.hpp"
-#include "storage/capio_file.hpp"
-#include "storage/capio_remote_file.hpp"
+#include "storage/file/file.hpp"
+#include "storage/file/remote.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/server_state.hpp"
 

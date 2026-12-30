@@ -53,9 +53,8 @@ std::optional<std::filesystem::path> ControlQueries::_onDisk(const std::string &
     return real;
 }
 
-StorageManager::FileBytes ControlQueries::_readDisk(const std::filesystem::path &real,
-                                                    const off64_t offset,
-                                                    const off64_t count) const {
+DTO::FileBytes ControlQueries::_readDisk(const std::filesystem::path &real, const off64_t offset,
+                                         const off64_t count) const {
     // O_NONBLOCK: to open a FIFO would wait for its writer
     const int fd = open(real.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
@@ -74,7 +73,7 @@ StorageManager::FileBytes ControlQueries::_readDisk(const std::filesystem::path 
         throw std::runtime_error(std::string("cannot read it: ") + strerror(failure));
     }
     data.resize(static_cast<size_t>(got));
-    StorageManager::FileBytes bytes{status.st_size, {}};
+    DTO::FileBytes bytes{status.st_size, {}};
     if (got > 0) {
         bytes.pieces.emplace_back(offset, std::move(data));
     }

@@ -9,7 +9,7 @@
 #include "client-manager/manager.hpp"
 #include "common/requests.hpp"
 #include "remote/home_node_service.hpp"
-#include "storage/fs_storage_manager.hpp"
+#include "storage/fs_manager.hpp"
 #include "storage/manager.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"

@@ -11,8 +11,8 @@
 #include <stdexcept>
 #include <thread>
 
-#include "storage/capio_file.hpp"
-#include "storage/capio_file_guard.hpp"
+#include "storage/file/file.hpp"
+#include "storage/file/guard.hpp"
 #include "utils/thread_manager.hpp"
 
 namespace {

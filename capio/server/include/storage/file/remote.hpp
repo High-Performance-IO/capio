@@ -1,5 +1,5 @@
-#ifndef CAPIO_SERVER_CAPIO_REMOTE_FILE_HPP
-#define CAPIO_SERVER_CAPIO_REMOTE_FILE_HPP
+#ifndef CAPIO_SERVER_STORAGE_FILE_REMOTE_HPP
+#define CAPIO_SERVER_STORAGE_FILE_REMOTE_HPP
 
 #include <filesystem>
 #include <string>
@@ -68,4 +68,4 @@ class CapioRemoteFile {
     void publishCommit() const;
 };
 
-#endif // CAPIO_SERVER_CAPIO_REMOTE_FILE_HPP
+#endif // CAPIO_SERVER_STORAGE_FILE_REMOTE_HPP

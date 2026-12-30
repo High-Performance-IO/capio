@@ -4,8 +4,10 @@
 #include <mutex>
 #include <optional>
 
-#include "capio_file.hpp"
-#include "capio_file_guard.hpp"
+#include "dto.hpp"
+#include "fd/table.hpp"
+#include "file/file.hpp"
+#include "file/guard.hpp"
 #include "utils/shared_mutex.hpp"
 
 #include <unordered_map>
@@ -15,21 +17,15 @@
  * @brief Manages the in-memory storage of files and their associated
  * file descriptors across multiple threads.
  *
- * The StorageService acts as the central repository for all managed files,
- * storing CapioFile objects indexed by their path, and maintaining a mapping
- * of thread IDs (TIDs) and file descriptors (FDs) to the actual file objects
- * and their respective offsets.
+ * The StorageService acts as the central repository for managed files, storing CapioFile objects
+ * indexed by their path. FdTable owns the thread ID (TID) and file descriptor (FD) mappings and
+ * their offsets; StorageManager coordinates registry and descriptor changes.
  */
 class StorageManager {
     /**
      * @brief Mutex to protect access to _storage internal data structure.
      */
     mutable std::shared_mutex _mutex_storage;
-
-    /**
-     * @brief Mutex to protect access to _opened_fd_map internal data structure.
-     */
-    mutable std::shared_mutex _mutex_opened_fd_map;
 
     /**
      * @brief Mutex held while a directory listing is changed: both the client requests and the
@@ -43,20 +39,8 @@ class StorageManager {
      */
     std::unordered_map<std::string, CapioFile> _storage;
 
-    /**
-     * @brief Structure representing a single file descriptor entry for a specific thread.
-     */
-    struct ThreadFileDescriptor {
-        CapioFile *_pointer;              /// Pointer to the actual stored file in _storage.
-        std::shared_ptr<off64_t> _offset; /// Thread file offset for a given file descriptor
-        std::filesystem::path _path;      /// The path of the opened file.
-    };
-
-    /**
-     * @brief Map that stores the association between file descriptors and CapioFiles for each
-     * thread ID. Indexed by: `[thread_id][file_descriptor]`
-     */
-    mutable std::unordered_map<pid_t, std::unordered_map<int, ThreadFileDescriptor>> _opened_fd_map;
+    /// @brief Thread and descriptor mappings, including their shared file offsets.
+    FdTable _fd_table;
 
     /**
      * Enum with the kind of entry that is being used.
@@ -69,10 +53,10 @@ class StorageManager {
     /**
      * @brief Adds a new directory entry (a file or a directory) to the directory's data buffer.
      *
-     * This function manually constructs a `linux_dirent64` structure and appends it
-     * to the `CapioFile` object representing the directory, unless the directory already lists
-     * the name: a file has one entry, however many producers register it. Handled types of entries
-     * are dictated accordingly to what the ManagerDirEntryType type allows.
+     * DirectoryEntryFormatter constructs the `linux_dirent64` structure, which is appended to the
+     * `CapioFile` object representing the directory unless the directory already lists the name: a
+     * file has one entry, however many producers register it. Registry lookup determines the file
+     * type; the formatter only constructs the record.
      *
      * @param tid The ID of the thread performing the operation.
      * @param file_path The path of the file/directory being added as an entry.
@@ -81,23 +65,6 @@ class StorageManager {
      */
     void addDirectoryEntry(int tid, const std::filesystem::path &file_path, const std::string &dir,
                            ManagerDirEntryType type);
-
-    /**
-     * Private method to remove file descriptor from a tid without acquiring a lock
-     * @param tid
-     * @param fd
-     */
-    void _removeFromTid(pid_t tid, int fd);
-
-    /**
-     * Add a new file descriptor to the map of opened file descriptors for threads without obtaining
-     * a lock
-     * @param tid The thread ID.
-     * @param fd The file descriptor number.
-     * @param path The path of the file being opened.
-     * @param offset The initial file offset (typically 0).
-     */
-    void _addNewFdToMap(pid_t tid, int fd, const std::filesystem::path &path, off64_t offset);
 
     /**
      * Register a new file descriptor within the CapioFile object
@@ -316,15 +283,11 @@ class StorageManager {
      */
     std::vector<std::filesystem::path> getPaths() const;
 
-    /// @brief What a file is now
-    struct FileInfo {
-        std::string path;                      ///< its path in CAPIO_DIR
-        bool directory;                        ///< whether it is a directory
-        bool committed;                        ///< whether it is committed
-        off64_t size;                          ///< its logical size
-        off64_t stored;                        ///< how many of its bytes this server holds
-        std::vector<std::pair<int, int>> open; ///< the (tid, fd) that have it open
-    };
+    /// @brief Compatibility name for the immutable file inspection DTO.
+    using FileInfo = DTO::FileInfo;
+
+    /// @brief Compatibility name for the immutable file-byte inspection DTO.
+    using FileBytes = DTO::FileBytes;
 
     /**
      * @brief Describe the files held. It waits for no transfer, so that it delays no client.
@@ -332,13 +295,8 @@ class StorageManager {
      * @param limit the most files described
      * @return the first files by path, and whether there are more
      */
-    std::pair<std::vector<FileInfo>, bool> files(const std::string &prefix, size_t limit) const;
-
-    /// @brief Some bytes of a file
-    struct FileBytes {
-        off64_t size;                                        ///< the logical size of the file
-        std::vector<std::pair<off64_t, std::string>> pieces; ///< its bytes, by offset
-    };
+    std::pair<std::vector<DTO::FileInfo>, bool> files(const std::string &prefix,
+                                                      size_t limit) const;
 
     /**
      * @brief Copy the bytes of a file that are here now. It waits for no transfer.
@@ -348,7 +306,8 @@ class StorageManager {
      * @return the bytes, or nothing if this server does not hold the file
      * @throws std::runtime_error If @p path is a directory.
      */
-    std::optional<FileBytes> peek(const std::string &path, off64_t offset, off64_t count) const;
+    std::optional<DTO::FileBytes> peek(const std::string &path, off64_t offset,
+                                       off64_t count) const;
 
     /**
      * @brief Removes a file from the storage map.
