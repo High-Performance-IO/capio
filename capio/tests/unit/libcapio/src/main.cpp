@@ -14,27 +14,34 @@
 
 #include <fcntl.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
-#include <sys/statfs.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include "common/constants.hpp"
 #include "common/dirent.hpp"
+#include "common/platform.hpp"
 #include "libcapio.hpp"
 
 namespace {
 
+std::string g_self_executable;
+
 class ShmHelper {
   public:
     static bool waitForShm(const std::string &name, const std::chrono::seconds timeout) {
-        const auto deadline    = std::chrono::steady_clock::now() + timeout;
-        const std::string path = "/dev/shm/" + name;
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
         while (std::chrono::steady_clock::now() < deadline) {
-            struct stat info{};
-            if (::stat(path.c_str(), &info) == 0 && info.st_size > 0) {
-                return true;
+            const int fd = shm_open(name.c_str(), O_RDONLY, 0);
+            if (fd != -1) {
+                struct stat info{};
+                const bool ready = ::fstat(fd, &info) == 0 && info.st_size > 0;
+                ::close(fd);
+                if (ready) {
+                    return true;
+                }
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
@@ -42,6 +49,7 @@ class ShmHelper {
     }
 
     static void cleanupShm(const std::string &workflow) {
+#ifndef __APPLE__
         std::error_code error;
         for (const auto &entry : std::filesystem::directory_iterator("/dev/shm", error)) {
             const std::string filename = entry.path().filename().string();
@@ -49,6 +57,9 @@ class ShmHelper {
                 std::filesystem::remove(entry.path(), error);
             }
         }
+#else
+        static_cast<void>(workflow);
+#endif
     }
 };
 
@@ -480,7 +491,11 @@ TEST_F(LibCapioTest, CopySendfileSpliceIoctlAndOutsideOsFallbacks) {
               static_cast<long>(data.size()));
     EXPECT_EQ(CapioClient::fsync(static_cast<int>(osfd)), 0);
     EXPECT_EQ(CapioClient::fdatasync(static_cast<int>(osfd)), 0);
+#ifndef __APPLE__
     EXPECT_EQ(CapioClient::syncFileRange(static_cast<int>(osfd), 0, 0, 0), 0);
+#else
+    EXPECT_EQ(CapioClient::syncFileRange(static_cast<int>(osfd), 0, 0, 0), -ENOSYS);
+#endif
 
     char pbuf[16]{};
     ASSERT_EQ(CapioClient::pread(static_cast<int>(osfd), pbuf, 7, 0), 7);
@@ -490,6 +505,7 @@ TEST_F(LibCapioTest, CopySendfileSpliceIoctlAndOutsideOsFallbacks) {
     ASSERT_EQ(CapioClient::preadv(static_cast<int>(osfd), piov, 1, 8), 5);
     EXPECT_EQ(std::string(pbuf, 5), "capio");
 
+#ifndef __APPLE__
     off_t sf_off = 0;
     ASSERT_EQ(CapioClient::sendfile(static_cast<int>(odfd), static_cast<int>(osfd), &sf_off, 7), 7);
 
@@ -515,6 +531,14 @@ TEST_F(LibCapioTest, CopySendfileSpliceIoctlAndOutsideOsFallbacks) {
     EXPECT_EQ(avail, 7);
     ASSERT_EQ(CapioClient::close(pipefds[0]), 0);
     ASSERT_EQ(CapioClient::close(pipefds[1]), 0);
+#else
+    off_t sf_off = 0;
+    EXPECT_EQ(CapioClient::sendfile(static_cast<int>(odfd), static_cast<int>(osfd), &sf_off, 7),
+              -ENOSYS);
+    EXPECT_EQ(CapioClient::copyFileRange(static_cast<int>(osfd), nullptr, static_cast<int>(odfd),
+                                         nullptr, 4, 0),
+              -ENOSYS);
+#endif
 
     // Outside-CAPIO metadata, xattr, statx, statfs, dup2/dup3/closeRange, getdents
     struct stat info{};
@@ -522,8 +546,12 @@ TEST_F(LibCapioTest, CopySendfileSpliceIoctlAndOutsideOsFallbacks) {
     EXPECT_EQ(info.st_size, static_cast<off_t>(data.size()));
 
     struct statx sx{};
+#ifndef __APPLE__
     ASSERT_EQ(CapioClient::statx(AT_FDCWD, out_src.c_str(), 0, STATX_SIZE, &sx), 0);
     EXPECT_EQ(static_cast<off_t>(sx.stx_size), static_cast<off_t>(data.size()));
+#else
+    EXPECT_EQ(CapioClient::statx(AT_FDCWD, out_src.c_str(), 0, STATX_SIZE, &sx), -ENOSYS);
+#endif
 
     struct statfs fs_info{};
     EXPECT_EQ(CapioClient::fstatfs(static_cast<int>(osfd), &fs_info), 0);
@@ -546,7 +574,11 @@ TEST_F(LibCapioTest, CopySendfileSpliceIoctlAndOutsideOsFallbacks) {
     const long odir = CapioClient::open(outside_dir.c_str(), O_RDONLY | O_DIRECTORY, 0);
     ASSERT_GE(odir, 0);
     char dent_buf[4096]{};
+#ifndef __APPLE__
     EXPECT_GT(CapioClient::getdents64(static_cast<int>(odir), dent_buf, sizeof(dent_buf)), 0);
+#else
+    EXPECT_EQ(CapioClient::getdents64(static_cast<int>(odir), dent_buf, sizeof(dent_buf)), -ENOSYS);
+#endif
     const long od32 = CapioClient::getdents(static_cast<int>(odir), dent_buf, sizeof(dent_buf));
     EXPECT_TRUE(od32 >= 0 || od32 == -ENOSYS);
     ASSERT_EQ(CapioClient::close(static_cast<int>(odir)), 0);
@@ -662,4 +694,165 @@ TEST_F(LibCapioTest, ForkChildReactsSafelyAndReadsParentFile) {
     EXPECT_EQ(CapioClient::unlink(path.c_str()), 0);
 }
 
+TEST(CapioServerLifecycleTest, StartsRunsIoAndStopsOnlyAfterLastWorkflowClient) {
+    if (std::getenv("CAPIO_LIBCAPIO_RUN_SERVER_TEST") == nullptr) {
+        ASSERT_FALSE(g_self_executable.empty());
+        const pid_t runner = ::fork();
+        ASSERT_NE(runner, -1);
+        if (runner == 0) {
+            ::unsetenv("CAPIO_DIR");
+            ::unsetenv("CAPIO_APP_NAME");
+            ::unsetenv("CAPIO_WORKFLOW_NAME");
+            ::setenv("CAPIO_LIBCAPIO_RUN_SERVER_TEST", "1", 1);
+            std::string filter = "--gtest_filter=CapioServerLifecycleTest."
+                                 "StartsRunsIoAndStopsOnlyAfterLastWorkflowClient";
+            char *argv[]       = {g_self_executable.data(), filter.data(), nullptr};
+            ::execv(g_self_executable.c_str(), argv);
+            ::_exit(127);
+        }
+        int rstatus = 0;
+        ASSERT_EQ(::waitpid(runner, &rstatus, 0), runner);
+        ASSERT_TRUE(WIFEXITED(rstatus));
+        EXPECT_EQ(WEXITSTATUS(rstatus), 0);
+        return;
+    }
+
+    ASSERT_FALSE(CapioClient::isConnected());
+    const std::string suffix =
+        std::to_string(::getpid()) + "_" + (CapioClient::isMemoryVariant() ? "mem" : "fs");
+    const std::string wf = "CAPIO_LIBCAPIO_SRV_" + suffix;
+    const auto base      = std::filesystem::temp_directory_path() / ("libcapio_srv_" + suffix);
+    const auto dir       = base / "capio_dir";
+    const auto conf      = base / "conf.json";
+
+    std::error_code ec;
+    std::filesystem::remove_all(base, ec);
+    ASSERT_TRUE(std::filesystem::create_directories(dir, ec));
+    {
+        std::ofstream out(conf);
+        out << R"({"name": ")" << wf << R"(", "IO_Graph": []})";
+    }
+
+    // Verify missing executable fails cleanly without leaving client connected
+    {
+        CapioServer::Options bad;
+        bad.capio_dir       = dir;
+        bad.workflow_name   = wf;
+        bad.executable      = "/nonexistent_capio_server_binary_xyz";
+        bad.timeout_seconds = 2;
+        EXPECT_THROW(CapioServer::start(bad), std::runtime_error);
+        EXPECT_FALSE(CapioClient::isConnected());
+        EXPECT_EQ(CapioServer::serverPid(), -1);
+    }
+
+    CapioServer::Options opts;
+    opts.capio_dir       = dir;
+    opts.app_name        = "libcapio_srv_test";
+    opts.workflow_name   = wf;
+    opts.executable      = ::access(CAPIO_SERVER_EXECUTABLE, X_OK) == 0
+                               ? std::string(CAPIO_SERVER_EXECUTABLE)
+                               : std::string("capio_server");
+    opts.config_path     = conf.string();
+    opts.timeout_seconds = 10;
+
+    const pid_t srv = CapioServer::start(opts);
+    ASSERT_GT(srv, 0);
+    ASSERT_TRUE(CapioClient::isConnected());
+    EXPECT_EQ(CapioServer::serverPid(), srv);
+
+    const auto file = dir / "managed.dat";
+    const long fd   = CapioClient::creat(file.c_str(), 0644);
+    ASSERT_GE(fd, 0);
+    ASSERT_EQ(CapioClient::write(static_cast<int>(fd), "managed", 7), 7);
+    ASSERT_EQ(CapioClient::close(static_cast<int>(fd)), 0);
+
+    // Fork a second client process; parent stops first, child verifies server stays alive
+    int parent_done[2]{-1, -1};
+    int child_ready[2]{-1, -1};
+    ASSERT_EQ(::pipe(parent_done), 0);
+    ASSERT_EQ(::pipe(child_ready), 0);
+
+    CapioClient::forkPrepare();
+    const pid_t child = ::fork();
+    ASSERT_NE(child, -1);
+    if (child == 0) {
+        ::close(parent_done[1]);
+        ::close(child_ready[0]);
+        CapioClient::forkChild();
+        char ping = 'R';
+        if (::write(child_ready[1], &ping, 1) != 1) {
+            ::_exit(3);
+        }
+        ::close(child_ready[1]);
+
+        char go = 0;
+        if (::read(parent_done[0], &go, 1) != 1) {
+            ::_exit(4);
+        }
+        ::close(parent_done[0]);
+
+        // Server must still be alive because child holds the workflow lock
+        const long cfd = CapioClient::open(file.c_str(), O_RDONLY, 0);
+        char buf[16]{};
+        const long n = cfd >= 0 ? CapioClient::read(static_cast<int>(cfd), buf, sizeof(buf)) : -1;
+        if (cfd >= 0) {
+            CapioClient::close(static_cast<int>(cfd));
+        }
+        CapioClient::unlink(file.c_str());
+        CapioServer::stop(false);
+        ::_exit((n == 7 && std::memcmp(buf, "managed", 7) == 0) ? 0 : 5);
+    }
+
+    ::close(parent_done[0]);
+    ::close(child_ready[1]);
+    CapioClient::forkParent(child);
+
+    char ready = 0;
+    ASSERT_EQ(::read(child_ready[0], &ready, 1), 1);
+    ::close(child_ready[0]);
+
+    // Parent leaves with stop_server=true while child still holds the lock
+    CapioServer::stop(true);
+    EXPECT_FALSE(CapioClient::isConnected());
+    EXPECT_EQ(CapioServer::serverPid(), -1);
+    EXPECT_FALSE(Platform::processStartTime(srv).empty());
+
+    char go = 'G';
+    ASSERT_EQ(::write(parent_done[1], &go, 1), 1);
+    ::close(parent_done[1]);
+
+    int cstatus = 0;
+    ASSERT_EQ(::waitpid(child, &cstatus, 0), child);
+    ASSERT_TRUE(WIFEXITED(cstatus));
+    EXPECT_EQ(WEXITSTATUS(cstatus), 0);
+
+    // Once the child (last client) exited, the server should have been stopped
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!Platform::processStartTime(srv).empty() &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    const bool stopped = Platform::processStartTime(srv).empty();
+    if (!stopped) {
+        ::kill(srv, SIGKILL);
+    }
+    EXPECT_TRUE(stopped);
+
+    // Switching workflow identity in the same process is rejected
+    CapioServer::Options other = opts;
+    other.workflow_name        = wf + "_OTHER";
+    EXPECT_THROW(CapioServer::start(other), std::runtime_error);
+
+    ShmHelper::cleanupShm(wf);
+    std::filesystem::remove_all(base, ec);
+}
+
 } // namespace
+
+int main(int argc, char **argv) {
+    if (argc > 0 && argv[0] != nullptr) {
+        g_self_executable = argv[0];
+    }
+    ::testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+}

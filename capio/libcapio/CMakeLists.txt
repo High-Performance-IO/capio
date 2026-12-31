@@ -45,7 +45,9 @@ function(capio_libcapio_add_variant TARGET_NAME MEM_STREAM)
             SOVERSION "${CMAKE_PROJECT_VERSION_MAJOR}"
     )
 
-    target_link_libraries(${TARGET_NAME} PRIVATE rt)
+    if (NOT APPLE)
+        target_link_libraries(${TARGET_NAME} PRIVATE rt)
+    endif ()
     capio_enable_sanitizers(${TARGET_NAME})
 
     install(TARGETS ${TARGET_NAME}

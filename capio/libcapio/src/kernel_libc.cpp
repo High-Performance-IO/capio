@@ -15,9 +15,10 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
-#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+
+#include "common/platform.hpp"
 
 namespace {
 
@@ -105,7 +106,7 @@ long Kernel::ftruncate(const int fd, const off64_t length) {
     return LibcResult::translate(::ftruncate(fd, length));
 }
 
-long Kernel::fdatasync(const int fd) { return LibcResult::translate(::fdatasync(fd)); }
+long Kernel::fdatasync(const int fd) { return LibcResult::translate(Platform::fdatasync(fd)); }
 
 long Kernel::fstat(const int fd, struct stat *info) {
     return LibcResult::translate(::fstat(fd, info));
@@ -190,13 +191,19 @@ long Kernel::getpid() { return static_cast<long>(::getpid()); }
 
 long Kernel::getppid() { return static_cast<long>(::getppid()); }
 
-long Kernel::gettid() { return LibcResult::translate(::syscall(SYS_gettid)); }
+long Kernel::gettid() { return Platform::gettid(); }
 
 long Kernel::fork() { return LibcResult::translate(::fork()); }
 
 long Kernel::umask(const mode_t mask) { return static_cast<long>(::umask(mask)); }
 
 long Kernel::exitGroup(const int status) { ::_exit(status); }
+
+long Kernel::fdPath(const int fd, char *buffer, const size_t size) {
+    return Platform::fdPath(fd, buffer, size);
+}
+
+bool Kernel::isLastThread() { return Platform::isLastThread(); }
 
 #ifdef CAPIO_HAS_IO_URING
 long Kernel::ioUringSetup(const unsigned entries, io_uring_params *params) {

@@ -6,7 +6,9 @@
 #include "handlers/capio_process.hpp"
 
 #include <fcntl.h>
+#if __has_include(<linux/fs.h>)
 #include <linux/fs.h>
+#endif
 #include <sys/stat.h>
 #include <sys/syscall.h>
 
@@ -25,11 +27,7 @@ void CapioProcess::closeAllFs() {
     }
 }
 
-bool CapioProcess::isLastThreadFs() {
-    struct stat tasks{};
-    // a directory has a link for each subdirectory, plus two
-    return Kernel::fstatAt(AT_FDCWD, "/proc/self/task", &tasks, 0) == 0 && tasks.st_nlink <= 3;
-}
+bool CapioProcess::isLastThreadFs() { return Kernel::isLastThread(); }
 
 void CapioProcess::exitThread(const bool whole_process) {
     if (thread_context == nullptr || cache == nullptr || client_requests == nullptr) {
@@ -125,18 +123,24 @@ CPResult_t CapioProcess::ioctl([[maybe_unused]] const int fd,
                                [[maybe_unused]] const long arg) {
     START_LOG(ThreadContext::currentTid(), "call(fd=%d, request=%lu)", fd, request);
 
+    [[maybe_unused]] int clone_source = -1;
+#ifdef FICLONE
+    if (request == FICLONE) {
+        clone_source = static_cast<int>(arg);
+    }
+#endif
+#ifdef FICLONERANGE
+    if (request == FICLONERANGE && arg != 0) {
+        clone_source =
+            static_cast<int>(reinterpret_cast<const struct file_clone_range *>(arg)->src_fd);
+    }
+#endif
+
     FS_MODE({
         // A real descriptor: the kernel runs it. FICLONE(dest, src) is an instant snapshot of src,
         // so it waits for its commit.
-        int source = -1;
-        if (request == FICLONE) {
-            source = static_cast<int>(arg);
-        } else if (request == FICLONERANGE && arg != 0) {
-            source =
-                static_cast<int>(reinterpret_cast<const struct file_clone_range *>(arg)->src_fd);
-        }
-        if (source >= 0) {
-            CapioRead::waitForDataFs(source, 0, CAPIO_UNTIL_COMMIT_FS);
+        if (clone_source >= 0) {
+            CapioRead::waitForDataFs(clone_source, 0, CAPIO_UNTIL_COMMIT_FS);
         }
         return CAPIO_TO_KERNEL;
     })

@@ -367,6 +367,26 @@ class Kernel {
      */
     static long exitGroup(int status);
 
+    /**
+     * @brief Resolve an open file descriptor to its filesystem path without interception.
+     *
+     * Uses `/proc/self/fd/<fd>` via `Kernel::readlinkAt()` on Linux and `fcntl(F_GETPATH)` on
+     * macOS.
+     *
+     * @param fd Open file descriptor.
+     * @param buffer Output buffer receiving the NUL-terminated path.
+     * @param size Size of @p buffer in bytes.
+     * @return Path length on success, or negated errno on failure.
+     */
+    static long fdPath(int fd, char *buffer, size_t size);
+
+    /**
+     * @brief Report whether the calling thread is the last remaining thread in this process.
+     *
+     * @return `true` if the process has at most one live thread.
+     */
+    static bool isLastThread();
+
 #ifdef CAPIO_HAS_IO_URING
     /**
      * @brief Invoke `io_uring_setup(2)` without interception.

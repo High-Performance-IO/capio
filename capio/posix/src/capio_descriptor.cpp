@@ -215,14 +215,17 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
     // stores them as for any file. No signal is ever sent for a CAPIO file.
     case F_GETOWN:
     case F_SETOWN:
+#ifdef F_GETSIG
     case F_GETSIG:
     case F_SETSIG:
+#endif
 #ifdef F_GETOWN_EX
     case F_GETOWN_EX:
     case F_SETOWN_EX:
 #endif
         return Kernel::fcntl(fd, cmd, arg);
 
+#ifdef F_GETLEASE
     // A lease needs the kernel to tell its holder when another process opens the file, which
     // CAPIO cannot do: no lease is held, and asking for one fails as if the file were open
     // elsewhere.
@@ -234,13 +237,16 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
             return 0;
         }
         return arg == F_RDLCK || arg == F_WRLCK ? -EAGAIN : -EINVAL;
+#endif
 
+#ifdef F_NOTIFY
     // Directory notifications: CAPIO sends none, so only removing them succeeds.
     case F_NOTIFY:
         if ((fd_table->flags(fd) & O_DIRECTORY) != O_DIRECTORY) {
             return -ENOTDIR;
         }
         return arg == 0 ? 0 : -EINVAL;
+#endif
 
 #ifdef F_DUPFD_QUERY
     // Whether arg refers to the same open file description: dup'd CAPIO descriptors share their
@@ -258,10 +264,12 @@ CPResult_t CapioDescriptor::fcntl(const int fd, const int cmd, const long arg) {
     }
 #endif
 
+#ifdef F_GETPIPE_SZ
     // A CAPIO file is not a pipe: the kernel answers EBADF for a regular file.
     case F_GETPIPE_SZ:
     case F_SETPIPE_SZ:
         return -EBADF;
+#endif
 
 #ifdef F_ADD_SEALS
     // Seals exist only on memfd and shmem files.

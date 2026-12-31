@@ -5,8 +5,11 @@
 #include "utils/kernel.hpp"
 
 #include <cerrno>
+#include <cstdio>
 
+#include <fcntl.h>
 #include <libsyscall_intercept_hook_point.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 
 long Kernel::openAt(const int dirfd, const char *path, const int flags, const mode_t mode) {
@@ -143,6 +146,26 @@ long Kernel::fork() {
 long Kernel::umask(const mode_t mask) { return syscall_no_intercept(SYS_umask, mask); }
 
 long Kernel::exitGroup(const int status) { return syscall_no_intercept(SYS_exit_group, status); }
+
+long Kernel::fdPath(const int fd, char *buffer, const size_t size) {
+    if (buffer == nullptr || size == 0) {
+        return -EINVAL;
+    }
+    char proclnk[64];
+    std::snprintf(proclnk, sizeof(proclnk), "/proc/self/fd/%d", fd);
+    const long len = Kernel::readlinkAt(AT_FDCWD, proclnk, buffer, size - 1);
+    if (len < 0) {
+        return len;
+    }
+    buffer[len] = '\0';
+    return len;
+}
+
+bool Kernel::isLastThread() {
+    struct stat tasks{};
+    // a directory has a link for each subdirectory, plus two
+    return Kernel::fstatAt(AT_FDCWD, "/proc/self/task", &tasks, 0) == 0 && tasks.st_nlink <= 3;
+}
 
 #ifdef CAPIO_HAS_IO_URING
 long Kernel::ioUringSetup(const unsigned entries, io_uring_params *params) {

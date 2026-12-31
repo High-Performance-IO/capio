@@ -12,8 +12,170 @@
 
 #ifndef __APPLE__
 
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
+
 #include <endian.h>
 #include <sys/eventfd.h>
+#include <sys/sendfile.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/syscall.h>
+#include <sys/vfs.h>
+#include <sys/xattr.h>
+#include <unistd.h>
+
+/**
+ * @brief Platform-specific helpers shared by `capio_server` and `libcapio`.
+ *
+ * On Linux each member delegates directly to the native Linux/POSIX facility; on macOS it
+ * provides the equivalent Darwin translation without `#ifdef __APPLE__` in callers.
+ */
+class Platform {
+  public:
+    /**
+     * @brief Return the directory holding shared-memory / per-workflow coordination files.
+     * @return `"/dev/shm"` on Linux.
+     */
+    static std::string shmDir() { return "/dev/shm"; }
+
+    /**
+     * @brief Resolve an open descriptor number to its filesystem path.
+     * @param fd Open file descriptor.
+     * @param buffer Output buffer receiving the NUL-terminated path.
+     * @param size Size of @p buffer in bytes (must be at least 1).
+     * @return Path length on success, or negated `errno` on failure.
+     */
+    static long fdPath(const int fd, char *buffer, const size_t size) {
+        if (buffer == nullptr || size == 0) {
+            return -EINVAL;
+        }
+        char proclnk[64];
+        std::snprintf(proclnk, sizeof(proclnk), "/proc/self/fd/%d", fd);
+        const ssize_t len = ::readlink(proclnk, buffer, size - 1);
+        if (len < 0) {
+            return -errno;
+        }
+        buffer[len] = '\0';
+        return static_cast<long>(len);
+    }
+
+    /**
+     * @brief Return an opaque token identifying when process @p pid started, or empty if gone.
+     * @param pid Process identifier.
+     * @return Start-time token from `/proc/<pid>/stat`, or empty if @p pid is not running.
+     */
+    static std::string processStartTime(const pid_t pid) {
+        std::ifstream file("/proc/" + std::to_string(pid) + "/stat");
+        std::string stat_line;
+        std::getline(file, stat_line);
+        const auto name_end = stat_line.rfind(')');
+        if (name_end == std::string::npos) {
+            return {};
+        }
+        std::istringstream fields(stat_line.substr(name_end + 1));
+        std::string field;
+        fields >> field;
+        if (field == "Z" || field == "X") {
+            return {};
+        }
+        for (int i = 0; i < 19; ++i) {
+            fields >> field;
+        }
+        return field;
+    }
+
+    /**
+     * @brief Report whether the calling thread is the only remaining thread in this process.
+     * @return `true` if the process has at most one live thread.
+     */
+    static bool isLastThread() {
+        struct stat tasks{};
+        return ::stat("/proc/self/task", &tasks) == 0 && tasks.st_nlink <= 3;
+    }
+
+    /**
+     * @brief Return the calling thread's kernel thread identifier.
+     * @return Kernel thread ID.
+     */
+    static long gettid() { return ::syscall(SYS_gettid); }
+
+    /**
+     * @brief Synchronize a file's in-core data to storage (`fdatasync(2)`).
+     * @param fd File descriptor.
+     * @return `0` on success, or `-1` with `errno` set.
+     */
+    static int fdatasync(const int fd) { return ::fdatasync(fd); }
+
+    /**
+     * @brief Copy bytes between descriptors via Linux `sendfile(2)`.
+     * @param out_fd Destination descriptor.
+     * @param in_fd Source descriptor.
+     * @param offset Optional pointer to source offset.
+     * @param count Number of bytes to transfer.
+     * @return Bytes transferred, or `-1` with `errno` set.
+     */
+    static ssize_t sendfile(const int out_fd, const int in_fd, off_t *offset, const size_t count) {
+        return ::sendfile(out_fd, in_fd, offset, count);
+    }
+
+    /**
+     * @brief Retrieve an extended attribute on @p path (`getxattr(2)`).
+     * @param path Target path.
+     * @param name Attribute name.
+     * @param value Output buffer.
+     * @param size Size of @p value.
+     * @return Attribute length, or `-1` with `errno` set.
+     */
+    static ssize_t getxattr(const char *path, const char *name, void *value, const size_t size) {
+        return ::getxattr(path, name, value, size);
+    }
+
+    /**
+     * @brief Retrieve an extended attribute on @p path without following symlinks (`lgetxattr(2)`).
+     * @param path Target path.
+     * @param name Attribute name.
+     * @param value Output buffer.
+     * @param size Size of @p value.
+     * @return Attribute length, or `-1` with `errno` set.
+     */
+    static ssize_t lgetxattr(const char *path, const char *name, void *value, const size_t size) {
+        return ::lgetxattr(path, name, value, size);
+    }
+
+    /**
+     * @brief Retrieve an extended attribute on @p fd (`fgetxattr(2)`).
+     * @param fd Open descriptor.
+     * @param name Attribute name.
+     * @param value Output buffer.
+     * @param size Size of @p value.
+     * @return Attribute length, or `-1` with `errno` set.
+     */
+    static ssize_t fgetxattr(const int fd, const char *name, void *value, const size_t size) {
+        return ::fgetxattr(fd, name, value, size);
+    }
+
+    /**
+     * @brief List extended attribute names on @p fd (`flistxattr(2)`).
+     * @param fd Open descriptor.
+     * @param list Output buffer.
+     * @param size Size of @p list.
+     * @return Byte count of attribute names, or `-1` with `errno` set.
+     */
+    static ssize_t flistxattr(const int fd, char *list, const size_t size) {
+        return ::flistxattr(fd, list, size);
+    }
+
+    /**
+     * @brief Return the process environment array (`environ`) safely from a shared library.
+     * @return Pointer to the NUL-terminated `char *` environment array.
+     */
+    static char **processEnviron() { return ::environ; }
+};
 
 #else
 
@@ -30,14 +192,20 @@
 #include <string>
 
 #include <arpa/inet.h>
+#include <crt_externs.h>
+#include <cstring>
 #include <fcntl.h>
+#include <libproc.h>
 #include <mach/mach.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/param.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 // The functions below are free functions, and not members of a class, because each one takes the
@@ -46,8 +214,93 @@
 /* ------------------------------------------------------------- types and constants */
 
 using off64_t = long;          ///< 64-bit file offset, printed with "%ld" as on Linux.
+using loff_t  = off64_t;       ///< Linux signed 64-bit file offset used by copy handlers.
 using ino64_t = std::uint64_t; ///< 64-bit inode number.
 static_assert(sizeof(off64_t) == sizeof(off_t));
+
+#ifndef O_PATH
+#define O_PATH 0 ///< Linux-only open flag; absent on macOS.
+#endif
+#ifndef O_LARGEFILE
+#define O_LARGEFILE 0 ///< 64-bit file offsets are the default on macOS.
+#endif
+#ifndef O_NOATIME
+#define O_NOATIME 0 ///< Linux-only open flag; absent on macOS.
+#endif
+#ifndef O_DIRECT
+#define O_DIRECT 0 ///< Linux-only open flag; absent on macOS.
+#endif
+#ifndef O_TMPFILE
+#define O_TMPFILE 0 ///< Linux-only open flag; absent on macOS.
+#endif
+#ifndef AT_EMPTY_PATH
+#define AT_EMPTY_PATH 0x1000 ///< Linux *at() flag operating on dirfd itself when path is empty.
+#endif
+#ifndef AT_NO_AUTOMOUNT
+#define AT_NO_AUTOMOUNT 0x800 ///< Linux *at() flag suppressing automount traversal.
+#endif
+#ifndef AT_STATX_FORCE_SYNC
+#define AT_STATX_FORCE_SYNC 0x2000 ///< Linux statx(2) flag forcing server metadata sync.
+#endif
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE (1U << 0) ///< Linux renameat2(2) flag: fail if target exists.
+#endif
+#ifndef RENAME_EXCHANGE
+#define RENAME_EXCHANGE (1U << 1) ///< Linux renameat2(2) flag: atomically exchange paths.
+#endif
+#ifndef RENAME_WHITEOUT
+#define RENAME_WHITEOUT (1U << 2) ///< Linux renameat2(2) flag: create whiteout object.
+#endif
+#ifndef CLONE_VM
+#define CLONE_VM 0x00000100 ///< Linux clone(2) flag: share virtual memory space.
+#endif
+#ifndef CLONE_VFORK
+#define CLONE_VFORK 0x00004000 ///< Linux clone(2) flag: suspend parent until exec/exit.
+#endif
+#ifndef CLONE_THREAD
+#define CLONE_THREAD 0x00010000 ///< Linux clone(2) flag: place child in same thread group.
+#endif
+#ifndef STATX_BASIC_STATS
+#define STATX_BASIC_STATS 0x000007ffU ///< Linux statx(2) mask for basic stat fields.
+#endif
+#ifndef STATX_BTIME
+#define STATX_BTIME 0x00000800U ///< Linux statx(2) mask for creation timestamp.
+#endif
+#ifndef STATX_SIZE
+#define STATX_SIZE 0x00000200U ///< Linux statx(2) mask for file size.
+#endif
+
+/// @brief Linux-compatible timestamp record for `struct statx` on macOS.
+struct statx_timestamp {
+    std::int64_t tv_sec;     ///< Whole seconds since the epoch.
+    std::uint32_t tv_nsec;   ///< Nanoseconds within the second.
+    std::int32_t __reserved; ///< Reserved padding.
+};
+
+/// @brief Minimal Linux-compatible `struct statx` layout for CAPIO memory-variant handlers on
+/// macOS.
+struct statx {
+    std::uint32_t stx_mask;            ///< Mask of valid fields.
+    std::uint32_t stx_blksize;         ///< Preferred I/O block size.
+    std::uint64_t stx_attributes;      ///< Extra file attribute indicators.
+    std::uint32_t stx_nlink;           ///< Number of hard links.
+    std::uint32_t stx_uid;             ///< User ID of owner.
+    std::uint32_t stx_gid;             ///< Group ID of owner.
+    std::uint16_t stx_mode;            ///< File type and mode.
+    std::uint16_t __spare0[1];         ///< Padding.
+    std::uint64_t stx_ino;             ///< Inode number.
+    std::uint64_t stx_size;            ///< Total size in bytes.
+    std::uint64_t stx_blocks;          ///< Number of 512-byte blocks allocated.
+    std::uint64_t stx_attributes_mask; ///< Mask of supported attributes.
+    struct statx_timestamp stx_atime;  ///< Last access timestamp.
+    struct statx_timestamp stx_btime;  ///< Creation timestamp.
+    struct statx_timestamp stx_ctime;  ///< Last status change timestamp.
+    struct statx_timestamp stx_mtime;  ///< Last modification timestamp.
+    std::uint32_t stx_rdev_major;      ///< Major device ID for special files.
+    std::uint32_t stx_rdev_minor;      ///< Minor device ID for special files.
+    std::uint32_t stx_dev_major;       ///< Major ID of containing device.
+    std::uint32_t stx_dev_minor;       ///< Minor ID of containing device.
+};
 
 #define st_atim st_atimespec
 #define st_mtim st_mtimespec
@@ -335,6 +588,159 @@ inline long macos_sysconf(const int name) {
     }
     return static_cast<long>(vm.free_count) + static_cast<long>(vm.inactive_count);
 }
+
+/* ------------------------------------------------------------- Platform helpers */
+
+/**
+ * @brief Platform-specific helpers shared by `capio_server` and `libcapio` (macOS implementation).
+ */
+class Platform {
+  public:
+    /**
+     * @brief Return the directory holding per-workflow coordination and snapshot files on macOS.
+     * @return `TMPDIR` (trimmed of trailing slashes) or `"/tmp"`.
+     */
+    static std::string shmDir() {
+        const char *tmp = std::getenv("TMPDIR");
+        std::string dir = (tmp != nullptr && tmp[0] != '\0') ? std::string(tmp) : "/tmp";
+        while (dir.size() > 1 && dir.back() == '/') {
+            dir.pop_back();
+        }
+        return dir;
+    }
+
+    /**
+     * @brief Resolve an open descriptor number to its filesystem path via `F_GETPATH`.
+     * @param fd Open file descriptor.
+     * @param buffer Output buffer receiving the NUL-terminated path.
+     * @param size Size of @p buffer in bytes.
+     * @return Path length on success, or negated `errno` on failure.
+     */
+    static long fdPath(const int fd, char *buffer, const size_t size) {
+        if (buffer == nullptr || size == 0) {
+            return -EINVAL;
+        }
+        char path[MAXPATHLEN]{};
+        if (fcntl(fd, F_GETPATH, path) == -1) {
+            return -errno;
+        }
+        const size_t len = std::strlen(path);
+        const size_t out = len < size ? len : size - 1;
+        std::memcpy(buffer, path, out);
+        buffer[out] = '\0';
+        return static_cast<long>(out);
+    }
+
+    /**
+     * @brief Return an opaque token identifying when process @p pid started, or empty if gone.
+     * @param pid Process identifier.
+     * @return Start-time token from `proc_pidinfo(PROC_PIDTBSDINFO)`, or empty if not running.
+     */
+    static std::string processStartTime(const pid_t pid) {
+        struct proc_bsdinfo info{};
+        if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) !=
+            static_cast<int>(sizeof(info))) {
+            return {};
+        }
+        if (info.pbi_status == SZOMB) {
+            return {};
+        }
+        return std::to_string(info.pbi_start_tvsec) + "." + std::to_string(info.pbi_start_tvusec);
+    }
+
+    /**
+     * @brief Report whether the calling thread is the only remaining thread in this process.
+     * @return `true` if the Mach task currently has at most one thread.
+     */
+    static bool isLastThread() {
+        thread_act_array_t threads   = nullptr;
+        mach_msg_type_number_t count = 0;
+        if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) {
+            return true;
+        }
+        for (mach_msg_type_number_t i = 0; i < count; ++i) {
+            mach_port_deallocate(mach_task_self(), threads[i]);
+        }
+        vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(threads),
+                      static_cast<vm_size_t>(count) * sizeof(thread_act_t));
+        return count <= 1;
+    }
+
+    /**
+     * @brief Return the calling thread's unique thread identifier.
+     * @return Thread ID from `gettid()`.
+     */
+    static long gettid() { return static_cast<long>(::gettid()); }
+
+    /**
+     * @brief Synchronize a file's data to storage (`fsync(2)` fallback on macOS).
+     * @param fd File descriptor.
+     * @return `0` on success, or `-1` with `errno` set.
+     */
+    static int fdatasync(const int fd) { return ::fsync(fd); }
+
+    /**
+     * @brief Linux-style `sendfile(2)` is unsupported for regular files on macOS.
+     * @return `-1` with `errno = ENOSYS`.
+     */
+    static ssize_t sendfile(int, int, off_t *, size_t) {
+        errno = ENOSYS;
+        return -1;
+    }
+
+    /**
+     * @brief Retrieve an extended attribute on @p path via Darwin `getxattr(2)`.
+     * @param path Target path.
+     * @param name Attribute name.
+     * @param value Output buffer.
+     * @param size Size of @p value.
+     * @return Attribute length, or `-1` with `errno` set.
+     */
+    static ssize_t getxattr(const char *path, const char *name, void *value, const size_t size) {
+        return ::getxattr(path, name, value, size, 0, 0);
+    }
+
+    /**
+     * @brief Retrieve an extended attribute on @p path without following symlinks.
+     * @param path Target path.
+     * @param name Attribute name.
+     * @param value Output buffer.
+     * @param size Size of @p value.
+     * @return Attribute length, or `-1` with `errno` set.
+     */
+    static ssize_t lgetxattr(const char *path, const char *name, void *value, const size_t size) {
+        return ::getxattr(path, name, value, size, 0, XATTR_NOFOLLOW);
+    }
+
+    /**
+     * @brief Retrieve an extended attribute on @p fd via Darwin `fgetxattr(2)`.
+     * @param fd Open descriptor.
+     * @param name Attribute name.
+     * @param value Output buffer.
+     * @param size Size of @p value.
+     * @return Attribute length, or `-1` with `errno` set.
+     */
+    static ssize_t fgetxattr(const int fd, const char *name, void *value, const size_t size) {
+        return ::fgetxattr(fd, name, value, size, 0, 0);
+    }
+
+    /**
+     * @brief List extended attribute names on @p fd via Darwin `flistxattr(2)`.
+     * @param fd Open descriptor.
+     * @param list Output buffer.
+     * @param size Size of @p list.
+     * @return Byte count of attribute names, or `-1` with `errno` set.
+     */
+    static ssize_t flistxattr(const int fd, char *list, const size_t size) {
+        return ::flistxattr(fd, list, size, 0);
+    }
+
+    /**
+     * @brief Return the process environment array safely from a macOS dynamic library.
+     * @return Pointer to the NUL-terminated `char *` environment array.
+     */
+    static char **processEnviron() { return *_NSGetEnviron(); }
+};
 
 /* ------------------------------------------------------------- the names of Linux */
 

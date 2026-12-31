@@ -21,16 +21,14 @@
 
 #include <fcntl.h>
 #include <sys/ioctl.h>
-#include <sys/sendfile.h>
 #include <sys/stat.h>
-#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
-#include <sys/xattr.h>
 #include <unistd.h>
 
 #include "common/dirent.hpp"
 #include "common/path.hpp"
+#include "common/platform.hpp"
 #include "common/syscall.hpp"
 
 #include "handlers/capio_close.hpp"
@@ -117,8 +115,7 @@ class CapioClient::State {
             if (dirfd != AT_FDCWD) {
                 char link[PATH_MAX + 1]{};
                 const auto known = fd_table->findPath(dirfd);
-                if (!known && ::readlink(("/proc/self/fd/" + std::to_string(dirfd)).c_str(), link,
-                                         PATH_MAX) < 0) {
+                if (!known && Kernel::fdPath(dirfd, link, sizeof(link)) < 0) {
                     return {};
                 }
                 absolute = std::filesystem::path(known ? *known : link) / path;
@@ -286,6 +283,7 @@ void CapioClient::forkParent(const pid_t child) {
 void CapioClient::forkChild() {
     static_cast<void>(State::client_mutex.release());
     State::client_mutex = std::make_unique<std::mutex>();
+    CapioServer::onForkChild();
     if (State::connected) {
         State::useClient();
         ThreadContext::deferSetup(State::announces_child);
@@ -480,7 +478,7 @@ long CapioClient::sendfile(const int out_fd, const int in_fd, off_t *offset, con
             return CapioCopy::sendfile(out_fd, in_fd, reinterpret_cast<const loff_t *>(offset),
                                        count);
         },
-        [&] { return State::fromLibc(::sendfile(out_fd, in_fd, offset, count)); });
+        [&] { return State::fromLibc(Platform::sendfile(out_fd, in_fd, offset, count)); });
 }
 
 long CapioClient::splice(const int fd_in, off_t *off_in, const int fd_out, off_t *off_out,
@@ -651,7 +649,7 @@ long CapioClient::getxattr(const char *pathname, const char *name, void *value, 
         },
         [&] {
             const char *target = resolved.empty() ? pathname : resolved.c_str();
-            return State::fromLibc(::getxattr(target, name, value, size));
+            return State::fromLibc(Platform::getxattr(target, name, value, size));
         });
 }
 
@@ -668,7 +666,7 @@ long CapioClient::lgetxattr(const char *pathname, const char *name, void *value,
         },
         [&] {
             const char *target = resolved.empty() ? pathname : resolved.c_str();
-            return State::fromLibc(::lgetxattr(target, name, value, size));
+            return State::fromLibc(Platform::lgetxattr(target, name, value, size));
         });
 }
 
@@ -676,13 +674,14 @@ long CapioClient::fgetxattr(const int fd, const char *name, void *value, const s
     if (name == nullptr) {
         return -EFAULT;
     }
-    return State::dispatch([&] { return CapioMetadata::fgetxattr(fd, name); },
-                           [&] { return State::fromLibc(::fgetxattr(fd, name, value, size)); });
+    return State::dispatch(
+        [&] { return CapioMetadata::fgetxattr(fd, name); },
+        [&] { return State::fromLibc(Platform::fgetxattr(fd, name, value, size)); });
 }
 
 long CapioClient::flistxattr(const int fd, char *list, const size_t size) {
     return State::dispatch([&] { return CapioMetadata::flistxattr(fd); },
-                           [&] { return State::fromLibc(::flistxattr(fd, list, size)); });
+                           [&] { return State::fromLibc(Platform::flistxattr(fd, list, size)); });
 }
 
 // -----------------------------------------------------------------------------
