@@ -202,16 +202,49 @@ class TailnetBackend : public Backend {
     void send_heartbeats();
 
     /**
-     * @brief Build a framed message and enqueue it on @p target's transmit queue.
-     * @param type Wire frame type (`TYPE_REQUEST`, `TYPE_REQUEST_WITH_FILE`, etc.).
-     * @param message Request bytes.
-     * @param message_len Byte count of @p message.
-     * @param file Optional file payload buffer (or `nullptr`).
-     * @param file_len Byte count of @p file.
+     * @brief Validate an outgoing request and return its size.
+     * @param message Serialized request bytes.
+     * @param message_len Number of bytes in @p message.
+     * @param error_message Exception message used for an invalid request.
+     * @return Validated request size in bytes.
+     * @throws std::invalid_argument If the request buffer or size is invalid.
+     */
+    size_t _validateRequest(const char *message, int message_len, const char *error_message) const;
+
+    /**
+     * @brief Validate an outgoing request and optional file payload.
+     * @param message Serialized request bytes.
+     * @param message_len Number of bytes in @p message.
+     * @param shm File payload buffer, which may be `nullptr` only for an empty payload.
+     * @param nbytes Number of payload bytes to send.
+     * @return Validated request size in bytes.
+     * @throws std::invalid_argument If any argument or the file transfer limit is invalid.
+     */
+    size_t _validateFile(const char *message, int message_len, const char *shm,
+                         long int nbytes) const;
+
+    /**
+     * @brief Enqueue an encoded frame on @p target's transmit queue.
+     * @param frame Complete serialized frame to send, discarded with a warning if @p target is
+     * unavailable.
      * @param target Destination CAPIO node name.
      */
-    void send_frame(unsigned char type, const char *message, size_t message_len, const char *file,
-                    size_t file_len, const std::string &target);
+    void send_frame(std::vector<unsigned char> frame, const std::string &target);
+
+    /**
+     * @brief Check whether the pending payload matches a receive request.
+     * @param source Expected sender node name.
+     * @param file_size Expected payload size in bytes.
+     * @return `true` when a pending payload has the expected source and size.
+     */
+    bool _pendingFileMatches(const std::string &source, size_t file_size) const;
+
+    /**
+     * @brief Copy the matching pending payload to @p shm and release it.
+     * @param shm Writable destination buffer.
+     * @pre A pending payload matching the requested source and size exists.
+     */
+    void _copyPendingFile(char *shm);
 
     /**
      * @brief Locate a verified peer connection by CAPIO node name (caller holds `lock`).
