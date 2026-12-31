@@ -1,0 +1,79 @@
+name: "macOS Tests"
+# Runs in its own workflow (separate from ci-tests.yaml) so that hosted macOS runner scarcity or
+# runner-acquisition failures never mark the main CI Tests workflow as failed or delay releases.
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+concurrency:
+  group: macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: "Check what changed"
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: "Look for changes to the code"
+        id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          code=true
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && \
+             git cat-file -e "${BASE}^{commit}" 2> /dev/null; then
+            code=$(scripts/code_changed.sh "$BASE" HEAD)
+          fi
+          echo "Code changed: $code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  macos-unit-tests:
+    name: "Build and test the server and libcapio on macOS"
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: "Install packages"
+        run: |
+          command -v ninja >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ninja
+          command -v cmake >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
+      - name: "Build"
+        run: |
+          cmake -DCMAKE_BUILD_TYPE=Release -DCAPIO_BUILD_TESTS=ON -G Ninja -B ../build -S "$GITHUB_WORKSPACE"
+          cmake --build ../build -j "$(sysctl -n hw.ncpu)"
+      - name: "Run server and libcapio unit tests and server smoke check"
+        timeout-minutes: 12
+        env:
+          CAPIO_LOG_LEVEL: -1
+        run: |
+          ../build/capio/tests/unit/server/capio_server_unit_tests \
+            --gtest_break_on_failure \
+            --gtest_print_time=1
+          ../build/capio/tests/unit/libcapio/capio_libcapio_unit_tests \
+            --gtest_break_on_failure \
+            --gtest_print_time=1
+          ../build/capio/tests/unit/libcapio/capio_libcapio_fs_unit_tests \
+            --gtest_break_on_failure \
+            --gtest_print_time=1
+
+          ../build/capio/server/capio_server --genconf > /dev/null
+          printf '{"name": "CAPIO_MACOS_CI", "IO_Graph": []}\n' > test_config.json
+          ../build/capio/server/capio_server -o capiocl.config_path="$PWD/test_config.json" &
+          SERVER=$!
+          sleep 3
+          kill -0 "$SERVER"
+          kill -TERM "$SERVER"
+          wait "$SERVER"

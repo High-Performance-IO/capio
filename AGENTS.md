@@ -21,9 +21,9 @@ when it writes or changes code. The file is a work in progress: it grows as more
   without guards (`CAPIO_HAS_IO_URING`, `CLOSE_RANGE_CLOEXEC`).
 - `capio_server`, `capio`, `capio_fs`, `capio_server_unit_tests`, `capio_libcapio_unit_tests`,
   `capio_libcapio_fs_unit_tests` and `capio_memory_allocator_benchmark` also build and run on macOS,
-  where `CAPIO_BUILD_POSIX` defaults to `OFF` and `CAPIO_BUILD_LIBCAPIO` defaults to `ON`. CI
-  currently skips `macos-unit-tests` while macOS runners are scarce; the job remains in the workflow
-  but is excluded from `coverage.needs`.
+  where `CAPIO_BUILD_POSIX` defaults to `OFF` and `CAPIO_BUILD_LIBCAPIO` defaults to `ON`. macOS CI
+  runs in its own workflow (`.github/workflows/macos-tests.yml`), separate from `ci-tests.yaml`, so
+  hosted macOS runner scarcity or runner-acquisition failures never fail or stall `CI Tests`.
   The code is written with the calls and the names of Linux. `capio/common/platform.hpp` translates to
   macOS those that it lacks, or that behave in another way there (`shm_open`, `sem_wait`, `mremap`,
   `eventfd`, `gettid`, `off64_t`, ...), and adds nothing on Linux. A file that uses one of them includes

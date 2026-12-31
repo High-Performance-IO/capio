@@ -15,7 +15,7 @@ permissions:
 # The stages run one after the other, and a failure stops the ones that follow:
 #   1. unit-tests, docker-check, multinode-tests, tailnet-tests, sanitizers,
 #      memory-allocator-benchmark
-#      (macos-unit-tests is temporarily disabled while macOS runners are scarce)
+#      (macOS tests run in macos-tests.yml so runner scarcity cannot fail or stall CI Tests)
 #   2. coverage, conformance (clang-format + codespell via CMake pre-push), doxygen
 #   3. release (pushes to master only)
 # When no code or build file changed (see scripts/code_changed.sh), nothing is built or tested:
@@ -254,47 +254,6 @@ jobs:
           path: ./coverage.xml
           retention-days: 1
           if-no-files-found: error
-
-  # The server, libcapio / libcapio_fs, their unit tests, and the allocator benchmark are built on
-  # macOS (no POSIX interception library). Temporarily disabled while macOS runners are scarce.
-  macos-unit-tests:
-    name: "Build and test the server and libcapio on macOS"
-    needs: changes
-    if: ${{ false }}
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: "Install packages"
-        run: |
-          command -v ninja >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ninja
-          command -v cmake >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
-      - name: "Build"
-        run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DCAPIO_BUILD_TESTS=ON -G Ninja -B ../build -S "$GITHUB_WORKSPACE"
-          cmake --build ../build -j "$(sysctl -n hw.ncpu)"
-      - name: "Run server and libcapio unit tests and server smoke check"
-        timeout-minutes: 12
-        env:
-          CAPIO_LOG_LEVEL: -1
-        run: |
-          ../build/capio/tests/unit/server/capio_server_unit_tests \
-            --gtest_break_on_failure \
-            --gtest_print_time=1
-          ../build/capio/tests/unit/libcapio/capio_libcapio_unit_tests \
-            --gtest_break_on_failure \
-            --gtest_print_time=1
-          ../build/capio/tests/unit/libcapio/capio_libcapio_fs_unit_tests \
-            --gtest_break_on_failure \
-            --gtest_print_time=1
-
-          ../build/capio/server/capio_server --genconf > /dev/null
-          printf '{"name": "CAPIO_MACOS_CI", "IO_Graph": []}\n' > test_config.json
-          ../build/capio/server/capio_server -o capiocl.config_path="$PWD/test_config.json" &
-          SERVER=$!
-          sleep 3
-          kill -0 "$SERVER"
-          kill -TERM "$SERVER"
-          wait "$SERVER"
 
   docker-check:
     name: "Check Docker image"
