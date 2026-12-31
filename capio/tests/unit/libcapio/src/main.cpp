@@ -20,9 +20,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "libcapio.hpp"
 #include "common/constants.hpp"
 #include "common/dirent.hpp"
+#include "libcapio.hpp"
 
 namespace {
 
@@ -310,17 +310,17 @@ TEST_F(LibCapioTest, VectoredIoDescriptorsMetadataAndDirectories) {
 
     char xbuf[64]{};
     if (CapioClient::isMemoryVariant()) {
-        EXPECT_THROW(CapioClient::fgetxattr(static_cast<int>(fd), "security.selinux", xbuf,
-                                            sizeof(xbuf)),
-                     CapioUnsupportedError);
+        EXPECT_THROW(
+            CapioClient::fgetxattr(static_cast<int>(fd), "security.selinux", xbuf, sizeof(xbuf)),
+            CapioUnsupportedError);
         EXPECT_EQ(CapioClient::fgetxattr(static_cast<int>(fd), "system.posix_acl_access", xbuf,
                                          sizeof(xbuf)),
                   -ENODATA);
         EXPECT_EQ(CapioClient::flistxattr(static_cast<int>(fd), xbuf, sizeof(xbuf)), -ENOTSUP);
     } else {
-        EXPECT_LT(CapioClient::fgetxattr(static_cast<int>(fd), "security.selinux", xbuf,
-                                         sizeof(xbuf)),
-                  0);
+        EXPECT_LT(
+            CapioClient::fgetxattr(static_cast<int>(fd), "security.selinux", xbuf, sizeof(xbuf)),
+            0);
         EXPECT_GE(CapioClient::flistxattr(static_cast<int>(fd), xbuf, sizeof(xbuf)), 0);
     }
 
@@ -622,7 +622,7 @@ TEST(LibCapioDisconnectedTest, FallsBackToOsWhenDisconnectedAndChecksEnv) {
     ASSERT_EQ(CapioClient::close(static_cast<int>(fd)), 0);
     EXPECT_EQ(CapioClient::unlink(tmp.c_str()), 0);
 
-    const char *prev = std::getenv("CAPIO_DIR");
+    const char *prev        = std::getenv("CAPIO_DIR");
     const std::string saved = prev != nullptr ? std::string(prev) : std::string{};
     ASSERT_EQ(::unsetenv("CAPIO_DIR"), 0);
     EXPECT_THROW(CapioClient::connect(), std::runtime_error);
