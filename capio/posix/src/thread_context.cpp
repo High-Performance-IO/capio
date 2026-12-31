@@ -4,7 +4,9 @@
  */
 #include "utils/thread_context.hpp"
 
+#if __has_include(<linux/sched.h>)
 #include <linux/sched.h>
+#endif
 
 #include "calf/SyscallLogger.h"
 #include "common/syscall.hpp"

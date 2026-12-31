@@ -168,11 +168,9 @@ std::filesystem::path PathResolver::dirPath(const int dirfd) {
         return *path;
     }
 
-    char proclnk[128];
-    char dir_pathname[PATH_MAX + 1]{}; // readlink does not terminate it
-    sprintf(proclnk, "/proc/self/fd/%d", dirfd);
-    if (Kernel::readlinkAt(AT_FDCWD, proclnk, dir_pathname, PATH_MAX) < 0) {
-        LOG("failed to readlink\n");
+    char dir_pathname[PATH_MAX + 1]{};
+    if (Kernel::fdPath(dirfd, dir_pathname, sizeof(dir_pathname)) < 0) {
+        LOG("failed to resolve dirfd path\n");
         return {};
     }
     LOG("dirfd %d points to path %s", dirfd, dir_pathname);

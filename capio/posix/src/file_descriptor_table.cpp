@@ -16,10 +16,11 @@
 
 #include "common/constants.hpp"
 #include "common/path.hpp"
+#include "common/platform.hpp"
 #include "utils/kernel.hpp"
 
 std::string FileDescriptorTable::snapshotPath(const long tid) {
-    return SHM_SNAPSHOT_PREFIX + std::to_string(tid);
+    return Platform::shmDir() + "/capio_snapshot_" + std::to_string(tid);
 }
 
 size_t FileDescriptorTable::snapshotLength(const size_t count) {

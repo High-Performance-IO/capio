@@ -10,8 +10,8 @@
 
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/vfs.h>
 
+#include "common/platform.hpp"
 #include "utils/types.hpp"
 
 /**

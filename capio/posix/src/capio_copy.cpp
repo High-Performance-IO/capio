@@ -10,12 +10,12 @@
 #include <cstdint>
 
 #include <fcntl.h>
-#include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include "common/env.hpp"
+#include "common/platform.hpp"
 
 #include "handlers/capio_read.hpp"
 #include "utils/cache.hpp"

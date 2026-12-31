@@ -16,6 +16,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -694,6 +695,93 @@ class CapioClient {
      * @return Does not return on success; negated `errno` on failure.
      */
     static long execve(const char *pathname, char *const argv[], char *const envp[]);
+};
+
+/**
+ * @brief Optional `capio_server` startup, readiness wait, and multi-process teardown manager.
+ *
+ * Applications that do not start `capio_server` externally can call `CapioServer::start()` and
+ * `CapioServer::stop()`. Startup is serialized across processes of the same workflow via a shared
+ * startup lock so only one process spawns `capio_server`. Every joined process holds a shared lock
+ * on a per-workflow coordination file so that, when `stop(true)` is requested, the server is shut
+ * down only after the last workflow process disconnects.
+ */
+class CapioServer {
+  private:
+    class State;
+    class StartupLock;
+    class WorkflowClients;
+
+  public:
+    /**
+     * @brief Configuration for `CapioServer::start()`.
+     *
+     * Existing `CAPIO_DIR`, `CAPIO_APP_NAME`, and `CAPIO_WORKFLOW_NAME` environment variables take
+     * precedence over the corresponding fields in this struct.
+     */
+    struct Options {
+        std::filesystem::path capio_dir = ".";   ///< Root CAPIO directory (`CAPIO_DIR`).
+        std::string app_name;                    ///< Logical app name (`CAPIO_APP_NAME`).
+        std::string workflow_name;               ///< Logical workflow name (`CAPIO_WORKFLOW_NAME`).
+        std::string executable = "capio_server"; ///< Server binary name or path.
+        std::string config_path;                 ///< Optional CAPIO-CL config path.
+        std::string server_config_path;          ///< Optional `capio_server` YAML config path.
+        std::vector<std::string> overrides;      ///< Extra `-o KEY=VALUE` overrides for the server.
+        int timeout_seconds = 10;                ///< Maximum seconds to wait for server readiness.
+    };
+
+    /**
+     * @brief Start or attach to a workflow's `capio_server` with default options and connect
+     * `CapioClient`.
+     *
+     * Equivalent to `start(Options{})`.
+     *
+     * @return PID of the spawned `capio_server` if this process started it, or `-1` if an existing
+     * server was attached to.
+     * @throws std::runtime_error If startup or connection fails.
+     */
+    static pid_t start();
+
+    /**
+     * @brief Start or attach to a workflow's `capio_server` and connect `CapioClient`.
+     *
+     * Acquires the per-workflow client lock, spawns `capio_server` if no server is already running
+     * for the workflow, waits until the server's shared-memory queues are ready, and calls
+     * `CapioClient::connect()`. Calling `start()` while already connected returns `serverPid()`.
+     *
+     * @param options Server and client startup options.
+     * @return PID of the spawned `capio_server` if this process started it, or `-1` if an existing
+     * server was attached to.
+     * @throws std::runtime_error If `CAPIO_DIR` is invalid for the FS variant, the server
+     * executable cannot be found or spawned, or the server fails to become ready in time.
+     */
+    static pid_t start(const Options &options);
+
+    /**
+     * @brief Disconnect `CapioClient` and optionally stop the workflow's `capio_server`.
+     *
+     * Waits briefly for the server to finish processing this client's exit (removing its reply
+     * queue), then releases the per-workflow client lock. When @p stop_server is `true` and this
+     * process started the server, the server is terminated once no `libcapio` process still holds
+     * the workflow lock.
+     *
+     * @param stop_server When `true`, stop the spawned server once the last workflow client leaves.
+     */
+    static void stop(bool stop_server = false);
+
+    /**
+     * @brief Return the PID of the `capio_server` started by this process.
+     * @return Spawned server PID, or `-1` if this process did not start a server.
+     */
+    static pid_t serverPid();
+
+    /**
+     * @brief Reset process-local server ownership and re-acquire the workflow lock in a forked
+     * child.
+     *
+     * Invoked automatically by `CapioClient::forkChild()`.
+     */
+    static void onForkChild();
 };
 
 #endif // CAPIO_LIBCAPIO_HPP

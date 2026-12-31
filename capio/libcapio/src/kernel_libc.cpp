@@ -15,9 +15,10 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
-#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+
+#include "common/platform.hpp"
 
 namespace {
 
@@ -190,13 +191,22 @@ long Kernel::getpid() { return static_cast<long>(::getpid()); }
 
 long Kernel::getppid() { return static_cast<long>(::getppid()); }
 
-long Kernel::gettid() { return LibcResult::translate(::syscall(SYS_gettid)); }
+// libcapio shares a single ClientRequests/ThreadContext per process, so its server-side client ID
+// is the process ID. This keeps forkParent(child_pid) / CloneGate and exec snapshots aligned on
+// platforms (such as macOS) where thread IDs differ from PIDs.
+long Kernel::gettid() { return static_cast<long>(::getpid()); }
 
 long Kernel::fork() { return LibcResult::translate(::fork()); }
 
 long Kernel::umask(const mode_t mask) { return static_cast<long>(::umask(mask)); }
 
 long Kernel::exitGroup(const int status) { ::_exit(status); }
+
+long Kernel::fdPath(const int fd, char *buffer, const size_t size) {
+    return Platform::fdPath(fd, buffer, size);
+}
+
+bool Kernel::isLastThread() { return Platform::isLastThread(); }
 
 #ifdef CAPIO_HAS_IO_URING
 long Kernel::ioUringSetup(const unsigned entries, io_uring_params *params) {

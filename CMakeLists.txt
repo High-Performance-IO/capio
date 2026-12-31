@@ -48,7 +48,7 @@ ELSE ()
     set(_capio_build_posix_default TRUE)
 ENDIF ()
 option(CAPIO_BUILD_POSIX "Build CAPIO posix component" ${_capio_build_posix_default})
-option(CAPIO_BUILD_LIBCAPIO "Build CAPIO non-interception client libraries (libcapio, libcapio_fs)" ${_capio_build_posix_default})
+option(CAPIO_BUILD_LIBCAPIO "Build CAPIO non-interception client libraries (libcapio, libcapio_fs)" TRUE)
 option(CAPIO_ENABLE_TAILNET "Build the tailnet backend and the Headscale discovery" OFF)
 option(CAPIO_TAILNET_LIBTAILSCALE "With CAPIO_ENABLE_TAILNET: also build the libtailscale transport (needs libtailscale, or Go to build it)" ON)
 

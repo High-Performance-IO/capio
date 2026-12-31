@@ -153,7 +153,7 @@ class ClientRequests {
      * @return Server reply (file size or status/sentinel code).
      */
     off64_t create(const int fd, const std::filesystem::path &path,
-                   const mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED);
+                   const mode_t mode = static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED));
 
     /**
      * @brief FS variant: register a file open, creation, or directory creation with the server
@@ -176,7 +176,7 @@ class ClientRequests {
      * @return Server reply indicating creation success, existing-file failure, or exclusion.
      */
     off64_t createExclusive(const int fd, const std::filesystem::path &path,
-                            const mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED);
+                            const mode_t mode = static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED));
 
     /**
      * @brief Notify the server that a descriptor was duplicated (`CAPIO_REQUEST_DUP`, no reply).
@@ -256,7 +256,8 @@ class ClientRequests {
      * @param mode Initial permission bits (or `CAPIO_ATTRIBUTE_UNCHANGED`).
      * @return `0` on creation, `1` if the directory already exists, or a `CAPIO_REPLY_*` sentinel.
      */
-    off64_t mkdir(const std::filesystem::path &path, const mode_t mode = CAPIO_ATTRIBUTE_UNCHANGED);
+    off64_t mkdir(const std::filesystem::path &path,
+                  const mode_t mode = static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED));
 
     /**
      * @brief Memory variant: open an existing file on the server (`CAPIO_REQUEST_OPEN`).

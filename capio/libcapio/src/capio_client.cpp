@@ -21,16 +21,14 @@
 
 #include <fcntl.h>
 #include <sys/ioctl.h>
-#include <sys/sendfile.h>
 #include <sys/stat.h>
-#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
-#include <sys/xattr.h>
 #include <unistd.h>
 
 #include "common/dirent.hpp"
 #include "common/path.hpp"
+#include "common/platform.hpp"
 #include "common/syscall.hpp"
 
 #include "handlers/capio_close.hpp"
@@ -117,8 +115,7 @@ class CapioClient::State {
             if (dirfd != AT_FDCWD) {
                 char link[PATH_MAX + 1]{};
                 const auto known = fd_table->findPath(dirfd);
-                if (!known && ::readlink(("/proc/self/fd/" + std::to_string(dirfd)).c_str(), link,
-                                         PATH_MAX) < 0) {
+                if (!known && Kernel::fdPath(dirfd, link, sizeof(link)) < 0) {
                     return {};
                 }
                 absolute = std::filesystem::path(known ? *known : link) / path;
@@ -136,6 +133,9 @@ class CapioClient::State {
         if (!PathResolver::isCapioPath(absolute) && isUnder(given_capio_dir, absolute)) {
             absolute = PathResolver::normalPath(PathResolver::capioDir() /
                                                 absolute.lexically_relative(given_capio_dir));
+        }
+        if (!PathResolver::isCapioPath(absolute)) {
+            absolute = PathResolver::posixRealpath(absolute);
         }
         if (!PathResolver::isCapioPath(absolute) || is_forbidden_path(absolute.native())) {
             return {};
@@ -286,6 +286,7 @@ void CapioClient::forkParent(const pid_t child) {
 void CapioClient::forkChild() {
     static_cast<void>(State::client_mutex.release());
     State::client_mutex = std::make_unique<std::mutex>();
+    CapioServer::onForkChild();
     if (State::connected) {
         State::useClient();
         ThreadContext::deferSetup(State::announces_child);
