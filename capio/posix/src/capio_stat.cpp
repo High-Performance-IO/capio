@@ -50,7 +50,8 @@ void CapioStat::fillStatxbuf(struct statx *statxbuf, const struct stat &file, in
               file_size, file.st_mode, inode, mask);
 
     const auto time = [](const timespec &from) {
-        return statx_timestamp{from.tv_sec, static_cast<std::uint32_t>(from.tv_nsec), 0};
+        return statx_timestamp{static_cast<std::int64_t>(from.tv_sec),
+                               static_cast<std::uint32_t>(from.tv_nsec), 0};
     };
     statxbuf->stx_mode            = file.st_mode;
     statxbuf->stx_mask            = STATX_BASIC_STATS | STATX_BTIME;

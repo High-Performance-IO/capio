@@ -202,11 +202,24 @@ class Platform {
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/param.h>
+#if __has_include(<sys/proc.h>)
+#include <sys/proc.h>
+#endif
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+
+// CALF's SyscallLogger.h is Linux-only (`#if defined(__linux__)`). On macOS, libcapio compiles
+// `capio/posix` sources with `__CAPIO_POSIX` without syscall interception, so provide StlLogger.
+#if defined(__CAPIO_POSIX) && __has_include("calf/StlLogger.h")
+#include "calf/StlLogger.h"
+#endif
+
+#ifndef SZOMB
+#define SZOMB 5 ///< Darwin process status value for zombie processes (`pbi_status`).
+#endif
 
 // The functions below are free functions, and not members of a class, because each one takes the
 // place of a call of the system, by its name.
