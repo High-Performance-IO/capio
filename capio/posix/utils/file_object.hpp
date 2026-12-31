@@ -11,6 +11,7 @@
 
 #include <sys/types.h>
 
+#include "common/platform.hpp"
 #include "utils/descriptor_object.hpp"
 
 /**
