@@ -81,10 +81,13 @@ COPY --from=builder                                         \
     "/usr/local/include/gmoc[k]"                            \
     "/usr/local/include/gtes[t]"                            \
     "/usr/local/include/libsyscall_intercept_hook_point.h"  \
+    "/usr/local/include/libcapio.hpp"                       \
     /usr/local/include/
 
 # Libraries
 COPY --from=builder                                         \
+    "/usr/local/lib/libcapio.so*"                           \
+    "/usr/local/lib/libcapio_fs.so*"                        \
     "/usr/local/lib/libcapio_posix.so*"                     \
     "/usr/local/lib/libcapio_posix_fs.so*"                  \
     "/usr/local/lib/libcapio_syscall_early_threa[d].so"     \
@@ -101,6 +104,8 @@ COPY --from=builder                                         \
 # Binaries
 COPY --from=builder                                         \
     "/usr/local/bin/capio_fs_streaming_test[s]"             \
+    "/usr/local/bin/capio_libcapio_unit_test[s]"            \
+    "/usr/local/bin/capio_libcapio_fs_unit_test[s]"         \
     "/usr/local/bin/capio_posix_unit_test[s]"               \
     "/usr/local/bin/capio_server"                           \
     "/usr/local/bin/capio_server_unit_test[s]"              \
@@ -109,14 +114,19 @@ COPY --from=builder                                         \
     "/usr/local/bin/capio_multinode_*"                      \
     /usr/local/bin/
 
-# Pkgconfig
+# Pkgconfig and CMake package files
 COPY --from=builder                                         \
     "/usr/local/lib/pkgconfig/gmock.p[c]"                   \
     "/usr/local/lib/pkgconfig/gmock_main.p[c]"              \
     "/usr/local/lib/pkgconfig/gtest.p[c]"                   \
     "/usr/local/lib/pkgconfig/gtest_main.p[c]"              \
+    "/usr/local/lib/pkgconfig/libcapio.p[c]"                \
+    "/usr/local/lib/pkgconfig/libcapio_fs.p[c]"             \
     "/usr/local/lib/pkgconfig/libsyscall_intercept.pc"      \
     /usr/local/lib/pkgconfig/
+COPY --from=builder                                         \
+    "/usr/local/lib/cmake/CAPIO"                            \
+    /usr/local/lib/cmake/CAPIO
 
 # Start SSH server
 EXPOSE 22

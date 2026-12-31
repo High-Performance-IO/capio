@@ -1,0 +1,10 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+exec_prefix=${prefix}
+libdir=@CAPIO_PC_LIBDIR@
+includedir=@CAPIO_PC_INCLUDEDIR@
+
+Name: @CAPIO_PC_NAME@
+Description: @CAPIO_PC_DESCRIPTION@
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -l@CAPIO_PC_LIB@
+Cflags: -I${includedir}

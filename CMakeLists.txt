@@ -48,6 +48,7 @@ ELSE ()
     set(_capio_build_posix_default TRUE)
 ENDIF ()
 option(CAPIO_BUILD_POSIX "Build CAPIO posix component" ${_capio_build_posix_default})
+option(CAPIO_BUILD_LIBCAPIO "Build CAPIO non-interception client libraries (libcapio, libcapio_fs)" ${_capio_build_posix_default})
 option(CAPIO_ENABLE_TAILNET "Build the tailnet backend and the Headscale discovery" OFF)
 option(CAPIO_TAILNET_LIBTAILSCALE "With CAPIO_ENABLE_TAILNET: also build the libtailscale transport (needs libtailscale, or Go to build it)" ON)
 
@@ -56,7 +57,7 @@ set(CAPIO_MEMORY_CHECKS "full" CACHE STRING
 set_property(CACHE CAPIO_MEMORY_CHECKS PROPERTY STRINGS full fast none)
 
 set(CAPIO_SANITIZERS "" CACHE STRING
-        "Sanitizers for the server and the unit tests, as -fsanitize takes them (e.g. address,undefined). The client libraries are left out: they are preloaded, and a sanitizer runtime must be loaded first")
+        "Sanitizers for the server, the non-interception client libraries, and the unit tests, as -fsanitize takes them (e.g. address,undefined). Preloaded client libraries still need their sanitizer runtime to be loaded first")
 
 set(CAPIO_CLANG_FORMAT "" CACHE FILEPATH
         "Path to clang-format executable for format/format-check/pre-push targets (auto-detected if empty; CI requires 23.1.5)")
@@ -357,6 +358,11 @@ endmacro()
 IF(CAPIO_BUILD_POSIX)
 	message(STATUS "Adding CAPIO posix component")
 	add_subdirectory(capio/posix)
+ENDIF()
+
+IF(CAPIO_BUILD_LIBCAPIO)
+	message(STATUS "Adding CAPIO libcapio component")
+	add_subdirectory(capio/libcapio)
 ENDIF()
 
 IF(CAPIO_BUILD_SERVER)
