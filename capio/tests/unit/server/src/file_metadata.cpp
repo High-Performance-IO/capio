@@ -33,7 +33,8 @@ TEST(FileMetadataTest, StoresMetadataAndUpdatesSelectedAttributes) {
     EXPECT_EQ(current.st_uid, 123U);
     EXPECT_EQ(current.st_gid, 789U);
 
-    metadata.setAttributes(CAPIO_ATTRIBUTE_UNCHANGED, 321, CAPIO_ATTRIBUTE_UNCHANGED);
+    metadata.setAttributes(static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED), 321,
+                           CAPIO_ATTRIBUTE_UNCHANGED);
     current = metadata.stat();
     EXPECT_EQ(current.st_mode & 07777, 0640);
     EXPECT_EQ(current.st_uid, 321U);
