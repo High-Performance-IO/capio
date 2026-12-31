@@ -1,10 +1,11 @@
 /**
  * @file tailnet_backend.cpp
- * @brief `TailnetBackend` implementation and file-local wire-framing and non-blocking I/O helpers.
+ * @brief `TailnetBackend` implementation and file-local non-blocking connection I/O helpers.
  */
 #include "remote/backend/tailnet.hpp"
 #include "remote/discovery.hpp"
 #include "remote/remote_replies.hpp"
+#include "remote/wire_frame.hpp"
 #include "utils/capiocl_adapter.hpp"
 #include "utils/common.hpp"
 #include "utils/server_state.hpp"
@@ -37,9 +38,6 @@
  * side, with its node name, a NUL and its workflow. A heartbeat is a header with both sizes 0.
  */
 namespace {
-/// @brief Fixed size in bytes of a tailnet frame header (1-byte type + two 8-byte BE lengths).
-constexpr size_t HEADER_SIZE = 17;
-
 /// @brief Discovery polling interval in milliseconds passed to `DiscoveryService::start()`.
 constexpr unsigned int DISCOVERY_INTERVAL_MS = 1000;
 
@@ -49,66 +47,17 @@ constexpr std::chrono::seconds KNOCK_FORGET{10};
 /// @brief Maximum payload size of a hello frame (`<node_name>\0<workflow_name>`).
 constexpr size_t MAX_HELLO_SIZE = HOST_NAME_MAX + 1 + NAME_MAX;
 
-/// @brief Maximum file payload of a single tailnet frame (4 GiB, matching `MTCLBackend`).
-constexpr std::uint64_t MAX_FILE_TRANSFER_SIZE = 4ULL * 1024 * 1024 * 1024;
-
-constexpr unsigned char TYPE_REQUEST           = 1; ///< Frame type for a request-only message.
-constexpr unsigned char TYPE_REQUEST_WITH_FILE = 2; ///< Frame type for a request + file payload.
-constexpr unsigned char TYPE_HELLO             = 3; ///< Frame type for initial peer handshake.
-constexpr unsigned char TYPE_HEARTBEAT         = 4; ///< Frame type for zero-length keepalive.
+constexpr unsigned char TYPE_REQUEST =
+    static_cast<unsigned char>(WireFrame::Type::request); ///< Request-only message.
+constexpr unsigned char TYPE_REQUEST_WITH_FILE =
+    static_cast<unsigned char>(WireFrame::Type::request_with_file); ///< Request + file payload.
+constexpr unsigned char TYPE_HELLO =
+    static_cast<unsigned char>(WireFrame::Type::hello); ///< Initial peer handshake.
+constexpr unsigned char TYPE_HEARTBEAT =
+    static_cast<unsigned char>(WireFrame::Type::heartbeat); ///< Zero-length keepalive.
 
 /// @brief Maximum `poll(2)` timeout in milliseconds so shutdown and liveness timeouts are noticed.
 constexpr int POLL_TIMEOUT_MS = 200;
-
-/**
- * @brief Encode a 64-bit unsigned integer into 8 big-endian bytes.
- * @param destination Writable buffer of at least 8 bytes.
- * @param value Unsigned integer to serialize.
- */
-void write_u64(unsigned char *destination, uint64_t value) {
-    for (int i = 7; i >= 0; --i) {
-        destination[i] = static_cast<unsigned char>(value);
-        value >>= 8;
-    }
-}
-
-/**
- * @brief Decode an 8-byte big-endian unsigned integer written by `write_u64()`.
- * @param source Readable buffer of 8 bytes.
- * @return Decoded 64-bit unsigned integer.
- */
-uint64_t read_u64(const unsigned char *source) {
-    uint64_t value = 0;
-    for (int i = 0; i < 8; ++i) {
-        value = (value << 8) | source[i];
-    }
-    return value;
-}
-
-/**
- * @brief Serialize a tailnet wire frame containing header, optional request bytes, and optional
- * file payload.
- * @param type Wire frame type (`TYPE_*`).
- * @param message Request bytes (may be `nullptr` when @p message_len is `0`).
- * @param message_len Byte count of @p message.
- * @param file File payload bytes (may be `nullptr` when @p file_len is `0`).
- * @param file_len Byte count of @p file.
- * @return Complete serialized wire frame.
- */
-std::vector<unsigned char> make_frame(unsigned char type, const char *message, size_t message_len,
-                                      const char *file, size_t file_len) {
-    std::vector<unsigned char> frame(HEADER_SIZE + message_len + file_len);
-    frame[0] = type;
-    write_u64(frame.data() + 1, message_len);
-    write_u64(frame.data() + 9, file_len);
-    if (message_len != 0) {
-        std::memcpy(frame.data() + HEADER_SIZE, message, message_len);
-    }
-    if (file_len != 0) {
-        std::memcpy(frame.data() + HEADER_SIZE + message_len, file, file_len);
-    }
-    return frame;
-}
 
 /**
  * @brief Enable `O_NONBLOCK` on file descriptor @p fd.
@@ -221,7 +170,8 @@ void TailnetBackend::send_heartbeats() {
         for (const auto &connection : connections) {
             // A peer with frames in its queue is told enough by them
             if (connection->tx.empty() && now - connection->told >= liveness.heartbeat) {
-                connection->tx.push_back(make_frame(TYPE_HEARTBEAT, nullptr, 0, nullptr, 0));
+                connection->tx.push_back(
+                    WireFrame::encode(WireFrame::Type::heartbeat, nullptr, 0, nullptr, 0));
                 // The listening thread finds out by itself if the connection is closed
                 write_to(*connection);
             }
@@ -256,9 +206,10 @@ void TailnetBackend::add_connection(const int fd, std::string dialed_host) {
     auto connection         = std::make_unique<Connection>();
     connection->fd          = fd;
     connection->dialed_host = std::move(dialed_host);
-    connection->rx.resize(HEADER_SIZE);
+    connection->rx.resize(WireFrame::header_size);
     const std::string hello = node_name + '\0' + workflow_name;
-    connection->tx.push_back(make_frame(TYPE_HELLO, hello.data(), hello.size(), nullptr, 0));
+    connection->tx.push_back(
+        WireFrame::encode(WireFrame::Type::hello, hello.data(), hello.size(), nullptr, 0));
     connections.push_back(std::move(connection));
     wake();
 }
@@ -331,11 +282,15 @@ bool TailnetBackend::decode_frames(Connection &connection) {
     START_LOG(gettid(), "call(peer=%s)", connection.peer.c_str());
     auto &rx = connection.rx;
     while (connection.rx_have == rx.size()) {
-        if (rx.size() == HEADER_SIZE) {
+        if (rx.size() == WireFrame::header_size) {
             // The header is complete: check it, then wait for the rest of the frame
-            const unsigned char type    = rx[0];
-            const uint64_t request_size = read_u64(rx.data() + 1);
-            const uint64_t file_size    = read_u64(rx.data() + 9);
+            const auto header = WireFrame::read_header(rx.data(), rx.size());
+            if (!header) {
+                return false;
+            }
+            const unsigned char type    = header->type;
+            const uint64_t request_size = header->request_size;
+            const uint64_t file_size    = header->file_size;
             if (type == TYPE_HEARTBEAT && request_size == 0 && file_size == 0) {
                 connection.rx_have = 0; // reading it was all there is to do
                 return true;
@@ -347,7 +302,7 @@ bool TailnetBackend::decode_frames(Connection &connection) {
                 return false;
             }
             if (request_size == 0 || request_size > max_request ||
-                file_size > MAX_FILE_TRANSFER_SIZE ||
+                file_size > WireFrame::max_file_transfer_size ||
                 (type == TYPE_REQUEST_WITH_FILE) != (file_size != 0) ||
                 (type == TYPE_HELLO && file_size != 0)) {
                 LOG("Rejecting tailnet frame: type %u, request size %llu, file size %llu", type,
@@ -355,14 +310,17 @@ bool TailnetBackend::decode_frames(Connection &connection) {
                     static_cast<unsigned long long>(file_size));
                 return false;
             }
-            rx.resize(HEADER_SIZE + request_size + file_size);
+            rx.resize(WireFrame::header_size + request_size + file_size);
             continue;
         }
 
-        const unsigned char type    = rx[0];
-        const uint64_t request_size = read_u64(rx.data() + 1);
-        const auto request_begin    = rx.begin() + HEADER_SIZE;
-        const auto file_begin       = request_begin + static_cast<ptrdiff_t>(request_size);
+        const auto header = WireFrame::validate(rx);
+        if (!header) {
+            return false;
+        }
+        const unsigned char type = header->type;
+        const auto request_begin = rx.begin() + WireFrame::header_size;
+        const auto file_begin = request_begin + static_cast<std::ptrdiff_t>(header->request_size);
         std::string request(request_begin, file_begin);
 
         if (type == TYPE_HELLO) {
@@ -400,7 +358,7 @@ bool TailnetBackend::decode_frames(Connection &connection) {
             ready.push_back({connection.peer, std::move(request),
                              std::vector<unsigned char>(file_begin, rx.end())});
         }
-        rx.assign(HEADER_SIZE, 0);
+        rx.assign(WireFrame::header_size, 0);
         connection.rx_have = 0;
     }
     return true;
@@ -512,7 +470,8 @@ bool TailnetBackend::isConnected(const std::string &server) {
 void TailnetBackend::send_frame(const unsigned char type, const char *message,
                                 const size_t message_len, const char *file, const size_t file_len,
                                 const std::string &target) {
-    auto frame = make_frame(type, message, message_len, file, file_len);
+    auto frame =
+        WireFrame::encode(static_cast<WireFrame::Type>(type), message, message_len, file, file_len);
     const std::lock_guard guard(lock);
     Connection *connection = find_peer(target);
     if (connection == nullptr) {
@@ -541,7 +500,8 @@ void TailnetBackend::send_file(const char *message, const int message_len, char 
                                const long int nbytes, const std::string &target) {
     if (message == nullptr || message_len <= 0 ||
         static_cast<size_t>(message_len) > CAPIO_SERVER_REQUEST_MAX_SIZE || nbytes < 0 ||
-        static_cast<uint64_t>(nbytes) > MAX_FILE_TRANSFER_SIZE || (nbytes != 0 && shm == nullptr)) {
+        static_cast<uint64_t>(nbytes) > WireFrame::max_file_transfer_size ||
+        (nbytes != 0 && shm == nullptr)) {
         throw std::invalid_argument("Invalid tailnet request or file buffer");
     }
     send_frame(nbytes == 0 ? TYPE_REQUEST : TYPE_REQUEST_WITH_FILE, message,
@@ -550,7 +510,7 @@ void TailnetBackend::send_file(const char *message, const int message_len, char 
 }
 
 long int TailnetBackend::max_file_transfer_size() const {
-    return static_cast<long int>(MAX_FILE_TRANSFER_SIZE);
+    return static_cast<long int>(WireFrame::max_file_transfer_size);
 }
 
 void TailnetBackend::recv_file(char *shm, const long int bytes_expected,

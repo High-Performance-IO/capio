@@ -264,7 +264,10 @@ also differ.
   replies carry no version.
 - Remote requests are textual, NUL-terminated and path-last. `send_file`/`recv_file` require
   non-interleavable request/payload framing and payload association with the current request; file
-  transfers respect `max_file_transfer_size()`.
+  transfers respect `max_file_transfer_size()`. `WireFrame` (`remote/wire_frame.hpp`) owns the
+  shared 17-byte server-frame header, big-endian sizes and payload offsets. The MTCL and tailnet
+  backends retain protocol-specific validation, peer/monitor routing and transport I/O; the
+  control service's separate 4-byte length-prefixed monitor protocol is not a `WireFrame`.
 - Server configuration options are declared by `RuntimeConfigurationSchema`
   (`capio/server/include/utils/runtime_configuration` and
   `capio/server/src/runtime_configuration_schema.cpp`), with their help strings in

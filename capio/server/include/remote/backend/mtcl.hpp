@@ -3,10 +3,10 @@
  * @brief Dynamic point-to-point server backend (`MTCLBackend`) built on MTCL.
  *
  * `MTCLBackend` multiplexes incoming connections, server-to-server frames, and `capio-tools`
- * monitor connections on the `RemoteListener` thread via `MTCL::Manager::getNext()`. Requests and
- * optional file payloads are encoded into a single length-prefixed frame (17-byte big-endian
- * header + request bytes + optional file bytes, up to 4 GiB per file payload) so request/payload
- * ordering is preserved without a second receive.
+ * monitor connections on the `RemoteListener` thread via `MTCL::Manager::getNext()`. `WireFrame`
+ * owns the 17-byte big-endian header and request/file payload layout (up to 4 GiB per file
+ * payload), while this class owns peer and monitor routing so request/payload ordering is preserved
+ * without a second receive.
  */
 #ifndef MTCL_BACKEND_HPP
 #define MTCL_BACKEND_HPP
@@ -25,6 +25,7 @@ class HandleUser;
 
 #include "common/constants.hpp"
 #include "remote/backend.hpp"
+#include "remote/wire_frame.hpp"
 
 class MTCLConnection;
 class MTCLMonitor;
@@ -74,9 +75,8 @@ class MTCLBackend : public Backend {
      * `read_next_request()` and copying it out in `recv_file()`.
      */
     struct PendingFile {
-        const std::string source;         ///< Hostname from which the frame was received.
-        std::vector<unsigned char> frame; ///< Complete message frame owning the file bytes.
-        size_t offset;                    ///< Byte offset of the file payload within `frame`.
+        const std::string source; ///< Hostname from which the frame was received.
+        WireFrame frame;          ///< Complete frame owning the file bytes and their offset.
     };
     /// @brief Attached file payload for the request currently being handled, if any.
     std::optional<PendingFile> pending_file;
