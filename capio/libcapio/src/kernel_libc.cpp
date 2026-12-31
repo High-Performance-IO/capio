@@ -191,7 +191,10 @@ long Kernel::getpid() { return static_cast<long>(::getpid()); }
 
 long Kernel::getppid() { return static_cast<long>(::getppid()); }
 
-long Kernel::gettid() { return ::syscall(SYS_gettid); }
+// libcapio shares a single ClientRequests/ThreadContext per process, so its server-side client ID
+// is the process ID. This keeps forkParent(child_pid) / CloneGate and exec snapshots aligned on
+// platforms (such as macOS) where thread IDs differ from PIDs.
+long Kernel::gettid() { return static_cast<long>(::getpid()); }
 
 long Kernel::fork() { return LibcResult::translate(::fork()); }
 

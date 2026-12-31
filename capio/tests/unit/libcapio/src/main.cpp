@@ -770,7 +770,7 @@ TEST(CapioServerLifecycleTest, StartsRunsIoAndStopsOnlyAfterLastWorkflowClient) 
             std::string filter = "--gtest_filter=CapioServerLifecycleTest."
                                  "StartsRunsIoAndStopsOnlyAfterLastWorkflowClient";
             char *argv[]       = {g_self_executable.data(), filter.data(), nullptr};
-            ::execv(g_self_executable.c_str(), argv);
+            ::execvp(g_self_executable.c_str(), argv);
             ::_exit(127);
         }
         int rstatus = 0;
@@ -914,7 +914,9 @@ TEST(CapioServerLifecycleTest, StartsRunsIoAndStopsOnlyAfterLastWorkflowClient) 
 
 int main(int argc, char **argv) {
     if (argc > 0 && argv[0] != nullptr) {
-        g_self_executable = argv[0];
+        const std::string arg0(argv[0]);
+        g_self_executable =
+            arg0.find('/') != std::string::npos ? std::filesystem::absolute(arg0).string() : arg0;
     }
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
