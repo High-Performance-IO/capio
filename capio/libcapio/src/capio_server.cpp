@@ -395,8 +395,7 @@ class CapioServer::State {
         argv.push_back(nullptr);
 
         pid_t pid = -1;
-        if (const int error = ::posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(),
-                                            Platform::processEnviron());
+        if (const int error = ::posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ);
             error != 0) {
             throw std::runtime_error("Could not start " + arguments[0] + ": " +
                                      std::strerror(error));

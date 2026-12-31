@@ -478,7 +478,7 @@ long CapioClient::sendfile(const int out_fd, const int in_fd, off_t *offset, con
             return CapioCopy::sendfile(out_fd, in_fd, reinterpret_cast<const loff_t *>(offset),
                                        count);
         },
-        [&] { return State::fromLibc(Platform::sendfile(out_fd, in_fd, offset, count)); });
+        [&] { return State::fromLibc(::sendfile(out_fd, in_fd, offset, count)); });
 }
 
 long CapioClient::splice(const int fd_in, off_t *off_in, const int fd_out, off_t *off_out,
@@ -649,7 +649,7 @@ long CapioClient::getxattr(const char *pathname, const char *name, void *value, 
         },
         [&] {
             const char *target = resolved.empty() ? pathname : resolved.c_str();
-            return State::fromLibc(Platform::getxattr(target, name, value, size));
+            return State::fromLibc(::getxattr(target, name, value, size));
         });
 }
 
@@ -666,7 +666,7 @@ long CapioClient::lgetxattr(const char *pathname, const char *name, void *value,
         },
         [&] {
             const char *target = resolved.empty() ? pathname : resolved.c_str();
-            return State::fromLibc(Platform::lgetxattr(target, name, value, size));
+            return State::fromLibc(::lgetxattr(target, name, value, size));
         });
 }
 
@@ -674,14 +674,13 @@ long CapioClient::fgetxattr(const int fd, const char *name, void *value, const s
     if (name == nullptr) {
         return -EFAULT;
     }
-    return State::dispatch(
-        [&] { return CapioMetadata::fgetxattr(fd, name); },
-        [&] { return State::fromLibc(Platform::fgetxattr(fd, name, value, size)); });
+    return State::dispatch([&] { return CapioMetadata::fgetxattr(fd, name); },
+                           [&] { return State::fromLibc(::fgetxattr(fd, name, value, size)); });
 }
 
 long CapioClient::flistxattr(const int fd, char *list, const size_t size) {
     return State::dispatch([&] { return CapioMetadata::flistxattr(fd); },
-                           [&] { return State::fromLibc(Platform::flistxattr(fd, list, size)); });
+                           [&] { return State::fromLibc(::flistxattr(fd, list, size)); });
 }
 
 // -----------------------------------------------------------------------------

@@ -20,20 +20,21 @@
 #include <string>
 
 #include <endian.h>
+#include <sys/auxv.h>
 #include <sys/eventfd.h>
 #include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
-#include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
 /**
- * @brief Platform-specific helpers shared by `capio_server` and `libcapio`.
+ * @brief Platform-specific helpers for `/dev/shm` and `/proc` shared by `capio_server` and
+ * `libcapio`.
  *
- * On Linux each member delegates directly to the native Linux/POSIX facility; on macOS it
- * provides the equivalent Darwin translation without `#ifdef __APPLE__` in callers.
+ * On Linux each member reads `/dev/shm` or `/proc`; on macOS it provides the equivalent Darwin
+ * translation without `#ifdef __APPLE__` in callers.
  */
 class Platform {
   public:
@@ -97,84 +98,6 @@ class Platform {
         struct stat tasks{};
         return ::stat("/proc/self/task", &tasks) == 0 && tasks.st_nlink <= 3;
     }
-
-    /**
-     * @brief Return the calling thread's kernel thread identifier.
-     * @return Kernel thread ID.
-     */
-    static long gettid() { return ::syscall(SYS_gettid); }
-
-    /**
-     * @brief Synchronize a file's in-core data to storage (`fdatasync(2)`).
-     * @param fd File descriptor.
-     * @return `0` on success, or `-1` with `errno` set.
-     */
-    static int fdatasync(const int fd) { return ::fdatasync(fd); }
-
-    /**
-     * @brief Copy bytes between descriptors via Linux `sendfile(2)`.
-     * @param out_fd Destination descriptor.
-     * @param in_fd Source descriptor.
-     * @param offset Optional pointer to source offset.
-     * @param count Number of bytes to transfer.
-     * @return Bytes transferred, or `-1` with `errno` set.
-     */
-    static ssize_t sendfile(const int out_fd, const int in_fd, off_t *offset, const size_t count) {
-        return ::sendfile(out_fd, in_fd, offset, count);
-    }
-
-    /**
-     * @brief Retrieve an extended attribute on @p path (`getxattr(2)`).
-     * @param path Target path.
-     * @param name Attribute name.
-     * @param value Output buffer.
-     * @param size Size of @p value.
-     * @return Attribute length, or `-1` with `errno` set.
-     */
-    static ssize_t getxattr(const char *path, const char *name, void *value, const size_t size) {
-        return ::getxattr(path, name, value, size);
-    }
-
-    /**
-     * @brief Retrieve an extended attribute on @p path without following symlinks (`lgetxattr(2)`).
-     * @param path Target path.
-     * @param name Attribute name.
-     * @param value Output buffer.
-     * @param size Size of @p value.
-     * @return Attribute length, or `-1` with `errno` set.
-     */
-    static ssize_t lgetxattr(const char *path, const char *name, void *value, const size_t size) {
-        return ::lgetxattr(path, name, value, size);
-    }
-
-    /**
-     * @brief Retrieve an extended attribute on @p fd (`fgetxattr(2)`).
-     * @param fd Open descriptor.
-     * @param name Attribute name.
-     * @param value Output buffer.
-     * @param size Size of @p value.
-     * @return Attribute length, or `-1` with `errno` set.
-     */
-    static ssize_t fgetxattr(const int fd, const char *name, void *value, const size_t size) {
-        return ::fgetxattr(fd, name, value, size);
-    }
-
-    /**
-     * @brief List extended attribute names on @p fd (`flistxattr(2)`).
-     * @param fd Open descriptor.
-     * @param list Output buffer.
-     * @param size Size of @p list.
-     * @return Byte count of attribute names, or `-1` with `errno` set.
-     */
-    static ssize_t flistxattr(const int fd, char *list, const size_t size) {
-        return ::flistxattr(fd, list, size);
-    }
-
-    /**
-     * @brief Return the process environment array (`environ`) safely from a shared library.
-     * @return Pointer to the NUL-terminated `char *` environment array.
-     */
-    static char **processEnviron() { return ::environ; }
 };
 
 #else
@@ -243,26 +166,17 @@ static_assert(sizeof(off64_t) == sizeof(off_t));
 #ifndef O_DIRECT
 #define O_DIRECT 0 ///< Linux-only open flag; absent on macOS.
 #endif
-#ifndef O_TMPFILE
-#define O_TMPFILE 0 ///< Linux-only open flag; absent on macOS.
-#endif
 #ifndef AT_EMPTY_PATH
 #define AT_EMPTY_PATH 0x1000 ///< Linux *at() flag operating on dirfd itself when path is empty.
 #endif
-#ifndef AT_NO_AUTOMOUNT
-#define AT_NO_AUTOMOUNT 0x800 ///< Linux *at() flag suppressing automount traversal.
-#endif
-#ifndef AT_STATX_FORCE_SYNC
-#define AT_STATX_FORCE_SYNC 0x2000 ///< Linux statx(2) flag forcing server metadata sync.
+#ifndef AT_PAGESZ
+#define AT_PAGESZ 6 ///< Linux getauxval(3) key for the system page size.
 #endif
 #ifndef RENAME_NOREPLACE
 #define RENAME_NOREPLACE (1U << 0) ///< Linux renameat2(2) flag: fail if target exists.
 #endif
 #ifndef RENAME_EXCHANGE
 #define RENAME_EXCHANGE (1U << 1) ///< Linux renameat2(2) flag: atomically exchange paths.
-#endif
-#ifndef RENAME_WHITEOUT
-#define RENAME_WHITEOUT (1U << 2) ///< Linux renameat2(2) flag: create whiteout object.
 #endif
 #ifndef CLONE_VM
 #define CLONE_VM 0x00000100 ///< Linux clone(2) flag: share virtual memory space.
@@ -602,10 +516,45 @@ inline long macos_sysconf(const int name) {
     return static_cast<long>(vm.free_count) + static_cast<long>(vm.inactive_count);
 }
 
+/// fdatasync: macOS lacks fdatasync(2); delegate to fsync(2).
+inline int fdatasync(const int fd) { return fsync(fd); }
+
+/// sendfile: Linux's 4-argument regular-file sendfile(2) is unsupported on macOS.
+inline ssize_t sendfile(int, int, off_t *, size_t) {
+    errno = ENOSYS;
+    return -1;
+}
+
+/// getxattr with Linux's 4-argument signature.
+inline ssize_t getxattr(const char *path, const char *name, void *value, const size_t size) {
+    return ::getxattr(path, name, value, size, 0, 0);
+}
+
+/// lgetxattr: macOS uses getxattr(2) with XATTR_NOFOLLOW.
+inline ssize_t lgetxattr(const char *path, const char *name, void *value, const size_t size) {
+    return ::getxattr(path, name, value, size, 0, XATTR_NOFOLLOW);
+}
+
+/// fgetxattr with Linux's 4-argument signature.
+inline ssize_t fgetxattr(const int fd, const char *name, void *value, const size_t size) {
+    return ::fgetxattr(fd, name, value, size, 0, 0);
+}
+
+/// flistxattr with Linux's 3-argument signature.
+inline ssize_t flistxattr(const int fd, char *list, const size_t size) {
+    return ::flistxattr(fd, list, size, 0);
+}
+
+/// getauxval: AT_PAGESZ is the only key CAPIO queries.
+inline unsigned long getauxval(unsigned long) {
+    return static_cast<unsigned long>(sysconf(_SC_PAGESIZE));
+}
+
 /* ------------------------------------------------------------- Platform helpers */
 
 /**
- * @brief Platform-specific helpers shared by `capio_server` and `libcapio` (macOS implementation).
+ * @brief Platform-specific helpers for `/dev/shm` and `/proc` shared by `capio_server` and
+ * `libcapio` (macOS implementation).
  */
 class Platform {
   public:
@@ -678,86 +627,12 @@ class Platform {
                       static_cast<vm_size_t>(count) * sizeof(thread_act_t));
         return count <= 1;
     }
-
-    /**
-     * @brief Return the calling thread's unique thread identifier.
-     * @return Thread ID from `gettid()`.
-     */
-    static long gettid() { return static_cast<long>(::gettid()); }
-
-    /**
-     * @brief Synchronize a file's data to storage (`fsync(2)` fallback on macOS).
-     * @param fd File descriptor.
-     * @return `0` on success, or `-1` with `errno` set.
-     */
-    static int fdatasync(const int fd) { return ::fsync(fd); }
-
-    /**
-     * @brief Linux-style `sendfile(2)` is unsupported for regular files on macOS.
-     * @return `-1` with `errno = ENOSYS`.
-     */
-    static ssize_t sendfile(int, int, off_t *, size_t) {
-        errno = ENOSYS;
-        return -1;
-    }
-
-    /**
-     * @brief Retrieve an extended attribute on @p path via Darwin `getxattr(2)`.
-     * @param path Target path.
-     * @param name Attribute name.
-     * @param value Output buffer.
-     * @param size Size of @p value.
-     * @return Attribute length, or `-1` with `errno` set.
-     */
-    static ssize_t getxattr(const char *path, const char *name, void *value, const size_t size) {
-        return ::getxattr(path, name, value, size, 0, 0);
-    }
-
-    /**
-     * @brief Retrieve an extended attribute on @p path without following symlinks.
-     * @param path Target path.
-     * @param name Attribute name.
-     * @param value Output buffer.
-     * @param size Size of @p value.
-     * @return Attribute length, or `-1` with `errno` set.
-     */
-    static ssize_t lgetxattr(const char *path, const char *name, void *value, const size_t size) {
-        return ::getxattr(path, name, value, size, 0, XATTR_NOFOLLOW);
-    }
-
-    /**
-     * @brief Retrieve an extended attribute on @p fd via Darwin `fgetxattr(2)`.
-     * @param fd Open descriptor.
-     * @param name Attribute name.
-     * @param value Output buffer.
-     * @param size Size of @p value.
-     * @return Attribute length, or `-1` with `errno` set.
-     */
-    static ssize_t fgetxattr(const int fd, const char *name, void *value, const size_t size) {
-        return ::fgetxattr(fd, name, value, size, 0, 0);
-    }
-
-    /**
-     * @brief List extended attribute names on @p fd via Darwin `flistxattr(2)`.
-     * @param fd Open descriptor.
-     * @param list Output buffer.
-     * @param size Size of @p list.
-     * @return Byte count of attribute names, or `-1` with `errno` set.
-     */
-    static ssize_t flistxattr(const int fd, char *list, const size_t size) {
-        return ::flistxattr(fd, list, size, 0);
-    }
-
-    /**
-     * @brief Return the process environment array safely from a macOS dynamic library.
-     * @return Pointer to the NUL-terminated `char *` environment array.
-     */
-    static char **processEnviron() { return *_NSGetEnviron(); }
 };
 
 /* ------------------------------------------------------------- the names of Linux */
 
 // From here on, the calls are those above
+#define environ (*_NSGetEnviron())
 #define syscall macos_syscall
 #define shm_open macos_shm_open
 #define shm_unlink macos_shm_unlink

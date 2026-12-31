@@ -218,8 +218,17 @@ TEST_F(LibCapioTest, WriteReadSeekAppendAndStatInsideCapioDir) {
     EXPECT_EQ(linfo.st_size, total_size);
 
     struct statx sx{};
+#ifndef __APPLE__
     ASSERT_EQ(CapioClient::statx(AT_FDCWD, path.c_str(), 0, STATX_SIZE, &sx), 0);
     EXPECT_EQ(static_cast<off_t>(sx.stx_size), total_size);
+#else
+    if (CapioClient::isMemoryVariant()) {
+        ASSERT_EQ(CapioClient::statx(AT_FDCWD, path.c_str(), 0, STATX_SIZE, &sx), 0);
+        EXPECT_EQ(static_cast<off_t>(sx.stx_size), total_size);
+    } else {
+        EXPECT_EQ(CapioClient::statx(AT_FDCWD, path.c_str(), 0, STATX_SIZE, &sx), -ENOSYS);
+    }
+#endif
 
     EXPECT_EQ(CapioClient::access(path.c_str(), F_OK), 0);
     EXPECT_EQ(CapioClient::faccessAt(AT_FDCWD, path.c_str(), R_OK, 0), 0);
@@ -231,8 +240,16 @@ TEST_F(LibCapioTest, WriteReadSeekAppendAndStatInsideCapioDir) {
     EXPECT_EQ(fd_info.st_size, total_size);
 
     struct stat empty_info{};
+#ifndef __APPLE__
     ASSERT_EQ(CapioClient::fstatAt(static_cast<int>(read_fd), "", &empty_info, AT_EMPTY_PATH), 0);
     EXPECT_EQ(empty_info.st_size, total_size);
+#else
+    if (CapioClient::isMemoryVariant()) {
+        ASSERT_EQ(CapioClient::fstatAt(static_cast<int>(read_fd), "", &empty_info, AT_EMPTY_PATH),
+                  0);
+        EXPECT_EQ(empty_info.st_size, total_size);
+    }
+#endif
 
     struct statfs fs_info{};
     EXPECT_EQ(CapioClient::fstatfs(static_cast<int>(read_fd), &fs_info), 0);
@@ -252,7 +269,11 @@ TEST_F(LibCapioTest, WriteReadSeekAppendAndStatInsideCapioDir) {
         std::memset(pbuf, 0, sizeof(pbuf));
         ASSERT_EQ(CapioClient::preadv(static_cast<int>(read_fd), piov, 1, 0), 5);
         EXPECT_EQ(std::string(pbuf, 5), "hello");
+#ifndef __APPLE__
         EXPECT_EQ(CapioClient::syncFileRange(static_cast<int>(read_fd), 0, 0, 0), 0);
+#else
+        EXPECT_EQ(CapioClient::syncFileRange(static_cast<int>(read_fd), 0, 0, 0), -ENOSYS);
+#endif
     }
 
     char buf[32]{};
@@ -304,9 +325,18 @@ TEST_F(LibCapioTest, VectoredIoDescriptorsMetadataAndDirectories) {
     ASSERT_EQ(CapioClient::dup3(static_cast<int>(fd), target_dup3, O_CLOEXEC), target_dup3);
     EXPECT_TRUE(CapioClient::isCapioFd(target_dup3));
 
+#ifndef __APPLE__
     ASSERT_EQ(CapioClient::closeRange(static_cast<unsigned>(fcntl_dup),
                                       static_cast<unsigned>(target_dup3), 0),
               0);
+#else
+    EXPECT_EQ(CapioClient::closeRange(static_cast<unsigned>(fcntl_dup),
+                                      static_cast<unsigned>(target_dup3), 0),
+              -ENOSYS);
+    ASSERT_EQ(CapioClient::close(static_cast<int>(fcntl_dup)), 0);
+    ASSERT_EQ(CapioClient::close(target_dup2), 0);
+    ASSERT_EQ(CapioClient::close(target_dup3), 0);
+#endif
     EXPECT_FALSE(CapioClient::isCapioFd(static_cast<int>(fcntl_dup)));
     EXPECT_FALSE(CapioClient::isCapioFd(target_dup2));
     EXPECT_FALSE(CapioClient::isCapioFd(target_dup3));
@@ -376,16 +406,26 @@ TEST_F(LibCapioTest, VectoredIoDescriptorsMetadataAndDirectories) {
     char dent_buf[4096]{};
     const long nread =
         CapioClient::getdents64(static_cast<int>(dir_fd), dent_buf, sizeof(dent_buf));
+#ifndef __APPLE__
     ASSERT_GT(nread, 0);
-    bool found = false;
-    for (long pos = 0; pos < nread;) {
-        const auto *entry = reinterpret_cast<const linux_dirent64 *>(dent_buf + pos);
-        if (std::strcmp(entry->d_name, "vec_final.dat") == 0) {
-            found = true;
-        }
-        pos += entry->d_reclen;
+#else
+    if (CapioClient::isMemoryVariant()) {
+        ASSERT_GT(nread, 0);
+    } else {
+        EXPECT_EQ(nread, -ENOSYS);
     }
-    EXPECT_TRUE(found);
+#endif
+    if (nread > 0) {
+        bool found = false;
+        for (long pos = 0; pos < nread;) {
+            const auto *entry = reinterpret_cast<const linux_dirent64 *>(dent_buf + pos);
+            if (std::strcmp(entry->d_name, "vec_final.dat") == 0) {
+                found = true;
+            }
+            pos += entry->d_reclen;
+        }
+        EXPECT_TRUE(found);
+    }
     ASSERT_EQ(CapioClient::close(static_cast<int>(dir_fd)), 0);
 
     // getdents (32-bit dirent API)
@@ -449,6 +489,7 @@ TEST_F(LibCapioTest, CopySendfileSpliceIoctlAndOutsideOsFallbacks) {
 
     off_t in_off  = 0;
     off_t out_off = 0;
+#ifndef __APPLE__
     ASSERT_EQ(CapioClient::copyFileRange(static_cast<int>(sfd), &in_off, static_cast<int>(dfd),
                                          &out_off, payload.size(), 0),
               static_cast<long>(payload.size()));
@@ -458,6 +499,23 @@ TEST_F(LibCapioTest, CopySendfileSpliceIoctlAndOutsideOsFallbacks) {
     ASSERT_EQ(CapioClient::read(static_cast<int>(dfd), verify, sizeof(verify)),
               static_cast<long>(payload.size()));
     EXPECT_EQ(std::string(verify, payload.size()), payload);
+#else
+    if (CapioClient::isMemoryVariant()) {
+        ASSERT_EQ(CapioClient::copyFileRange(static_cast<int>(sfd), &in_off, static_cast<int>(dfd),
+                                             &out_off, payload.size(), 0),
+                  static_cast<long>(payload.size()));
+
+        char verify[32]{};
+        ASSERT_EQ(CapioClient::lseek(static_cast<int>(dfd), 0, SEEK_SET), 0);
+        ASSERT_EQ(CapioClient::read(static_cast<int>(dfd), verify, sizeof(verify)),
+                  static_cast<long>(payload.size()));
+        EXPECT_EQ(std::string(verify, payload.size()), payload);
+    } else {
+        EXPECT_EQ(CapioClient::copyFileRange(static_cast<int>(sfd), &in_off, static_cast<int>(dfd),
+                                             &out_off, payload.size(), 0),
+                  -ENOSYS);
+    }
+#endif
 
     // sendfile & splice on CAPIO descriptors return -EINVAL in memory mode
     if (CapioClient::isMemoryVariant()) {
@@ -468,8 +526,13 @@ TEST_F(LibCapioTest, CopySendfileSpliceIoctlAndOutsideOsFallbacks) {
                   -EINVAL);
     } else {
         off_t sf_in = 0;
+#ifndef __APPLE__
         EXPECT_EQ(CapioClient::sendfile(static_cast<int>(dfd), static_cast<int>(sfd), &sf_in, 4),
                   4);
+#else
+        EXPECT_EQ(CapioClient::sendfile(static_cast<int>(dfd), static_cast<int>(sfd), &sf_in, 4),
+                  -ENOSYS);
+#endif
     }
 
     ASSERT_EQ(CapioClient::close(static_cast<int>(sfd)), 0);

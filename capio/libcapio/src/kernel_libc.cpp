@@ -106,7 +106,7 @@ long Kernel::ftruncate(const int fd, const off64_t length) {
     return LibcResult::translate(::ftruncate(fd, length));
 }
 
-long Kernel::fdatasync(const int fd) { return LibcResult::translate(Platform::fdatasync(fd)); }
+long Kernel::fdatasync(const int fd) { return LibcResult::translate(::fdatasync(fd)); }
 
 long Kernel::fstat(const int fd, struct stat *info) {
     return LibcResult::translate(::fstat(fd, info));
@@ -191,7 +191,7 @@ long Kernel::getpid() { return static_cast<long>(::getpid()); }
 
 long Kernel::getppid() { return static_cast<long>(::getppid()); }
 
-long Kernel::gettid() { return Platform::gettid(); }
+long Kernel::gettid() { return ::syscall(SYS_gettid); }
 
 long Kernel::fork() { return LibcResult::translate(::fork()); }
 

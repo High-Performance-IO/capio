@@ -107,12 +107,14 @@ CPResult_t CapioMetadata::fchmod(const int fd, [[maybe_unused]] const mode_t mod
 }
 
 CPResult_t CapioMetadata::chown(const char *pathname, const uid_t uid, const gid_t gid) {
-    return changeMetadata(AT_FDCWD, pathname, 0, CAPIO_ATTRIBUTE_UNCHANGED, uid, gid);
+    return changeMetadata(AT_FDCWD, pathname, 0, static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED),
+                          uid, gid);
 }
 
 CPResult_t CapioMetadata::fchownat(const int dirfd, const char *pathname, const uid_t uid,
                                    const gid_t gid, const int flags) {
-    return changeMetadata(dirfd, pathname, flags, CAPIO_ATTRIBUTE_UNCHANGED, uid, gid);
+    return changeMetadata(dirfd, pathname, flags, static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED),
+                          uid, gid);
 }
 
 CPResult_t CapioMetadata::fchown(const int fd, [[maybe_unused]] const uid_t uid,
@@ -125,8 +127,10 @@ CPResult_t CapioMetadata::fchown(const int fd, [[maybe_unused]] const uid_t uid,
     }
 
     MEMORY_MODE({
-        return client_requests->setattr(fd, {}, CAPIO_ATTRIBUTE_UNCHANGED, uid, gid) < 0 ? -ENOENT
-                                                                                         : 0;
+        return client_requests->setattr(fd, {}, static_cast<mode_t>(CAPIO_ATTRIBUTE_UNCHANGED), uid,
+                                        gid) < 0
+                   ? -ENOENT
+                   : 0;
     })
     FS_MODE({
         // The kernel runs it, once the file is there
