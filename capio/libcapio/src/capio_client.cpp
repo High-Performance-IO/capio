@@ -134,6 +134,9 @@ class CapioClient::State {
             absolute = PathResolver::normalPath(PathResolver::capioDir() /
                                                 absolute.lexically_relative(given_capio_dir));
         }
+        if (!PathResolver::isCapioPath(absolute)) {
+            absolute = PathResolver::posixRealpath(absolute);
+        }
         if (!PathResolver::isCapioPath(absolute) || is_forbidden_path(absolute.native())) {
             return {};
         }
