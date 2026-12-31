@@ -4,25 +4,22 @@
  */
 #include "remote/wire_frame.hpp"
 
+#include "common/platform.hpp"
+
 #include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <utility>
 
 void WireFrame::write_u64(unsigned char *destination, const std::uint64_t value) {
-    std::uint64_t remaining = value;
-    for (int i = 7; i >= 0; --i) {
-        destination[i] = static_cast<unsigned char>(remaining);
-        remaining >>= 8;
-    }
+    const std::uint64_t big_endian = htobe64(value);
+    std::memcpy(destination, &big_endian, sizeof(big_endian));
 }
 
 std::uint64_t WireFrame::read_u64(const unsigned char *source) {
-    std::uint64_t value = 0;
-    for (int i = 0; i < 8; ++i) {
-        value = (value << 8) | source[i];
-    }
-    return value;
+    std::uint64_t big_endian = 0;
+    std::memcpy(&big_endian, source, sizeof(big_endian));
+    return be64toh(big_endian);
 }
 
 std::optional<WireFrame::Header> WireFrame::read_header(const unsigned char *const data,
