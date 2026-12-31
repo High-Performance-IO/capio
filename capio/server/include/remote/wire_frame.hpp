@@ -17,6 +17,16 @@
 /**
  * @brief Owns the bytes and payload offsets of one CAPIO server wire frame.
  *
+ * Wire frame layout:
+ * ```text
+ * +----------+---------------------+------------------+-----------------+----------------+
+ * | type     | request size (BE)   | file size (BE)   | request bytes   | file bytes     |
+ * +----------+---------------------+------------------+-----------------+----------------+
+ * | 1 byte   | 8 bytes             | 8 bytes          | request size    | file size      |
+ * +----------+---------------------+------------------+-----------------+----------------+
+ * \_________________ 17-byte header _________________/   optional when file size is zero
+ * ```
+ *
  * The wire header is one type byte followed by two unsigned 64-bit big-endian sizes. The request
  * bytes follow the header, and the optional file bytes follow the request. This class performs no
  * socket I/O and does not decide which peer or connection owns a frame. The backends use it to
