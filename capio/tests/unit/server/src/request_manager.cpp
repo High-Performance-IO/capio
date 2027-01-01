@@ -19,6 +19,7 @@
 
 extern Backend *backend;
 extern StorageManager *storage_manager;
+extern capiocl::engine::Engine *capio_cl_engine;
 
 TEST(ClientRequestManagerTest, EachRequestHasItsHandler) {
     for (int code = 0; code < CAPIO_NR_REQUESTS; ++code) {
@@ -57,6 +58,7 @@ class ClientRequestDispatchTest : public testing::Test {
     void TearDown() override {
         for (const auto &path : storage_manager->getPaths()) {
             if (std::find(paths_before.begin(), paths_before.end(), path) == paths_before.end()) {
+                home_node_service->forget(path, backend->get_node_name());
                 storage_manager->remove(path);
             }
         }
@@ -108,6 +110,98 @@ TEST_F(ClientRequestDispatchTest, MalformedRequestsWithValidatedParsersAreIgnore
         EXPECT_TRUE(ClientRequestManager::handle(code, "bad")) << "request " << code;
     }
     EXPECT_EQ(client.pending(), 0);
+}
+
+TEST_F(ClientRequestDispatchTest, ExclusiveCreateDistinguishesExistingAndNewFiles) {
+    TestClient client(6107);
+    const std::string path = "/request_manager_exclusive";
+    storage_manager->addFile(path, 0);
+
+    EXPECT_TRUE(ClientRequestManager::handle(CAPIO_REQUEST_CREATE_EXCLUSIVE,
+                                             request(client.tid, "3 420 " + path).c_str()));
+    EXPECT_EQ(client.reply(), 1);
+    storage_manager->remove(path);
+
+    EXPECT_TRUE(ClientRequestManager::handle(CAPIO_REQUEST_CREATE_EXCLUSIVE,
+                                             request(client.tid, "3 420 " + path).c_str()));
+    EXPECT_EQ(client.reply(), 0);
+    EXPECT_TRUE(storage_manager->tryGet(path).has_value());
+    EXPECT_EQ(storage_manager->getFileOffset(client.tid, 3), 0);
+    EXPECT_TRUE(client_manager->isProducer(client.tid, path));
+}
+
+TEST_F(ClientRequestDispatchTest, ExcludedPathsFallBackToTheKernel) {
+    TestClient client(6108);
+    const std::string path = "/request_manager_excluded";
+    capio_cl_engine->setFile(path);
+    capio_cl_engine->setExclude(path, true);
+
+    const auto expect_excluded = [&](const int code, const std::string &arguments) {
+        EXPECT_TRUE(ClientRequestManager::handle(code, request(client.tid, arguments).c_str()));
+        EXPECT_EQ(client.reply(), CAPIO_REPLY_EXCLUDED);
+    };
+    expect_excluded(CAPIO_REQUEST_ACCESS, path);
+    expect_excluded(CAPIO_REQUEST_CREATE, "3 420 " + path);
+    expect_excluded(CAPIO_REQUEST_CREATE_EXCLUSIVE, "3 420 " + path);
+    expect_excluded(CAPIO_REQUEST_OPEN, "3 " + path);
+    expect_excluded(CAPIO_REQUEST_UNLINK, path);
+    expect_excluded(CAPIO_REQUEST_RMDIR, path);
+    expect_excluded(CAPIO_REQUEST_SETATTR, "-1 420 0 0 " + path);
+
+    EXPECT_TRUE(
+        ClientRequestManager::handle(CAPIO_REQUEST_STAT, request(client.tid, path).c_str()));
+    const auto statbuf = client.statReply();
+    if (statbuf) {
+        EXPECT_EQ(statbuf->st_size, CAPIO_REPLY_EXCLUDED);
+    } else {
+        EXPECT_TRUE(false) << "no stat reply for an excluded path";
+    }
+
+    capio_cl_engine->setExclude(path, false);
+    capio_cl_engine->remove(path);
+}
+
+TEST_F(ClientRequestDispatchTest, SeekRequestsUpdateOffsetsAndReturnSparseOffsets) {
+    TestClient client(6109);
+    const std::string path = "/request_manager_seek";
+    auto &file             = storage_manager->addFile(path, 0);
+    file.insertSector(0, 100);
+    file.insertSector(200, 300);
+    storage_manager->addFileToTid(client.tid, 3, path, 0);
+
+    EXPECT_TRUE(
+        ClientRequestManager::handle(CAPIO_REQUEST_SEEK, request(client.tid, "3 50").c_str()));
+    EXPECT_EQ(client.reply(), 50);
+    EXPECT_EQ(storage_manager->getFileOffset(client.tid, 3), 50);
+
+    EXPECT_TRUE(ClientRequestManager::handle(CAPIO_REQUEST_SEEK_DATA,
+                                             request(client.tid, "3 150").c_str()));
+    EXPECT_EQ(client.reply(), 200);
+    EXPECT_EQ(storage_manager->getFileOffset(client.tid, 3), 200);
+
+    EXPECT_TRUE(ClientRequestManager::handle(CAPIO_REQUEST_SEEK_HOLE,
+                                             request(client.tid, "3 250").c_str()));
+    EXPECT_EQ(client.reply(), 300);
+    EXPECT_EQ(storage_manager->getFileOffset(client.tid, 3), 300);
+
+    EXPECT_TRUE(ClientRequestManager::handle(CAPIO_REQUEST_SEEK_DATA,
+                                             request(client.tid, "3 300").c_str()));
+    EXPECT_EQ(client.reply(), -1);
+    EXPECT_EQ(storage_manager->getFileOffset(client.tid, 3), 300);
+    EXPECT_TRUE(ClientRequestManager::handle(CAPIO_REQUEST_SEEK_HOLE,
+                                             request(client.tid, "3 300").c_str()));
+    EXPECT_EQ(client.reply(), -1);
+    EXPECT_EQ(storage_manager->getFileOffset(client.tid, 3), 300);
+
+    home_node_service->learn(path, backend->get_node_name());
+    EXPECT_TRUE(
+        ClientRequestManager::handle(CAPIO_REQUEST_SEEK_END, request(client.tid, "3").c_str()));
+    const auto statbuf = client.statReply();
+    if (statbuf) {
+        EXPECT_EQ(statbuf->st_size, 300);
+    } else {
+        EXPECT_TRUE(false) << "no stat reply for SEEK_END";
+    }
 }
 
 TEST_F(ClientRequestDispatchTest, TruncateRequestEmptiesFile) {
