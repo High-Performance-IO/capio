@@ -467,11 +467,27 @@ bool TailnetBackend::isConnected(const std::string &server) {
     return server == node_name || find_peer(server) != nullptr;
 }
 
-void TailnetBackend::send_frame(const unsigned char type, const char *message,
-                                const size_t message_len, const char *file, const size_t file_len,
-                                const std::string &target) {
-    auto frame =
-        WireFrame::encode(static_cast<WireFrame::Type>(type), message, message_len, file, file_len);
+size_t TailnetBackend::_validateRequest(const char *message, const int message_len,
+                                        const char *error_message) const {
+    if (message == nullptr || message_len <= 0 ||
+        static_cast<size_t>(message_len) > CAPIO_SERVER_REQUEST_MAX_SIZE) {
+        throw std::invalid_argument(error_message);
+    }
+    return static_cast<size_t>(message_len);
+}
+
+size_t TailnetBackend::_validateFile(const char *message, const int message_len, const char *shm,
+                                     const long int nbytes) const {
+    const size_t request_size =
+        _validateRequest(message, message_len, "Invalid tailnet request or file buffer");
+    if (nbytes < 0 || static_cast<uint64_t>(nbytes) > WireFrame::max_file_transfer_size ||
+        (nbytes != 0 && shm == nullptr)) {
+        throw std::invalid_argument("Invalid tailnet request or file buffer");
+    }
+    return request_size;
+}
+
+void TailnetBackend::send_frame(std::vector<unsigned char> frame, const std::string &target) {
     const std::lock_guard guard(lock);
     Connection *connection = find_peer(target);
     if (connection == nullptr) {
@@ -489,28 +505,32 @@ void TailnetBackend::send_frame(const unsigned char type, const char *message,
 
 void TailnetBackend::send_request(const char *message, const int message_len,
                                   const std::string &target) {
-    if (message == nullptr || message_len <= 0 ||
-        static_cast<size_t>(message_len) > CAPIO_SERVER_REQUEST_MAX_SIZE) {
-        throw std::invalid_argument("Invalid tailnet request");
-    }
-    send_frame(TYPE_REQUEST, message, static_cast<size_t>(message_len), nullptr, 0, target);
+    const size_t request_size = _validateRequest(message, message_len, "Invalid tailnet request");
+    send_frame(WireFrame::encode(WireFrame::Type::request, message, request_size, nullptr, 0),
+               target);
 }
 
 void TailnetBackend::send_file(const char *message, const int message_len, char *shm,
                                const long int nbytes, const std::string &target) {
-    if (message == nullptr || message_len <= 0 ||
-        static_cast<size_t>(message_len) > CAPIO_SERVER_REQUEST_MAX_SIZE || nbytes < 0 ||
-        static_cast<uint64_t>(nbytes) > WireFrame::max_file_transfer_size ||
-        (nbytes != 0 && shm == nullptr)) {
-        throw std::invalid_argument("Invalid tailnet request or file buffer");
-    }
-    send_frame(nbytes == 0 ? TYPE_REQUEST : TYPE_REQUEST_WITH_FILE, message,
-               static_cast<size_t>(message_len), nbytes == 0 ? nullptr : shm,
-               static_cast<size_t>(nbytes), target);
+    const size_t request_size = _validateFile(message, message_len, shm, nbytes);
+    send_frame(WireFrame::encode(
+                   nbytes == 0 ? WireFrame::Type::request : WireFrame::Type::request_with_file,
+                   message, request_size, nbytes == 0 ? nullptr : shm, static_cast<size_t>(nbytes)),
+               target);
 }
 
 long int TailnetBackend::max_file_transfer_size() const {
     return static_cast<long int>(WireFrame::max_file_transfer_size);
+}
+
+bool TailnetBackend::_pendingFileMatches(const std::string &source, const size_t file_size) const {
+    // Only the listening thread, which called read_next_request(), touches pending_file
+    return pending_file && pending_file->source == source && pending_file->file.size() == file_size;
+}
+
+void TailnetBackend::_copyPendingFile(char *shm) {
+    std::memcpy(shm, pending_file->file.data(), pending_file->file.size());
+    pending_file.reset();
 }
 
 void TailnetBackend::recv_file(char *shm, const long int bytes_expected,
@@ -518,13 +538,10 @@ void TailnetBackend::recv_file(char *shm, const long int bytes_expected,
     if (shm == nullptr || bytes_expected < 0) {
         throw std::invalid_argument("Invalid tailnet destination buffer");
     }
-    // Only the listening thread, which called read_next_request(), touches pending_file
-    if (!pending_file || pending_file->source != source ||
-        pending_file->file.size() != static_cast<size_t>(bytes_expected)) {
+    if (!_pendingFileMatches(source, static_cast<size_t>(bytes_expected))) {
         throw std::runtime_error("Tailnet file does not match the pending request");
     }
-    std::memcpy(shm, pending_file->file.data(), static_cast<size_t>(bytes_expected));
-    pending_file.reset();
+    _copyPendingFile(shm);
 }
 
 void TailnetBackend::connect_to(const std::string &target_token) {

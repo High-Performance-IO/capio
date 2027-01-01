@@ -242,26 +242,48 @@ TEST(MTCLBackendTest, TwoServersExchangeRequestsAndFiles) {
 }
 
 TEST(MTCLBackendTest, InvalidSendsAreRefused) {
-    EXPECT_EQ(run_in_child([] {
-                  MTCLBackend mtcl_backend("TCP", free_tcp_port(), 1000);
-                  char file[] = "data";
-                  EXPECT_THROW(mtcl_backend.send_request(nullptr, 4, PEER), std::invalid_argument);
-                  EXPECT_THROW(mtcl_backend.send_request("0002", 0, PEER), std::invalid_argument);
-                  EXPECT_THROW(mtcl_backend.send_file("0001", 4, nullptr, 4, PEER),
-                               std::invalid_argument);
-                  EXPECT_THROW(mtcl_backend.send_file("0001", 4, file, -1, PEER),
-                               std::invalid_argument);
-                  // To a server it is not connected to: dropped with a warning
-                  mtcl_backend.send_request("0002 lost", 9, PEER);
-                  mtcl_backend.send_file("0001 lost", 9, file, 4, PEER);
-                  // Tokens it cannot use, or of servers that connect to it instead
-                  mtcl_backend.connect_to("no-colons");
-                  mtcl_backend.connect_to("TCP:1234");
-                  mtcl_backend.connect_to("TCP:127.0.0.1:1|");
-                  mtcl_backend.connect_to("TCP:127.0.0.1:1|" + mtcl_backend.get_node_name());
-                  EXPECT_EQ(mtcl_backend.get_nodes().size(), 1);
-              }),
-              0);
+    EXPECT_EQ(
+        run_in_child([] {
+            MTCLBackend mtcl_backend("TCP", free_tcp_port(), 1000);
+            char file[]               = "data";
+            const auto expect_invalid = [](const auto &call, const char *message) {
+                try {
+                    call();
+                    ADD_FAILURE() << "expected std::invalid_argument";
+                } catch (const std::invalid_argument &error) {
+                    EXPECT_STREQ(error.what(), message);
+                }
+            };
+            expect_invalid([&] { mtcl_backend.send_request(nullptr, 4, PEER); },
+                           "Invalid MTCL request");
+            expect_invalid([&] { mtcl_backend.send_request("0002", 0, PEER); },
+                           "Invalid MTCL request");
+            expect_invalid(
+                [&] {
+                    mtcl_backend.send_request(
+                        "0002", static_cast<int>(CAPIO_SERVER_REQUEST_MAX_SIZE) + 1, PEER);
+                },
+                "Invalid MTCL request");
+            expect_invalid([&] { mtcl_backend.send_file("0001", 4, nullptr, 4, PEER); },
+                           "Invalid MTCL request or file buffer");
+            expect_invalid([&] { mtcl_backend.send_file("0001", 4, file, -1, PEER); },
+                           "Invalid MTCL request or file buffer");
+            expect_invalid(
+                [&] { mtcl_backend.send_file("0001", 4, file, 4L * 1024 * 1024 * 1024 + 1, PEER); },
+                "Invalid MTCL request or file buffer");
+            expect_invalid([&] { mtcl_backend.recv_file(file, -1, PEER); },
+                           "Invalid MTCL destination buffer");
+            // To a server it is not connected to: dropped with a warning
+            mtcl_backend.send_request("0002 lost", 9, PEER);
+            mtcl_backend.send_file("0001 lost", 9, file, 4, PEER);
+            // Tokens it cannot use, or of servers that connect to it instead
+            mtcl_backend.connect_to("no-colons");
+            mtcl_backend.connect_to("TCP:1234");
+            mtcl_backend.connect_to("TCP:127.0.0.1:1|");
+            mtcl_backend.connect_to("TCP:127.0.0.1:1|" + mtcl_backend.get_node_name());
+            EXPECT_EQ(mtcl_backend.get_nodes().size(), 1);
+        }),
+        0);
 }
 
 TEST(MTCLBackendTest, APortInUseIsRefused) {

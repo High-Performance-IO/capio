@@ -292,10 +292,33 @@ TEST(TailnetBackendTest, sendingToAnUnknownPeerIsIgnoredAndBadArgumentsThrow) {
     FakeTailnet network;
     NamedTailnetBackend a(network, "capio-a");
     const std::string request = "0001 x";
+    const auto expect_invalid = [](const auto &call, const char *message) {
+        try {
+            call();
+            ADD_FAILURE() << "expected std::invalid_argument";
+        } catch (const std::invalid_argument &error) {
+            EXPECT_STREQ(error.what(), message);
+        }
+    };
     EXPECT_NO_THROW(a.send_request(request.data(), static_cast<int>(request.size()), "nobody"));
-    EXPECT_THROW(a.send_request(nullptr, 5, "nobody"), std::invalid_argument);
-    EXPECT_THROW(a.send_request(request.data(), 0, "nobody"), std::invalid_argument);
-    EXPECT_THROW(a.send_file(request.data(), 6, nullptr, 10, "nobody"), std::invalid_argument);
+    expect_invalid([&] { a.send_request(nullptr, 5, "nobody"); }, "Invalid tailnet request");
+    expect_invalid([&] { a.send_request(request.data(), 0, "nobody"); }, "Invalid tailnet request");
+    expect_invalid(
+        [&] {
+            a.send_request(request.data(), static_cast<int>(CAPIO_SERVER_REQUEST_MAX_SIZE) + 1,
+                           "nobody");
+        },
+        "Invalid tailnet request");
+    expect_invalid([&] { a.send_file(request.data(), 6, nullptr, 10, "nobody"); },
+                   "Invalid tailnet request or file buffer");
+    char file[4];
+    expect_invalid([&] { a.send_file(request.data(), 6, file, -1, "nobody"); },
+                   "Invalid tailnet request or file buffer");
+    expect_invalid(
+        [&] { a.send_file(request.data(), 6, file, 4L * 1024 * 1024 * 1024 + 1, "nobody"); },
+        "Invalid tailnet request or file buffer");
+    EXPECT_NO_THROW(a.send_file(request.data(), 6, nullptr, 0, "nobody"));
+    expect_invalid([&] { a.recv_file(file, -1, "capio-b"); }, "Invalid tailnet destination buffer");
 }
 
 /*
