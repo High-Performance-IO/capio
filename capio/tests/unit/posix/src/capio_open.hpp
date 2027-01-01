@@ -381,12 +381,17 @@ TEST_F(CapioOpenTest, DescriptorControlsAndDuplication) {
 
     fd_table->addObject(9, std::make_shared<TestObject>());
     system_calls.results[SYS_fcntl] = 0;
-    system_calls.results[SYS_dup2]  = 9;
+#ifdef SYS_dup2
+    constexpr long dup_syscall = SYS_dup2;
+#else
+    constexpr long dup_syscall = SYS_dup3;
+#endif
+    system_calls.results[dup_syscall] = 9;
     EXPECT_EQ(CapioDescriptor::dupOnto(7, 9, 0, false).value_or(-999), 9);
     EXPECT_TRUE(fd_table->contains(9));
     EXPECT_FALSE(CapioDescriptor::dupOnto(7, 7, 0, false).has_value());
     EXPECT_FALSE(CapioDescriptor::dupOnto(99, 98, 0, false).has_value());
-    system_calls.results[SYS_dup2] = -EBADF;
+    system_calls.results[dup_syscall] = -EBADF;
     EXPECT_EQ(CapioDescriptor::dupOnto(7, 10, 0, false).value_or(-999), -EBADF);
 }
 
