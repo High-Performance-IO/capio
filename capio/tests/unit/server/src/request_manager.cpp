@@ -94,6 +94,22 @@ TEST_F(ClientRequestDispatchTest, ARequestGoesToItsHandler) {
     EXPECT_EQ(client.reply(), -1);
 }
 
+TEST_F(ClientRequestDispatchTest, MalformedRequestsWithValidatedParsersAreIgnored) {
+    TestClient client(6106);
+    const int codes[] = {
+        CAPIO_REQUEST_ACCESS,    CAPIO_REQUEST_CREATE,   CAPIO_REQUEST_CREATE_EXCLUSIVE,
+        CAPIO_REQUEST_OPEN,      CAPIO_REQUEST_TRUNCATE, CAPIO_REQUEST_CREATE_FS,
+        CAPIO_REQUEST_OPEN_FS,   CAPIO_REQUEST_MKDIR,    CAPIO_REQUEST_HANDSHAKE_NAMED,
+        CAPIO_REQUEST_UNLINK,    CAPIO_REQUEST_RMDIR,    CAPIO_REQUEST_RENAME,
+        CAPIO_REQUEST_RENAME_FS, CAPIO_REQUEST_READ_FS,  CAPIO_REQUEST_STAT,
+        CAPIO_REQUEST_SETATTR,   CAPIO_REQUEST_CONSENT};
+
+    for (const int code : codes) {
+        EXPECT_TRUE(ClientRequestManager::handle(code, "bad")) << "request " << code;
+    }
+    EXPECT_EQ(client.pending(), 0);
+}
+
 TEST_F(ClientRequestDispatchTest, TruncateRequestEmptiesFile) {
     TestClient client(6105);
     const std::string path = "/request_manager_truncate";
