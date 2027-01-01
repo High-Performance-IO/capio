@@ -230,6 +230,8 @@ TEST(FsStreamingStateTest, TestDirectoryCommitCountsVisibleEntries) {
     state.manager->noteNewEntry(second);
 
     EXPECT_TRUE(capio_cl_engine->isCommitted(directory));
+    state.manager->noteNewEntry(first); // a repeated notification after commit is ignored
+    EXPECT_TRUE(capio_cl_engine->isCommitted(directory));
     std::filesystem::remove_all(directory);
 }
 

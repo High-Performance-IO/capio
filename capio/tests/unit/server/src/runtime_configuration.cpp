@@ -133,6 +133,32 @@ capio:
     EXPECT_THROW(parse({"capio.polling.max_interval_ms=0"}), std::runtime_error);
 }
 
+TEST_F(RuntimeConfigurationTest, ExposesTailnetHeadscaleSettingsAndKindNames) {
+    const auto config = parse({"capio.discovery.config.headscale.tag=tag",
+                               "capio.backend.config.tailnet.hostname=tailnet.example",
+                               "capio.backend.config.tailnet.port=7602",
+                               "capio.backend.config.tailnet.state_dir=/tmp/capio-tailnet-state"});
+    EXPECT_EQ(config.getHeadscaleTag(), "tag");
+    EXPECT_EQ(config.getTailnetHostname(), "tailnet.example");
+    EXPECT_EQ(config.getTailnetPort(), 7602);
+    EXPECT_EQ(config.getTailnetStateDir(), "/tmp/capio-tailnet-state");
+
+    RuntimeConfigurationSchema schema;
+    EXPECT_EQ(schema.kindName(RuntimeConfigurationSchema::Kind::BOOL), "a boolean");
+    EXPECT_EQ(schema.kindName(RuntimeConfigurationSchema::Kind::INTEGER), "an integer");
+    EXPECT_EQ(schema.kindName(RuntimeConfigurationSchema::Kind::STRING), "a string");
+}
+
+TEST_F(RuntimeConfigurationTest, RejectsMismatchedValueTypes) {
+    RuntimeConfigurationSchema schema;
+    RuntimeConfigurationValidator validator(schema);
+    RuntimeConfigurationSchema::Values values;
+
+    EXPECT_THROW(validator.set(values, "capio.backend.config.mtcl.port", true, "test"),
+                 std::runtime_error);
+    EXPECT_TRUE(values.empty());
+}
+
 TEST_F(RuntimeConfigurationTest, ReadsEnvironment) {
     setenv("CAPIO_CACHE_LINES", "20", 1);
     setenv("CAPIO_CACHE_LINE_SIZE", "8192", 1);

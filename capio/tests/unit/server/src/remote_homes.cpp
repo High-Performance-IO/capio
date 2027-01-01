@@ -11,6 +11,7 @@
 #include "remote/handlers/stat.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/remote_replies.hpp"
+#include "storage/file/remote.hpp"
 #include "storage/manager.hpp"
 #include "test_backend.hpp"
 
@@ -79,6 +80,33 @@ class RemoteHomeTest : public testing::Test {
         return {reinterpret_cast<const char *>(&entry), sizeof(entry)};
     }
 };
+
+TEST_F(RemoteHomeTest, RemoteStatAndAttributeRequestsUseTheWireFormat) {
+    struct stat st{};
+    st.st_size = 4;
+    st.st_mode = S_IFREG | 0600;
+    st.st_uid  = getuid();
+    st.st_gid  = getgid();
+    serve_remote_stat_request(path, 7, st, PEER);
+    const auto stat_request = recording.message(0);
+    ASSERT_TRUE(stat_request.has_value());
+    EXPECT_EQ(stat_request->second, PEER);
+    EXPECT_EQ(stat_request->first.substr(0, 4), "0003");
+    EXPECT_NE(stat_request->first.find(" 7 4 "), std::string::npos);
+    EXPECT_EQ(stat_request->first.substr(stat_request->first.size() - path.size()), path);
+
+    open_file("", 0, false);
+    home_node_service->learn(path, PEER);
+    auto &file = storage_manager->get(path);
+    file.setAttributes(0600, getuid(), getgid());
+    file.commitOnTermination();
+    EXPECT_TRUE(file.isCommitted());
+
+    const auto attribute_request = recording.message(1);
+    ASSERT_TRUE(attribute_request.has_value());
+    EXPECT_EQ(attribute_request->second, PEER);
+    EXPECT_NE(attribute_request->first.find(path), std::string::npos);
+}
 
 TEST_F(RemoteHomeTest, AReadOfDataThisServerHasIsServedHere) {
     open_file("0123456789", 2, false);
@@ -322,6 +350,9 @@ TEST_F(RemoteHomeTest, ARequestToAServerAlreadyLostFailsAtOnceAndIsNotSent) {
     ASSERT_TRUE(statbuf.has_value());
     EXPECT_EQ(statbuf->st_size, CAPIO_REPLY_SERVER_LOST);
     unlink_handler((std::to_string(TID) + " " + path).c_str());
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
+    const std::filesystem::path remote_path = path;
+    CapioRemoteFile(remote_path, PEER).truncate(TID);
     EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
     handle_rename(TID, path, path + " new");
     EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
