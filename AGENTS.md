@@ -116,6 +116,10 @@ exceptions include free helpers in server `utils/common.hpp` and constructor-inj
   `src/read_cache.cpp`, `ConsentCache` uses `utils/consent_cache.hpp` and `src/consent_cache.cpp`,
   and `ReadCacheFS` uses `utils/read_cache_fs.hpp` and `src/read_cache_fs.cpp`. The `Cache` facade
   keeps the handler-facing API and owns all four implementations.
+- `FileDescriptorTable` keeps the in-memory descriptor operations and the exec-facing
+  `FileDescriptorTable(long)`/`createSnapshot()` facade. `FileDescriptorSnapshot` owns the snapshot
+  file format and `/dev/shm` serialization/I/O in `utils/file_descriptor_snapshot.hpp` and
+  `src/file_descriptor_snapshot.cpp`.
 - New headers use `#ifndef CAPIO_..._HPP` include guards, not `#pragma once`. Legacy nonconforming
   names and include guards are exceptions, not a pattern to copy.
 - The adapter, which registers the system calls, is in `syscall/` of the posix component, with the
