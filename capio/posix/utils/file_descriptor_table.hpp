@@ -48,64 +48,17 @@
  * only if the descriptor is not in the table.
  *
  * Across `execve(2)`, process memory is replaced while open descriptors survive. Before `exec`,
- * `createSnapshot()` serializes open `FileObject` entries into a `/dev/shm` snapshot file via
- * `Kernel` calls; the replacement image reconstructs its table via `FileDescriptorTable(long tid)`.
+ * `FileDescriptorSnapshot` serializes open `FileObject` entries into a `/dev/shm` snapshot file;
+ * the replacement image reconstructs its table via `FileDescriptorTable(long tid)`.
  */
 class FileDescriptorTable final {
+    friend class FileDescriptorSnapshot;
+
     /// @brief Descriptor number mapped to its `DescriptorObject` (`FileObject`, `CapioRing`, ...).
     std::unordered_map<int, std::shared_ptr<DescriptorObject>> _descriptors;
     /// @brief Normalized CAPIO path mapped to its open descriptor numbers.
     std::unordered_map<std::string, std::unordered_set<int>> _paths;
     std::vector<int> _closed_by_exec; ///< Descriptors present in the exec snapshot with `cloexec`.
-
-    /// @brief Header at the start of an `exec` descriptor snapshot in `/dev/shm`.
-    struct SnapshotHeader {
-        size_t count; ///< Number of `SnapshotEntry` records following this header.
-    };
-
-    /// @brief Serialized `FileObject` record stored in an `exec` descriptor snapshot.
-    struct SnapshotEntry {
-        int fd;              ///< Descriptor number.
-        int copy_of;         ///< First entry index sharing this offset (`dup`), or own index.
-        off64_t offset;      ///< File offset at the time of `exec`.
-        off64_t size;        ///< File size recorded when the descriptor was opened.
-        int flags;           ///< Status flags and access mode (`F_GETFL`).
-        bool cloexec;        ///< Whether the descriptor was marked close-on-exec.
-        char path[PATH_MAX]; ///< NUL-terminated normalized CAPIO path.
-    };
-
-    /**
-     * @brief Build the `/dev/shm` snapshot file path for a process.
-     *
-     * @param tid Thread/process identifier of the process calling `exec`.
-     * @return Full path to the snapshot file (`SHM_SNAPSHOT_PREFIX` + @p tid).
-     */
-    static std::string snapshotPath(long tid);
-
-    /**
-     * @brief Compute the serialized byte size of a snapshot holding @p count entries.
-     *
-     * @param count Number of `SnapshotEntry` records.
-     * @return Total size in bytes (`sizeof(SnapshotHeader) + count * sizeof(SnapshotEntry)`).
-     */
-    static size_t snapshotLength(size_t count);
-
-    /**
-     * @brief Memory-map an open snapshot file via `Kernel::mmap()`.
-     *
-     * @param fd File descriptor of the snapshot file.
-     * @param length Number of bytes to map.
-     * @param protection Memory protection flags (`PROT_READ` or `PROT_READ | PROT_WRITE`).
-     * @return Pointer to the mapped region, or `nullptr` if `Kernel::mmap()` fails.
-     */
-    static void *mapSnapshot(long fd, size_t length, int protection);
-
-    /**
-     * @brief Unlink a snapshot file via `Kernel::unlinkAt()`.
-     *
-     * @param path Path of the snapshot file to remove.
-     */
-    static void removeSnapshot(const std::string &path);
 
     /**
      * @brief Return the process-wide `std::shared_mutex` protecting descriptor table operations.
