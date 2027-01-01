@@ -5,8 +5,11 @@
 #include "common/env.hpp"
 
 #include <chrono>
+#include <climits>
 #include <dirent.h>
 #include <fcntl.h>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <sys/uio.h>
@@ -276,6 +279,107 @@ TEST_F(CapioCoverageTest, AccessHandlesServerRepliesAndPathFallbacks) {
     EXPECT_FALSE(result.has_value());
     EXPECT_FALSE(CapioStat::faccessat(AT_FDCWD, "/tmp/capio_access_outside", F_OK, 0).has_value());
     EXPECT_FALSE(CapioStat::faccessat(999999, "relative", F_OK, 0).has_value());
+}
+
+TEST_F(CapioCoverageTest, SyscallAdapterForwardsHostFilesToKernel) {
+    DISABLE_LOGGER();
+    auto base       = std::filesystem::temp_directory_path();
+    const auto name = "capio_adapter_host_" + std::to_string(getpid());
+    if (PathResolver::isCapioPath(base / name)) {
+        base = "/var/tmp";
+    }
+    if (PathResolver::isCapioPath(base / name)) {
+        base = "/dev/shm";
+    }
+    if (PathResolver::isCapioPath(base / name)) {
+        GTEST_SKIP() << "No writable temporary directory outside CAPIO_DIR";
+    }
+    base /= name;
+    std::filesystem::remove_all(base);
+    ASSERT_TRUE(std::filesystem::create_directory(base));
+
+    const auto file      = base / "file";
+    const auto other     = base / "other";
+    const auto new_file  = base / "new-file";
+    const auto renamed   = base / "renamed";
+    const auto directory = base / "directory";
+    std::ofstream(file) << "x";
+    std::ofstream{other};
+    ASSERT_TRUE(std::filesystem::create_directory(directory));
+
+    const int input  = ::open(file.c_str(), O_RDONLY);
+    const int output = ::open(other.c_str(), O_RDWR);
+    const int dirfd  = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY);
+    ASSERT_GE(input, 0);
+    ASSERT_GE(output, 0);
+    ASSERT_GE(dirfd, 0);
+    process_state->setCurrentDir(base);
+
+    const auto rawPath = [](const std::filesystem::path &path) {
+        return reinterpret_cast<long>(path.c_str());
+    };
+    const auto expectKernel = [](const CPResult_t &result) { EXPECT_FALSE(result.has_value()); };
+    char buffer[16]{};
+    char cwd[PATH_MAX]{};
+    struct iovec iov = {buffer, sizeof(buffer)};
+
+    expectKernel(CapioSyscallAdapter::access(rawPath(file), F_OK, 0, 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::chmod(rawPath(file), 0600, 0, 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::fchmodat(AT_FDCWD, rawPath(file), 0600, 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::fchmod(output, 0600, 0, 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::fchown(output, getuid(), getgid(), 0, 0, 0));
+
+    expectKernel(CapioSyscallAdapter::closeRange(input, input, 0, 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::copyFileRange(input, 0, output, 0, 1, 0));
+    expectKernel(CapioSyscallAdapter::splice(input, 0, output, 1, 0, 0));
+    expectKernel(CapioSyscallAdapter::sendfile(output, input, 0, 1, 0, 0));
+    expectKernel(CapioSyscallAdapter::dup(input, 0, 0, 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::dup2(input, output, 0, 0, 0, 0));
+
+    expectKernel(CapioSyscallAdapter::getcwd(reinterpret_cast<long>(cwd), sizeof(cwd), 0, 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::mkdir(rawPath(base / "new-directory"), 0700, 0, 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::rmdir(rawPath(directory), 0, 0, 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::unlink(rawPath(other), 0, 0, 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::rename(rawPath(file), rawPath(renamed), 0, 0, 0, 0));
+    expectKernel(
+        CapioSyscallAdapter::renameAt2(AT_FDCWD, rawPath(file), AT_FDCWD, rawPath(renamed), 0, 0));
+    expectKernel(CapioSyscallAdapter::creat(rawPath(new_file), 0600, 0, 0, 0, 0));
+
+    expectKernel(
+        CapioSyscallAdapter::read(input, reinterpret_cast<long>(buffer), sizeof(buffer), 0, 0, 0));
+    expectKernel(
+        CapioSyscallAdapter::pread(input, reinterpret_cast<long>(buffer), sizeof(buffer), 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::preadv(input, reinterpret_cast<long>(&iov), 1, 0, 0, 0));
+    expectKernel(CapioSyscallAdapter::write(output, reinterpret_cast<long>(buffer), sizeof(buffer),
+                                            0, 0, 0));
+
+    const auto previous = std::filesystem::current_path();
+    EXPECT_EQ(CapioSyscallAdapter::chdir(rawPath(base), 0, 0, 0, 0, 0).value_or(-999), 0);
+    EXPECT_EQ(CapioSyscallAdapter::fchdir(dirfd, 0, 0, 0, 0, 0).value_or(-999), 0);
+    EXPECT_EQ(::chdir(previous.c_str()), 0);
+    process_state->setCurrentDir(previous);
+
+    const auto mask = ::umask(0);
+    ::umask(mask);
+    EXPECT_EQ(CapioSyscallAdapter::umask(mask, 0, 0, 0, 0, 0).value_or(-999),
+              static_cast<long>(mask));
+
+    ::close(input);
+    ::close(output);
+    ::close(dirfd);
+    std::filesystem::remove_all(base);
+}
+
+TEST(CapioSyscallAdapterTest, BuildsDispatchTable) {
+    const auto table = CapioSyscallAdapter::buildSyscallTable();
+    ASSERT_FALSE(table.empty());
+#ifdef SYS_read
+    EXPECT_FALSE(CapioSyscallAdapter::isNotHandled(table[SYS_read]));
+#endif
+#ifdef SYS_getpid
+    EXPECT_TRUE(CapioSyscallAdapter::isNotHandled(table[SYS_getpid]));
+    EXPECT_FALSE(table[SYS_getpid](0, 0, 0, 0, 0, 0).has_value());
+#endif
 }
 
 TEST_F(CapioCoverageTest, SyscallAdapterHandlesKernelFallbacks) {
