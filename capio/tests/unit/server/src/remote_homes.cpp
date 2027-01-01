@@ -467,3 +467,32 @@ TEST_F(RemoteHomeTest, ADirectoryWaitRejectsAFileRenamedAway) {
     home_node_service->forget(renamed, PEER);
     home_node_service->forget(renamed, backend->get_node_name());
 }
+
+TEST_F(RemoteHomeTest, MalformedRemoteRequestsAreIgnored) {
+    const auto request = [](const std::string &content) {
+        return RemoteRequest(content, std::string(PEER));
+    };
+
+    remote_location_query_handler(request("not a query"));
+    remote_location_answer_handler(request("not an answer"));
+    remote_location_forget_handler(request("/not a known home"));
+
+    remote_unlink_handler(request("not an unlink"));
+    remote_unlink_reply_handler(request("not an unlink reply"));
+    remote_unlink_reply_handler(request("999999 0"));
+
+    remote_truncate_handler(request("not a truncate"));
+    remote_truncate_reply_handler(request("not a truncate reply"));
+    remote_truncate_reply_handler(request("999999 0"));
+
+    remote_rename_handler(request("not a rename"));
+    remote_rename_handler(request("1 100 short"));
+    remote_rename_reply_handler(request("not a rename reply"));
+    remote_rename_reply_handler(request("999999 0 0"));
+
+    remote_write_handler(request("not a write"));
+    remote_close_handler(request(path + " missing"));
+
+    EXPECT_EQ(recording.count(), 0);
+    EXPECT_EQ(client.reply(std::chrono::milliseconds(50)), std::nullopt);
+}
