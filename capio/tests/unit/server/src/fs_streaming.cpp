@@ -216,14 +216,18 @@ TEST(FsStreamingStateTest, TestDirectoryCommitCountsVisibleEntries) {
                            ("capio_fs_manager_entries_" + std::to_string(::getpid()));
     std::filesystem::remove_all(directory);
     ASSERT_TRUE(std::filesystem::create_directory(directory));
-    const auto file = directory / "visible";
-    std::ofstream(file) << "data";
+    const auto first  = directory / "first";
+    const auto second = directory / "second";
+    std::ofstream(first) << "data";
+    std::ofstream(second) << "data";
 
     capio_cl_engine->newFile(directory);
     capio_cl_engine->setCommitRule(directory, capiocl::commitRules::ON_N_FILES);
-    capio_cl_engine->setDirectoryFileCount(directory, 1);
-    state.manager->noteNewEntry(file);
-    state.manager->noteNewEntry(file);
+    capio_cl_engine->setDirectoryFileCount(directory, 2);
+    state.manager->noteNewEntry(first);
+    state.manager->noteNewEntry(first);
+    EXPECT_FALSE(capio_cl_engine->isCommitted(directory));
+    state.manager->noteNewEntry(second);
 
     EXPECT_TRUE(capio_cl_engine->isCommitted(directory));
     std::filesystem::remove_all(directory);
