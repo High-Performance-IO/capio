@@ -45,9 +45,8 @@ when it writes or changes code. The file is a work in progress: it grows as more
 ## Classes
 
 These rules govern new code; they are not a claim that the whole tree already complies. Legacy
-exceptions include free helpers in server `utils/common.hpp`, constructor-injected `HomeNodeService`
-configuration, and grouped classes in posix `utils/cache.hpp`; legacy names and include guards may
-also differ.
+exceptions include free helpers in server `utils/common.hpp` and constructor-injected
+`HomeNodeService` configuration; legacy names and include guards may also differ.
 
 - Avoid free functions: everything is a member of a class, and the execution is the interaction of
   those classes. A free function is added only when it cannot be a member, and the pull request
@@ -112,6 +111,11 @@ also differ.
   header of a class that handles system calls is in `handlers/`, that of any other class in
   `utils/`, and the source file is in `src/`, which CMake collects with a glob. The file is named
   after the class in snake case (`CapioClose` is `capio_close.hpp` and `capio_close.cpp`).
+- The POSIX per-thread caches are split by responsibility: `WriteCache` uses
+  `utils/write_cache.hpp` and `src/write_cache.cpp`, `ReadCache` uses `utils/read_cache.hpp` and
+  `src/read_cache.cpp`, `ConsentCache` uses `utils/consent_cache.hpp` and `src/consent_cache.cpp`,
+  and `ReadCacheFS` uses `utils/read_cache_fs.hpp` and `src/read_cache_fs.cpp`. The `Cache` facade
+  keeps the handler-facing API and owns all four implementations.
 - New headers use `#ifndef CAPIO_..._HPP` include guards, not `#pragma once`. Legacy nonconforming
   names and include guards are exceptions, not a pattern to copy.
 - The adapter, which registers the system calls, is in `syscall/` of the posix component, with the
