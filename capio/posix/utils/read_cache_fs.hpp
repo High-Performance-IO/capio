@@ -9,6 +9,8 @@
 #include <sys/types.h>
 #include <unordered_map>
 
+#include "common/platform.hpp"
+
 /**
  * @brief FS-variant cache tracking how many bytes of each CAPIO file are confirmed readable on
  * the underlying file system, as well as directories the kernel may list directly.

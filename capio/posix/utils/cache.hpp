@@ -9,6 +9,7 @@
 #include <string>
 #include <sys/types.h>
 
+#include "common/platform.hpp"
 #include "utils/consent_cache.hpp"
 #include "utils/read_cache.hpp"
 #include "utils/read_cache_fs.hpp"

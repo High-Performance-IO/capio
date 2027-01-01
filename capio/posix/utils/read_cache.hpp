@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <sys/types.h>
 
+#include "common/platform.hpp"
 #include "utils/write_cache.hpp"
 
 /**
