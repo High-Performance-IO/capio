@@ -37,6 +37,7 @@ TEST(FdTableTest, DuplicatesShareTheFileOffsetAndCanBeRemoved) {
     table.removeFromTid(100, 3);
     EXPECT_TRUE(table.getPath(100, 3).empty());
     EXPECT_EQ(table.getFileDescriptors(100), std::vector<int>{4});
+    EXPECT_TRUE(table.getPath(999, 3).empty());
 }
 
 TEST(FsFdTableTest, CopiesAndRemovesProcessDescriptors) {
@@ -51,6 +52,7 @@ TEST(FsFdTableTest, CopiesAndRemovesProcessDescriptors) {
     EXPECT_EQ(*removed, "/file");
     EXPECT_FALSE(table.owns(100, 3));
     EXPECT_EQ(table.getPath(100, 3), "");
+    EXPECT_EQ(table.remove(100, 3), std::nullopt);
     EXPECT_TRUE(table.hasProcess(100));
     ASSERT_TRUE(table.remove(100, 4).has_value());
     EXPECT_FALSE(table.hasProcess(100));

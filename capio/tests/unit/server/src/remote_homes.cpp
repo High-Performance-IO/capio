@@ -11,6 +11,7 @@
 #include "remote/handlers/stat.hpp"
 #include "remote/home_node_service.hpp"
 #include "remote/remote_replies.hpp"
+#include "storage/file/remote.hpp"
 #include "storage/manager.hpp"
 #include "test_backend.hpp"
 
@@ -79,6 +80,33 @@ class RemoteHomeTest : public testing::Test {
         return {reinterpret_cast<const char *>(&entry), sizeof(entry)};
     }
 };
+
+TEST_F(RemoteHomeTest, RemoteStatAndAttributeRequestsUseTheWireFormat) {
+    struct stat st{};
+    st.st_size = 4;
+    st.st_mode = S_IFREG | 0600;
+    st.st_uid  = getuid();
+    st.st_gid  = getgid();
+    serve_remote_stat_request(path, 7, st, PEER);
+    const auto stat_request = recording.message(0);
+    ASSERT_TRUE(stat_request.has_value());
+    EXPECT_EQ(stat_request->second, PEER);
+    EXPECT_EQ(stat_request->first.substr(0, 4), "0003");
+    EXPECT_NE(stat_request->first.find(" 7 4 "), std::string::npos);
+    EXPECT_EQ(stat_request->first.substr(stat_request->first.size() - path.size()), path);
+
+    open_file("", 0, false);
+    home_node_service->learn(path, PEER);
+    auto &file = storage_manager->get(path);
+    file.setAttributes(0600, getuid(), getgid());
+    file.commitOnTermination();
+    EXPECT_TRUE(file.isCommitted());
+
+    const auto attribute_request = recording.message(1);
+    ASSERT_TRUE(attribute_request.has_value());
+    EXPECT_EQ(attribute_request->second, PEER);
+    EXPECT_NE(attribute_request->first.find(path), std::string::npos);
+}
 
 TEST_F(RemoteHomeTest, AReadOfDataThisServerHasIsServedHere) {
     open_file("0123456789", 2, false);
@@ -323,6 +351,9 @@ TEST_F(RemoteHomeTest, ARequestToAServerAlreadyLostFailsAtOnceAndIsNotSent) {
     EXPECT_EQ(statbuf->st_size, CAPIO_REPLY_SERVER_LOST);
     unlink_handler((std::to_string(TID) + " " + path).c_str());
     EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
+    const std::filesystem::path remote_path = path;
+    CapioRemoteFile(remote_path, PEER).truncate(TID);
+    EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
     handle_rename(TID, path, path + " new");
     EXPECT_EQ(client.reply(), CAPIO_REPLY_SERVER_LOST);
     EXPECT_EQ(recording.count(), 0);
@@ -466,4 +497,33 @@ TEST_F(RemoteHomeTest, ADirectoryWaitRejectsAFileRenamedAway) {
     storage_manager->remove(renamed);
     home_node_service->forget(renamed, PEER);
     home_node_service->forget(renamed, backend->get_node_name());
+}
+
+TEST_F(RemoteHomeTest, MalformedRemoteRequestsAreIgnored) {
+    const auto request = [](const std::string &content) {
+        return RemoteRequest(content, std::string(PEER));
+    };
+
+    remote_location_query_handler(request("not a query"));
+    remote_location_answer_handler(request("not an answer"));
+    remote_location_forget_handler(request("/not a known home"));
+
+    remote_unlink_handler(request("not an unlink"));
+    remote_unlink_reply_handler(request("not an unlink reply"));
+    remote_unlink_reply_handler(request("999999 0"));
+
+    remote_truncate_handler(request("not a truncate"));
+    remote_truncate_reply_handler(request("not a truncate reply"));
+    remote_truncate_reply_handler(request("999999 0"));
+
+    remote_rename_handler(request("not a rename"));
+    remote_rename_handler(request("1 100 short"));
+    remote_rename_reply_handler(request("not a rename reply"));
+    remote_rename_reply_handler(request("999999 0 0"));
+
+    remote_write_handler(request("not a write"));
+    remote_close_handler(request(path + " missing"));
+
+    EXPECT_EQ(recording.count(), 0);
+    EXPECT_EQ(client.reply(std::chrono::milliseconds(50)), std::nullopt);
 }

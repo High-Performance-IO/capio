@@ -30,6 +30,7 @@ TEST(ServerTest, TestInsertSingleSector) {
 TEST(ServerTest, TestBufferAllocation) {
     CapioFile c_file;
     EXPECT_TRUE(c_file.bufferToAllocate());
+    EXPECT_FALSE(c_file.hasDirectoryEntry("entry"));
     c_file.createBuffer("test.dat", true);
     EXPECT_FALSE(c_file.bufferToAllocate());
     EXPECT_EQ(c_file.getBufSize(), 0);

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstring>
 #include <list>
 #include <string>
 #include <thread>
@@ -40,6 +41,17 @@ void send_integers(const std::string &name, const int count) {
         EXPECT_EQ(received, i);
     }
     thread.join();
+}
+
+/// @brief Check a transfer with a final partial slot for one queue element type.
+template <typename T> void check_partial_transfer(const std::string &name) {
+    CircularBuffer<T> queue(name, 2, 4, "test");
+    std::array<T, 8> sent{};
+    std::array<T, 8> received{};
+    std::memcpy(sent.data(), "abcdef", 6);
+    queue.write(sent.data(), 6);
+    queue.read(received.data(), 6);
+    EXPECT_EQ(std::memcmp(sent.data(), received.data(), 6), 0);
 }
 
 } // namespace
@@ -106,4 +118,24 @@ TEST(QueueTest, NothingIsLostWithSeveralProducers) {
         producer.join();
     }
     EXPECT_EQ(sum, PRODUCERS * (static_cast<long>(COUNT) * (COUNT - 1) / 2));
+}
+
+TEST(QueueTest, DirectSlotsAndPartialTransfersPreserveBytes) {
+    const std::string name = queue_name("direct_partial");
+    SPSCQueue queue(name, 2, 4, "test");
+
+    char *reserved = queue.reserve();
+    std::memcpy(reserved, "abcd", 4);
+    char *fetched = queue.fetch();
+    EXPECT_EQ(std::string(fetched, 4), "abcd");
+
+    constexpr std::array<char, 6> sent{'a', 'b', 'c', 'd', 'e', 'f'};
+    queue.write(sent.data(), sent.size());
+    std::array<char, 6> received{};
+    queue.read(received.data(), received.size());
+    EXPECT_EQ(received, sent);
+
+    check_partial_transfer<char>(queue_name("partial_char"));
+    check_partial_transfer<int>(queue_name("partial_int"));
+    check_partial_transfer<long>(queue_name("partial_long"));
 }
