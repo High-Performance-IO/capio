@@ -296,6 +296,130 @@ TEST_F(CapioCoverageTest, AccessHandlesServerRepliesAndPathFallbacks) {
     EXPECT_FALSE(CapioStat::faccessat(999999, "relative", F_OK, 0).has_value());
 }
 
+TEST_F(CapioCoverageTest, StatAtResolvesPathsAndDirectoryDescriptors) {
+    DISABLE_LOGGER();
+    const auto capio   = PathResolver::capioDir();
+    const auto outside = outsideDirectory();
+    ASSERT_FALSE(outside.empty());
+
+    struct stat file{};
+    file.st_mode = S_IFREG | 0600;
+    file.st_size = 5000;
+    struct stat out{};
+    struct statx statx{};
+
+    process_state->setCurrentDir(outside);
+    EXPECT_FALSE(CapioStat::stat("/proc/self/status", &out).has_value());
+    EXPECT_EQ(CapioStat::stat("missing", &out).value_or(-999), -ENOENT);
+    EXPECT_EQ(CapioStat::fstatat(AT_FDCWD, "missing", &out, 0).value_or(-999), -ENOENT);
+    EXPECT_FALSE(CapioStat::fstatat(AT_FDCWD, "/proc/self/status", &out, 0).has_value());
+    EXPECT_FALSE(CapioStat::fstatat(999999, "missing", &out, 0).has_value());
+    EXPECT_EQ(CapioStat::statx(AT_FDCWD, "missing", 0, STATX_BASIC_STATS, &statx).value_or(-999),
+              -ENOENT);
+    EXPECT_FALSE(CapioStat::statx(999999, "missing", 0, STATX_BASIC_STATS, &statx).has_value());
+    EXPECT_FALSE(CapioStat::faccessat(AT_FDCWD, "/proc/self/status", F_OK, 0).has_value());
+    EXPECT_EQ(CapioStat::faccessat(AT_FDCWD, "missing", F_OK, 0).value_or(-999), -ENOENT);
+
+    const auto directory = outside / ("capio_stat_at_" + std::to_string(getpid()));
+    std::filesystem::remove_all(directory);
+    ASSERT_TRUE(std::filesystem::create_directory(directory));
+    const int dirfd = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY);
+    ASSERT_GE(dirfd, 0);
+    fd_table->add(dirfd, (capio / "directory").native(), 0, 0, O_RDONLY | O_DIRECTORY, false);
+    process_state->setCurrentDir(capio);
+
+    const auto statReply = [&file](int) { writeStatReply(file); };
+    auto result =
+        withReplies(1, statReply, [&] { return CapioStat::fstatat(AT_FDCWD, "file", &out, 0); });
+    EXPECT_EQ(result.value_or(-999), 0);
+    result = withReplies(1, statReply, [&] { return CapioStat::fstatat(dirfd, "file", &out, 0); });
+    EXPECT_EQ(result.value_or(-999), 0);
+    result = withReplies(1, statReply, [&] {
+        return CapioStat::statx(AT_FDCWD, "file", 0, STATX_BASIC_STATS, &statx);
+    });
+    EXPECT_EQ(result.value_or(-999), 0);
+    result = withReplies(1, statReply, [&] {
+        return CapioStat::statx(dirfd, "file", 0, STATX_BASIC_STATS, &statx);
+    });
+    EXPECT_EQ(result.value_or(-999), 0);
+    result = withReplies(
+        1, [](int) { writeReply(0); },
+        [&] { return CapioStat::faccessat(dirfd, "file", F_OK, 0); });
+    EXPECT_EQ(result.value_or(-999), 0);
+
+    result = withReplies(
+        1, statReply, [&] { return CapioStat::fstatat(AT_FDCWD, nullptr, &out, AT_EMPTY_PATH); });
+    EXPECT_EQ(result.value_or(-999), 0);
+    result = withReplies(1, statReply,
+                         [&] { return CapioStat::fstatat(dirfd, nullptr, &out, AT_EMPTY_PATH); });
+    EXPECT_EQ(result.value_or(-999), 0);
+    result = withReplies(1, statReply, [&] {
+        return CapioStat::statx(AT_FDCWD, nullptr, AT_EMPTY_PATH, STATX_BASIC_STATS, &statx);
+    });
+    EXPECT_EQ(result.value_or(-999), 0);
+    result = withReplies(1, statReply, [&] {
+        return CapioStat::statx(dirfd, nullptr, AT_EMPTY_PATH, STATX_BASIC_STATS, &statx);
+    });
+    EXPECT_EQ(result.value_or(-999), 0);
+    EXPECT_FALSE(
+        CapioStat::statx(999999, nullptr, AT_EMPTY_PATH, STATX_BASIC_STATS, &statx).has_value());
+
+    ::close(dirfd);
+    std::filesystem::remove_all(directory);
+}
+
+TEST_F(CapioCoverageTest, DirectoryAndMetadataHandleFallbacks) {
+    DISABLE_LOGGER();
+    const auto capio   = PathResolver::capioDir();
+    const auto outside = outsideDirectory();
+    ASSERT_FALSE(outside.empty());
+
+    EXPECT_FALSE(CapioMetadata::chmod("/proc/self/status", 0600).has_value());
+    EXPECT_FALSE(CapioMetadata::fchmodat(999999, "relative", 0600).has_value());
+    EXPECT_FALSE(
+        CapioMetadata::fchownat(999999, "", getuid(), getgid(), AT_EMPTY_PATH).has_value());
+
+    const auto metadata = (capio / "metadata").native();
+    off_t response      = CAPIO_REPLY_EXCLUDED;
+    auto result         = withReplies(
+        1, [&response](int) { writeReply(response); },
+        [&] { return CapioMetadata::chmod(metadata.c_str(), 0600); });
+    EXPECT_FALSE(result.has_value());
+    response = -1;
+    result   = withReplies(
+        1, [&response](int) { writeReply(response); },
+        [&] { return CapioMetadata::chmod(metadata.c_str(), 0600); });
+    EXPECT_EQ(result.value_or(-999), -ENOENT);
+
+    EXPECT_FALSE(CapioDirectory::mkdir("/proc/self/status", 0700).has_value());
+    EXPECT_FALSE(CapioDirectory::rmdir("/proc/self/status").has_value());
+    EXPECT_FALSE(CapioDirectory::unlink("/proc/self/status").has_value());
+    EXPECT_FALSE(CapioDirectory::chdir("/proc/self/status").has_value());
+
+    process_state->setCurrentDir(outside);
+    EXPECT_FALSE(CapioDirectory::mkdir("missing", 0700).has_value());
+    EXPECT_FALSE(CapioDirectory::rmdir("missing").has_value());
+    EXPECT_FALSE(CapioDirectory::unlink("missing").has_value());
+    EXPECT_LT(CapioDirectory::chdir("missing").value_or(0), 0);
+    EXPECT_FALSE(CapioDirectory::mkdirAt(999999, "missing", 0700).has_value());
+    EXPECT_FALSE(CapioDirectory::unlinkAt(999999, "missing", 0).has_value());
+
+    process_state->setCurrentDir(capio);
+    char cwd[PATH_MAX];
+    EXPECT_EQ(CapioDirectory::getcwd(cwd, 1).value_or(-999), -ERANGE);
+
+    response = CAPIO_REPLY_EXCLUDED;
+    result   = withReplies(
+        1, [&response](int) { writeReply(response); },
+        [&] { return CapioDirectory::rmdir((capio / "excluded").native()); });
+    EXPECT_FALSE(result.has_value());
+    response = 2;
+    result   = withReplies(
+        1, [&response](int) { writeReply(response); },
+        [&] { return CapioDirectory::rmdir((capio / "missing").native()); });
+    EXPECT_EQ(result.value_or(-999), -ENOENT);
+}
+
 TEST_F(CapioCoverageTest, SyscallAdapterForwardsHostFilesToKernel) {
     DISABLE_LOGGER();
     auto base       = std::filesystem::temp_directory_path();
