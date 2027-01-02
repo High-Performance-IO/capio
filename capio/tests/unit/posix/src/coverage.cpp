@@ -26,6 +26,7 @@
 #include "handlers/capio_write.hpp"
 #include "syscall/capio_syscall_adapter.hpp"
 #include "test_client_requests.hpp"
+#include "utils/kernel.hpp"
 #include "utils/path_resolver.hpp"
 #include "utils/process_state.hpp"
 #include "utils/thread_context.hpp"
@@ -507,6 +508,55 @@ TEST_F(CapioCoverageTest, SyscallAdapterForwardsHostFilesToKernel) {
     ::close(output);
     ::close(dirfd);
     std::filesystem::remove_all(base);
+}
+
+TEST_F(CapioCoverageTest, KernelWrappersUseValidHostFiles) {
+    DISABLE_LOGGER();
+    const auto base = outsideDirectory();
+    ASSERT_FALSE(base.empty());
+    const auto directory = base / ("capio_kernel_" + std::to_string(getpid()));
+    std::filesystem::remove_all(directory);
+    ASSERT_TRUE(std::filesystem::create_directory(directory));
+
+    const auto file = directory / "file";
+    std::ofstream(file) << "abc";
+    const int dirfd = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY);
+    const int fd    = ::open(file.c_str(), O_RDWR);
+    ASSERT_GE(dirfd, 0);
+    ASSERT_GE(fd, 0);
+
+    char buffer[PATH_MAX]{};
+    EXPECT_EQ(Kernel::fdPath(fd, nullptr, 0), -EINVAL);
+    EXPECT_EQ(Kernel::fdPath(fd, buffer, 0), -EINVAL);
+    EXPECT_EQ(Kernel::faccessAt(AT_FDCWD, file.c_str(), F_OK), 0);
+
+    struct statx statx{};
+#ifdef SYS_statx
+    const long result = Kernel::statx(AT_FDCWD, file.c_str(), 0, STATX_BASIC_STATS, &statx);
+    EXPECT_TRUE(result == 0 || result == -ENOSYS);
+#endif
+
+    const int target = ::open(file.c_str(), O_RDONLY);
+    ASSERT_GE(target, 0);
+    EXPECT_EQ(Kernel::dup3(fd, target, 0), target);
+    EXPECT_EQ(Kernel::close(target), 0);
+
+    EXPECT_EQ(Kernel::mkdirAt(dirfd, "mkdir", 0700), 0);
+    EXPECT_EQ(Kernel::unlinkAt(dirfd, "mkdir", AT_REMOVEDIR), 0);
+    std::ofstream(directory / "old") << "x";
+    EXPECT_EQ(Kernel::renameAt2(dirfd, "old", dirfd, "renamed", 0), 0);
+    EXPECT_TRUE(std::filesystem::exists(directory / "renamed"));
+    std::ofstream(directory / "removed");
+    EXPECT_EQ(Kernel::unlinkAt(dirfd, "removed", 0), 0);
+
+    EXPECT_EQ(Kernel::getppid(), ::getppid());
+    const mode_t mask = ::umask(0);
+    ::umask(mask);
+    EXPECT_EQ(Kernel::umask(mask), mask);
+
+    ASSERT_EQ(::close(fd), 0);
+    ASSERT_EQ(::close(dirfd), 0);
+    std::filesystem::remove_all(directory);
 }
 
 TEST(CapioSyscallAdapterTest, BuildsDispatchTable) {

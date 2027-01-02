@@ -11,11 +11,13 @@
 #include <stdexcept>
 #include <string>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 
 #include "child.hpp"
 #include "common/env.hpp"
+#include "common/platform.hpp"
 #include "common/queue.hpp"
 #include "common/semaphore.hpp"
 #include "common/shm.hpp"
@@ -231,5 +233,44 @@ TEST(ShmCanaryTest, TheCanaryOfAnEndedServerIsReplaced) {
     const std::string workflow = unique_name("canary");
     ASSERT_EQ(run_in_child([&workflow] { new CapioShmCanary(workflow); }), 0); // never removed
     EXPECT_NO_THROW(CapioShmCanary{workflow});
+}
+#endif
+
+#ifndef __APPLE__
+TEST(PlatformTest, LinuxHelpersReadDescriptorsAndProcessState) {
+    EXPECT_EQ(Platform::fdPath(-1, nullptr, 0), -EINVAL);
+    char path[64]{};
+    EXPECT_EQ(Platform::fdPath(-1, path, 0), -EINVAL);
+
+    const int fd = ::open("/dev/null", O_RDONLY);
+    ASSERT_GE(fd, 0);
+    EXPECT_EQ(Platform::fdPath(fd, path, sizeof(path)), 9);
+    EXPECT_STREQ(path, "/dev/null");
+    EXPECT_LT(Platform::fdPath(-1, path, sizeof(path)), 0);
+    ASSERT_EQ(::close(fd), 0);
+
+    EXPECT_FALSE(Platform::processStartTime(getpid()).empty());
+    EXPECT_TRUE(Platform::processStartTime(-1).empty());
+    EXPECT_TRUE(Platform::isLastThread());
+}
+
+TEST(PlatformTest, LinuxZombieProcessHasNoStartToken) {
+    const pid_t child = ::fork();
+    ASSERT_NE(child, -1);
+    if (child == 0) {
+        ::_exit(0);
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!Platform::processStartTime(child).empty() &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_TRUE(Platform::processStartTime(child).empty());
+
+    int status = 0;
+    ASSERT_EQ(::waitpid(child, &status, 0), child);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
 }
 #endif
