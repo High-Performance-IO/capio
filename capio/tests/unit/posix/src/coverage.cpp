@@ -75,6 +75,17 @@ class CapioCoverageTest : public testing::Test {
 
     static void writeReply(const off_t value) { TestClientRequests::responses().write(&value); }
 
+    static std::filesystem::path outsideDirectory() {
+        for (const auto &base :
+             {std::filesystem::temp_directory_path(), std::filesystem::path("/var/tmp"),
+              std::filesystem::path("/dev/shm")}) {
+            if (!PathResolver::isCapioPath(base)) {
+                return base;
+            }
+        }
+        return {};
+    }
+
     CPResult_t withReplies(const int count, std::function<void(int)> reply,
                            std::function<CPResult_t()> call) {
         std::thread responder([this, count, reply] {
@@ -167,7 +178,9 @@ TEST_F(CapioCoverageTest, SeekHandlesOffsetsAndSparseRequests) {
 
 TEST_F(CapioCoverageTest, StatHandlesMetadataAndServerFailures) {
     DISABLE_LOGGER();
-    const auto path = PathResolver::capioDir() / "stat_metadata";
+    const auto path    = PathResolver::capioDir() / "stat_metadata";
+    const auto outside = outsideDirectory();
+    ASSERT_FALSE(outside.empty());
     fd_table->add(3, path.native(), 0, 5000, O_RDWR, false);
     process_state->setCurrentDir(PathResolver::capioDir());
 
@@ -215,7 +228,7 @@ TEST_F(CapioCoverageTest, StatHandlesMetadataAndServerFailures) {
     EXPECT_EQ(result.value_or(-999), -EFAULT);
     EXPECT_FALSE(CapioStat::stat(nullptr, &out).has_value());
     EXPECT_FALSE(CapioStat::lstat(nullptr, &out).has_value());
-    EXPECT_FALSE(CapioStat::stat("/tmp/capio_stat_outside", &out).has_value());
+    EXPECT_FALSE(CapioStat::stat(outside.c_str(), &out).has_value());
 
     file.st_mode = S_IFREG | 0600;
     result       = withReplies(
@@ -260,7 +273,9 @@ TEST_F(CapioCoverageTest, StatHandlesMetadataAndServerFailures) {
 
 TEST_F(CapioCoverageTest, AccessHandlesServerRepliesAndPathFallbacks) {
     DISABLE_LOGGER();
-    const auto path = PathResolver::capioDir() / "access_stat";
+    const auto path    = PathResolver::capioDir() / "access_stat";
+    const auto outside = outsideDirectory();
+    ASSERT_FALSE(outside.empty());
     process_state->setCurrentDir(PathResolver::capioDir());
     off_t response = 0;
     auto result    = withReplies(
@@ -277,7 +292,7 @@ TEST_F(CapioCoverageTest, AccessHandlesServerRepliesAndPathFallbacks) {
         1, [&response](int) { writeReply(response); },
         [&] { return CapioStat::access(path.c_str(), F_OK); });
     EXPECT_FALSE(result.has_value());
-    EXPECT_FALSE(CapioStat::faccessat(AT_FDCWD, "/tmp/capio_access_outside", F_OK, 0).has_value());
+    EXPECT_FALSE(CapioStat::faccessat(AT_FDCWD, outside.c_str(), F_OK, 0).has_value());
     EXPECT_FALSE(CapioStat::faccessat(999999, "relative", F_OK, 0).has_value());
 }
 
@@ -384,7 +399,9 @@ TEST(CapioSyscallAdapterTest, BuildsDispatchTable) {
 
 TEST_F(CapioCoverageTest, SyscallAdapterHandlesKernelFallbacks) {
     DISABLE_LOGGER();
-    const char *outside = "/tmp/capio_adapter_outside";
+    const auto outside_path = outsideDirectory();
+    ASSERT_FALSE(outside_path.empty());
+    const char *outside = outside_path.c_str();
     struct stat st{};
     struct statx statx{};
     struct statfs fs{};
